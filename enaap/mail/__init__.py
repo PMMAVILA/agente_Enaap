@@ -36,6 +36,10 @@ class LectorMultiple:
                 unicos.append(c)
         return unicos if dias else unicos[: n * max(1, len(self.lectores))]
 
+    @property
+    def estadisticas(self) -> list[dict]:
+        return [e for lector in self.lectores for e in getattr(lector, "estadisticas", [])]
+
     def marcar_leido(self, correo_id: str) -> None:
         lector = self._de.get(correo_id)
         if lector:
@@ -70,9 +74,11 @@ def crear_lector(cfg: Config):
         from .outlook import LectorOutlook
         # un solo lector COM para todas las cuentas de Outlook ("" = todas)
         ids = [] if any(not c["id"] for c in outlook) else [c["id"] for c in outlook]
-        lectores.append(LectorOutlook(ids, {c["id"]: c.get("nombre", "") for c in outlook}))
+        lectores.append(LectorOutlook(ids, {c["id"]: c.get("nombre", "") for c in outlook},
+                                      cfg.todas_carpetas_correo))
     for c in cuentas:
         if c["cliente"] == "thunderbird":
             from .thunderbird import LectorThunderbird
-            lectores.append(LectorThunderbird(c.get("perfil", ""), c["id"], c.get("nombre", "")))
+            lectores.append(LectorThunderbird(c.get("perfil", ""), c["id"], c.get("nombre", ""),
+                                              cfg.todas_carpetas_correo))
     return lectores[0] if len(lectores) == 1 else LectorMultiple(lectores)

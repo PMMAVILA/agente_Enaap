@@ -105,6 +105,10 @@ class FormAjustes(QWidget):
                                "antiguos. Más días = la revisión tarda un poco más.")
         f.addRow("Revisar cada:", self.s_min)
         f.addRow("Buscar pendientes de los últimos:", self.s_dias)
+        self.k_subcarpetas = QCheckBox("Leer también las subcarpetas y carpetas propias "
+                                       "(no enviados, borradores, papelera, spam ni archivados)")
+        self.k_subcarpetas.setChecked(cfg.todas_carpetas_correo)
+        f.addRow("", self.k_subcarpetas)
         lay.addWidget(self.g_correo)
 
         # --- asuntos -------------------------------------------------------------
@@ -401,6 +405,7 @@ class FormAjustes(QWidget):
         c.cuenta_correo, c.cuenta_correo_nombre = "", ""      # reemplazado por cuentas_correo
         c.minutos_revision_correo = self.s_min.value()
         c.dias_correos = self.s_dias.value()
+        c.todas_carpetas_correo = self.k_subcarpetas.isChecked()
         c.google_credenciales = self.e_cred.text().strip() if self.k_avanzado.isChecked() else ""
         asuntos = {}
         for r in range(self.t_asuntos.rowCount()):

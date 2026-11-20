@@ -28,10 +28,12 @@ def _dt(v) -> datetime:
 class LectorOutlook:
     nombre = "Outlook"
 
-    def __init__(self, cuenta="", nombres: dict | None = None):
+    def __init__(self, cuenta="", nombres: dict | None = None, todas_carpetas: bool = True):
         # StoreID elegido, o lista de StoreIDs; "" / [] = todas las cuentas
         self.cuentas = [cuenta] if isinstance(cuenta, str) and cuenta else list(cuenta or [])
         self.nombres = nombres or {}    # StoreID -> nombre a mostrar
+        self.todas_carpetas = todas_carpetas   # incluir subcarpetas de la Bandeja de entrada
+        self.estadisticas: list[dict] = []
         self._ns = None
 
     def _namespace(self):
@@ -50,20 +52,39 @@ class LectorOutlook:
             if self.cuentas and st.StoreID not in self.cuentas:
                 continue
             try:
-                bandejas.append((st.GetDefaultFolder(OL_FOLDER_INBOX),
-                                 self.nombres.get(st.StoreID) or st.DisplayName))
+                inbox = st.GetDefaultFolder(OL_FOLDER_INBOX)
             except Exception:
                 continue            # archivos .pst sin bandeja, carpetas publicas
+            nombre = self.nombres.get(st.StoreID) or st.DisplayName
+            bandejas.append((inbox, nombre, False))
+            if self.todas_carpetas:              # subcarpetas (reglas que mueven correo)
+                self._subcarpetas(inbox, nombre, bandejas, 0)
         if not bandejas:            # cuenta elegida ya no existe: usar la predeterminada
-            bandejas.append((ns.GetDefaultFolder(OL_FOLDER_INBOX), "Outlook"))
+            bandejas.append((ns.GetDefaultFolder(OL_FOLDER_INBOX), "Outlook", False))
         return bandejas
+
+    def _subcarpetas(self, carpeta, prefijo, out, nivel):
+        if nivel > 4 or len(out) > 150:
+            return
+        try:
+            subs = carpeta.Folders
+            for i in range(1, subs.Count + 1):
+                f = subs.Item(i)
+                nombre = f"{prefijo} · {f.Name}"
+                out.append((f, nombre, True))
+                self._subcarpetas(f, nombre, out, nivel + 1)
+        except Exception:
+            pass
 
     def ultimos(self, n: int = 50, dias: int = 0) -> list[Correo]:
         """Los `n` mas recientes por cuenta y, ademas, todos los de los ultimos `dias`
         (para no perder pendientes antiguos). Tope de seguridad: MAX_CORREOS por cuenta."""
         limite = datetime.now() - timedelta(days=dias) if dias else None
         out: list[Correo] = []
-        for bandeja, nombre_cuenta in self._bandejas():
+        self.estadisticas = []
+        for bandeja, nombre_cuenta, es_sub in self._bandejas():
+            antes = len(out)
+            n_min = 0 if (es_sub and limite) else n      # subcarpetas: solo el periodo pedido
             items = bandeja.Items
             items.Sort("[ReceivedTime]", True)
             it, cuantos = items.GetFirst(), 0
@@ -72,7 +93,7 @@ class LectorOutlook:
                     clase = it.Class
                     if clase in (OL_MAIL, OL_MEETING_REQUEST):
                         recibido = _dt(it.ReceivedTime)
-                        if cuantos >= n and (limite is None or recibido < limite):
+                        if cuantos >= n_min and (limite is None or recibido < limite):
                             break               # ya tenemos los recientes y el periodo pedido
                         c = self._convertir(it, clase)
                         c.cuenta = nombre_cuenta
@@ -81,6 +102,11 @@ class LectorOutlook:
                 except Exception:
                     pass
                 it = items.GetNext()
+            propios = out[antes:]
+            self.estadisticas.append({"cuenta": nombre_cuenta.split(" · ")[0], "carpeta": nombre_cuenta,
+                                      "ruta": getattr(bandeja, "FolderPath", ""), "correos": len(propios),
+                                      "desde": min((c.recibido for c in propios), default=None),
+                                      "hasta": max((c.recibido for c in propios), default=None)})
         return sorted(out, key=lambda c: c.recibido, reverse=True)
 
     def _convertir(self, it, clase) -> Correo:

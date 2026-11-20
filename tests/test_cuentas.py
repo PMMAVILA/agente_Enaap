@@ -175,3 +175,46 @@ def test_abrir_correo_thunderbird(tmp_path, monkeypatch):
     exe, eml = lanzados[0]
     assert exe == "thunderbird.exe" and eml.endswith(".eml")
     assert b"Subject: Dos" in Path(eml).read_bytes() and b"Subject: Uno" not in Path(eml).read_bytes()
+
+
+def test_mismo_asunto_en_dias_distintos_y_subcarpetas(tmp_path, monkeypatch):
+    """Caso real: «MIGRACIONES DEL MES» del 12 y del 19 con el mismo Message-ID; otro movido a
+    una subcarpeta por un filtro. Deben verse todos; enviados/papelera no."""
+    from datetime import datetime, timedelta
+    from email.utils import format_datetime
+    from enaap.mail.thunderbird import LectorThunderbird as LT
+    cuenta = tmp_path / "ImapMail" / "imap.empresa.pe"
+    (cuenta / "INBOX.sbd").mkdir(parents=True)
+    ahora = datetime.now().astimezone()
+
+    def m(mid, asunto, dias):
+        return (f"From - x\nX-Mozilla-Status: 0000\nMessage-ID: <{mid}>\nSubject: {asunto}\n"
+                f"Date: {format_datetime(ahora - timedelta(days=dias))}\n\ncuerpo {dias}\n")
+    (cuenta / "INBOX").write_text(m("migra@claro", "MIGRACIONES DEL MES", 8) + "\n" +
+                                  m("migra@claro", "MIGRACIONES DEL MES", 1))
+    (cuenta / "INBOX.msf").write_text("")
+    (cuenta / "INBOX.sbd" / "Claro").write_text(m("filtro@x", "Movido por filtro", 3))
+    (cuenta / "INBOX.sbd" / "Claro.msf").write_text("")
+    (cuenta / "Sent").write_text(m("env@x", "Enviado por mi", 2))
+    (cuenta / "Sent.msf").write_text("")
+    (cuenta / "Trash").write_text(m("pap@x", "En la papelera", 2))
+    (cuenta / "Trash.msf").write_text("")
+
+    lector = LT(str(tmp_path), str(cuenta), "piero@empresa.pe")
+    correos = lector.ultimos(60, dias=30)
+    asuntos = sorted((c.asunto, c.cuenta) for c in correos)
+    assert asuntos == [("MIGRACIONES DEL MES", "piero@empresa.pe"), ("MIGRACIONES DEL MES", "piero@empresa.pe"),
+                       ("Movido por filtro", "piero@empresa.pe · Bandeja de entrada/Claro")]
+    assert len({c.id for c in correos}) == 3                    # ids distintos aunque el Message-ID se repita
+    viejo = min((c for c in correos if c.asunto.startswith("MIGRA")), key=lambda c: c.recibido)
+    import subprocess
+    from enaap.mail import thunderbird as tb
+    lanzados = []
+    monkeypatch.setenv("APPDATA", str(tmp_path / "datos"))
+    monkeypatch.setattr(tb, "exe_thunderbird", lambda perfil=None: "tb.exe")
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: lanzados.append(args))
+    lector.abrir(viejo.id)                                       # abre el del dia 12, no el del 19
+    assert b"cuerpo 8" in Path(lanzados[0][1]).read_bytes()
+    assert {e["carpeta"] for e in lector.estadisticas} == {"Bandeja de entrada", "Bandeja de entrada/Claro"}
+    # solo bandeja de entrada si se desactiva
+    assert len(LT(str(tmp_path), str(cuenta), "x", todas_carpetas=False).ultimos(60, dias=30)) == 2

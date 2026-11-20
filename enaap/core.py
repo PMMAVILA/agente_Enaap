@@ -74,6 +74,7 @@ class Nucleo(QObject):
         self.externos_avisados = _Persistente("eventos_externos_avisados.json")
         self.eventos_thunderbird: list[dict] = []
         self.eventos_outlook: list[dict] = []
+        self.estadisticas_correo: list[dict] = []
         self.eventos_thunderbird_error = ""
         self.convocatorias = _Persistente("convocatorias_importadas.json")
         # Dos hilos de fondo: uno para el correo (los objetos COM de Outlook deben
@@ -294,6 +295,7 @@ class Nucleo(QObject):
         if self.lector is None:
             return
         correos = self.lector.ultimos(60, max(0, self.cfg.dias_correos))
+        self.estadisticas_correo = list(getattr(self.lector, "estadisticas", []) or [])
         if getattr(self.lector, "errores", None):      # alguna cuenta fallo; las demas si se leyeron
             self.error.emit("No pude leer: " + "; ".join(self.lector.errores))
         for c in correos:

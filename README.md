@@ -136,6 +136,14 @@ incluso mezclando Outlook y Thunderbird; sin ninguna marcada, no se lee correo. 
 quedan marcadas todas las detectadas. **🔍 Buscar cuentas** vuelve a escanear. Cada correo muestra
 de qué cuenta viene, y si una cuenta falla (p. ej. Outlook cerrado) las demás se siguen leyendo.
 
+**Qué carpetas lee.** La Bandeja de entrada y, si está marcada la opción (viene marcada por
+defecto), sus subcarpetas y las carpetas propias de la cuenta, por ejemplo las que llenan los
+filtros o las reglas. No lee enviados, borradores, papelera, spam ni archivados. Dos correos solo
+se consideran duplicados si tienen el mismo Message-ID **y** la misma fecha: algunos sistemas
+automáticos repiten el Message-ID. El botón **🩺 ¿Falta un correo?** muestra qué carpetas se
+leyeron y desde qué fecha, y avisa si Thunderbird no tiene descargados en el equipo los mensajes
+antiguos de una cuenta IMAP.
+
 **Dónde busca Thunderbird.** En `%APPDATA%\Thunderbird`, en la versión de la Microsoft Store
 (`%LOCALAPPDATA%\Packages\…Thunderbird…`) y, si ahí no aparece, en **todas las unidades locales**
 (C:, D:, USB…): baja hasta 7 niveles de carpetas, se salta las del sistema y tarda como máximo

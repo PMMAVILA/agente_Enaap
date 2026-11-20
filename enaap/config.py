@@ -123,6 +123,7 @@ class Config:
     asuntos: dict = field(default_factory=lambda: dict(ASUNTOS_DEFECTO))
     minutos_revision_correo: int = 5
     dias_correos: int = 30                # revisar todos los correos de los ultimos N dias
+    todas_carpetas_correo: bool = True    # tambien subcarpetas (no enviados/papelera/spam)
     agenda_thunderbird: bool = True       # leer los calendarios de Thunderbird en "Mi agenda"
     avisar_externos: bool = True          # avisar tambien los eventos de Google / Thunderbird
     aviso_externos_min: int = 10

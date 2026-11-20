@@ -270,6 +270,40 @@ class Panel(QWidget):
                     if all(p in normalizar(f"{c.asunto} {c.remitente}") for p in palabras)]
         return self._ordenar(base)
 
+    def _diagnostico_correo(self):
+        est = self.n.estadisticas_correo
+        dias = self.n.cfg.dias_correos
+        limite = datetime.now() - timedelta(days=dias) if dias else None
+        if not est:
+            QMessageBox.information(self, "Correo", "Aún no he leído el correo. Pulsa «↻ Revisar ahora».")
+            return
+        filas, avisos = [], []
+        for e in est:
+            desde = f"{e['desde']:%d/%m/%Y}" if e.get("desde") else "—"
+            filas.append(f"<tr><td>{html.escape(e.get('cuenta') or '')}</td><td>{html.escape(e['carpeta'])}</td>"
+                         f"<td align='right'>{e['correos']}</td><td>{desde}</td></tr>")
+            if e["carpeta"] in ("Bandeja de entrada",) or " · " not in e["carpeta"]:
+                if limite and e.get("desde") and e["desde"] > limite + timedelta(days=2):
+                    avisos.append(e)
+        txt = (f"<p>Leo todos los correos de los <b>últimos {dias} días</b>"
+               + (" incluidas subcarpetas" if self.n.cfg.todas_carpetas_correo else " (solo Bandeja de entrada)")
+               + ". Enviados, borradores, papelera, spam y archivados no se leen.</p>"
+               "<table cellpadding='4'><tr><th align='left'>Cuenta</th><th align='left'>Carpeta</th>"
+               "<th>Correos</th><th align='left'>Desde</th></tr>" + "".join(filas) + "</table>")
+        if avisos and any(c.get("cliente") == "thunderbird" for c in self.n.cfg.cuentas_correo):
+            txt += ("<p style='color:#C6821E'><b>Puede que Thunderbird no tenga descargados los correos más "
+                    "antiguos</b> de " + ", ".join(html.escape(e.get("cuenta") or e["carpeta"]) for e in avisos) +
+                    ". En Thunderbird: clic derecho en la cuenta → <b>Configuración</b> → <b>Sincronización y "
+                    "almacenamiento</b> → marca <b>«Mantener los mensajes de esta cuenta en este equipo»</b> y "
+                    "<b>«Sincronizar todos los mensajes localmente sin importar su antigüedad»</b>.</p>")
+        txt += ("<p>Si el correo está en una carpeta que no aparece aquí, revisa en Configuración → Correo que la "
+                "opción de subcarpetas esté marcada, o amplía los días.</p>")
+        caja = QMessageBox(self)
+        caja.setWindowTitle("¿Qué correos leí?")
+        caja.setTextFormat(Qt.RichText)
+        caja.setText(txt)
+        caja.exec()
+
     def _exportar_excel(self):
         import os
         import sys
@@ -382,12 +416,15 @@ class Panel(QWidget):
         b_excel = _boton("📊 Exportar a Excel")
         b_excel.setToolTip("Exporta exactamente lo que ves: con el filtro, el «Mostrar» y el orden actuales")
         b_excel.clicked.connect(self._exportar_excel)
+        b_diag = _boton("🩺 ¿Falta un correo?")
+        b_diag.setToolTip("Muestra qué carpetas leí y desde qué fecha")
+        b_diag.clicked.connect(self._diagnostico_correo)
         b_act.clicked.connect(self.n.revisar_correo)
         b_rec.clicked.connect(self._recordar_correo)
         b_ok.clicked.connect(lambda: self._correo_sel() and self.n.atender_correo(self._correo_sel()))
         b_abrir.clicked.connect(lambda: self._correo_sel() and self.n.abrir_correo(self._correo_sel()))
         self.l_correo_est = QLabel(objectName="sub")
-        v.addWidget(_fila(b_act, b_rec, b_ok, b_abrir, b_excel, "stretch", self.l_correo_est))
+        v.addWidget(_fila(b_act, b_rec, b_ok, b_abrir, b_excel, b_diag, "stretch", self.l_correo_est))
         return w
 
     def _correo_sel(self) -> Correo | None:

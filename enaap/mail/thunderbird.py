@@ -95,6 +95,49 @@ def bandeja_de(carpeta: Path) -> Optional[Path]:
     return None
 
 
+# Carpetas que NO son pendientes (enviados, borradores, papelera, spam, archivados...)
+EXCLUIR = {"sent", "sent mail", "sent items", "enviados", "elementos enviados", "drafts", "borradores",
+           "trash", "papelera", "deleted", "deleted items", "elementos eliminados", "junk", "spam",
+           "correo no deseado", "bulk mail", "templates", "plantillas", "outbox", "unsent messages",
+           "bandeja de salida", "archives", "archive", "archivo", "archivos", "[gmail]"}
+
+
+def _es_carpeta_correo(p: Path) -> bool:
+    if p.is_file():
+        return not p.suffix and (p.with_name(p.name + ".msf").is_file() or p.name.upper() == "INBOX")
+    return p.is_dir() and ((p / "cur").is_dir() or (p / "new").is_dir())
+
+
+def carpetas_cuenta(carpeta: Path, todas: bool = True, limite: int = 200) -> list[tuple[str, Path]]:
+    """(nombre visible, ruta) de la bandeja de entrada y, con `todas`, de sus subcarpetas y
+    de las carpetas propias de la cuenta (sin enviados, papelera, spam, archivados...)."""
+    out: list[tuple[str, Path]] = []
+    b = bandeja_de(carpeta)
+    if b:
+        out.append(("Bandeja de entrada", b))
+    if not todas:
+        return out
+
+    def recorrer(base: Path, prefijo: str, nivel: int):
+        if nivel > 6 or len(out) >= limite:
+            return
+        try:
+            hijos = sorted(base.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            return
+        for h in hijos:
+            nombre = h.name[:-4] if h.name.endswith(".sbd") else h.name
+            if nombre.lower() in EXCLUIR or h.suffix in (".msf", ".dat", ".json", ".html", ".sqlite"):
+                continue
+            if h.name.endswith(".sbd") and h.is_dir():
+                padre = "Bandeja de entrada" if nombre.upper() == "INBOX" else nombre
+                recorrer(h, f"{prefijo}{padre}/", nivel + 1)
+            elif _es_carpeta_correo(h) and not (nivel == 0 and nombre.upper() == "INBOX"):
+                out.append((f"{prefijo}{nombre}", h))
+    recorrer(carpeta, "", 0)
+    return out
+
+
 def bandejas(perfil: Path) -> list[Path]:
     out = []
     for raiz in ("Mail", "ImapMail"):
@@ -202,7 +245,7 @@ def mensaje_a_correo(crudo: bytes, origen_archivo: str = "") -> Optional[Correo]
         except Exception:
             continue
 
-    mid = _decodificar(msg.get("Message-ID")) or hashlib.sha1(crudo[:2048]).hexdigest()
+    mid = _decodificar(msg.get("Message-ID")) or hashlib.sha1(crudo[:16000]).hexdigest()
     prioridad = str(msg.get("X-Priority", "3")).strip()[:1]
     return Correo(
         id=mid,
@@ -222,25 +265,31 @@ def _id_de(crudo: bytes) -> str:
     m = re.search(rb"^Message-ID:\s*(.+)$", crudo[:16000], re.M | re.I)
     if m:
         return m.group(1).decode("latin-1").strip()
-    return hashlib.sha1(crudo[:2048]).hexdigest()
+    return hashlib.sha1(crudo[:16000]).hexdigest()
 
 
-def buscar_crudo(bandeja: Path, correo_id: str) -> Optional[bytes]:
-    """Devuelve el mensaje completo con ese id (busca en un trozo final cada vez mayor)."""
+def buscar_crudo(bandeja: Path, correo_id: str, fecha=None) -> Optional[bytes]:
+    """Devuelve el mensaje completo con ese id (y esa fecha, si hay ids repetidos)."""
     clave = correo_id.encode("latin-1", "ignore")
+
+    def elegir(crudos):
+        cands = [c for c in crudos if (clave in c[:16000] or len(correo_id) == 40) and _id_de(c) == correo_id]
+        if not cands:
+            return None
+        if fecha is None or len(cands) == 1:
+            return cands[-1]
+        return min(cands, key=lambda c: abs(((_fecha_rapida(c) or fecha) - fecha).total_seconds()))
+
     if bandeja.is_dir():
-        for crudo in leer_bandeja(bandeja, MAX_CORREOS):
-            if clave in crudo[:16000] and _id_de(crudo) == correo_id:
-                return crudo
-        return None
+        return elegir(leer_bandeja(bandeja, MAX_CORREOS))
     tam, trozo = bandeja.stat().st_size, COLA_BYTES
     while True:
-        crudos = leer_cola_mbox(bandeja, trozo)
-        for crudo in reversed(crudos):
-            if (clave in crudo[:16000] or len(correo_id) == 40) and _id_de(crudo) == correo_id:
-                return crudo
+        hallado = elegir(leer_cola_mbox(bandeja, trozo))
+        if hallado is not None and (fecha is None or abs(((_fecha_rapida(hallado) or fecha) - fecha)
+                                                         .total_seconds()) < 120):
+            return hallado
         if trozo >= tam:
-            return None
+            return hallado
         trozo *= 2
 
 
@@ -275,11 +324,13 @@ def exe_thunderbird(perfil: Optional[Path] = None) -> Optional[str]:
 class LectorThunderbird:
     nombre = "Thunderbird"
 
-    def __init__(self, perfil: str = "", cuenta: str = "", nombre: str = ""):
+    def __init__(self, perfil: str = "", cuenta: str = "", nombre: str = "", todas_carpetas: bool = True):
         self.perfil = Path(perfil) if perfil else None
         self.cuenta = Path(cuenta) if cuenta else None     # carpeta de la cuenta elegida
         self.nombre_cuenta = nombre
-        self._ubic: dict[str, Path] = {}       # id de correo -> bandeja donde esta
+        self.todas_carpetas = todas_carpetas
+        self._ubic: dict[str, tuple] = {}      # id -> (carpeta, Message-ID original, fecha)
+        self.estadisticas: list[dict] = []     # por carpeta: cuantos y desde que fecha
 
     def _perfil(self) -> Optional[Path]:
         if self.perfil and self.perfil.is_dir():
@@ -290,26 +341,46 @@ class LectorThunderbird:
     def ultimos(self, n: int = 50, dias: int = 0) -> list[Correo]:
         limite = datetime.now() - timedelta(days=dias) if dias else None
         if self.cuenta and self.cuenta.is_dir():
-            b = bandeja_de(self.cuenta)
-            lista = [b] if b else []
+            lista = carpetas_cuenta(self.cuenta, self.todas_carpetas)
         else:
             perfil = self._perfil()
             if not perfil:
                 raise FileNotFoundError("No se encontró un perfil de Thunderbird")
-            lista = bandejas(perfil)
+            lista = [(nombre, ruta) for b in bandejas(perfil)
+                     for nombre, ruta in carpetas_cuenta(b.parent, self.todas_carpetas)]
         correos: list[Correo] = []
-        for bandeja in lista:
-            for crudo in leer_bandeja_desde(bandeja, n * 2, limite):
+        self.estadisticas = []
+        for nombre_carpeta, bandeja in lista:
+            leidos = []
+            n_min = n * 2 if (nombre_carpeta == "Bandeja de entrada" or not limite) else 0
+            for crudo in leer_bandeja_desde(bandeja, n_min, limite):
                 c = mensaje_a_correo(crudo, str(bandeja))
                 if c:
-                    c.cuenta = self.nombre_cuenta or bandeja.parent.name
-                    self._ubic[c.id] = bandeja
-                    correos.append(c)
-        vistos, unicos = set(), []
+                    base = self.nombre_cuenta or bandeja.parent.name
+                    c.cuenta = base if nombre_carpeta == "Bandeja de entrada" else f"{base} · {nombre_carpeta}"
+                    leidos.append(c)
+            self.estadisticas.append({"cuenta": self.nombre_cuenta, "carpeta": nombre_carpeta,
+                                      "ruta": str(bandeja), "correos": len(leidos),
+                                      "desde": min((c.recibido for c in leidos), default=None),
+                                      "hasta": max((c.recibido for c in leidos), default=None)})
+            for c in leidos:
+                self._ubic.setdefault(c.id, (bandeja, c.id, c.recibido))
+            correos += leidos
+        # Duplicado = mismo Message-ID Y misma fecha. Algunos sistemas automaticos repiten el
+        # Message-ID en correos distintos: esos se conservan con un id propio.
+        vistos, usados, unicos = set(), {}, []
         for c in sorted(correos, key=lambda c: c.recibido, reverse=True):
-            if c.id not in vistos:
-                vistos.add(c.id)
-                unicos.append(c)
+            clave = (c.id, c.recibido.replace(second=0))
+            if clave in vistos:
+                continue
+            vistos.add(clave)
+            if c.id in usados:
+                original = c.id
+                c.id = f"{original}#{c.recibido:%Y%m%d%H%M%S}"
+                self._ubic[c.id] = (self._ubic[original][0] if original in self._ubic else None,
+                                    original, c.recibido)
+            usados[c.id] = True
+            unicos.append(c)
         if limite is None:
             return unicos[:n]
         return [c for i, c in enumerate(unicos) if i < n or c.recibido >= limite]
@@ -320,10 +391,11 @@ class LectorThunderbird:
     def abrir(self, correo_id: str) -> None:
         """Abre el mensaje en Thunderbird (como .eml); si no se encuentra Thunderbird,
         con el programa predeterminado para archivos .eml."""
-        bandeja = self._ubic.get(correo_id)
-        if bandeja is None:
+        ubic = self._ubic.get(correo_id)
+        if not ubic or ubic[0] is None:
             raise FileNotFoundError("No encuentro ese correo; pulsa «Revisar ahora» e inténtalo de nuevo")
-        crudo = buscar_crudo(bandeja, correo_id)
+        bandeja, mid, fecha = ubic
+        crudo = buscar_crudo(bandeja, mid, fecha)
         if crudo is None:
             raise FileNotFoundError("El correo ya no está en la bandeja (¿se movió o se borró?)")
         from ..config import dir_datos
