@@ -7,7 +7,7 @@ MeetingItem (Class 53); se usa GetAssociatedAppointment para obtener hora/lugar.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from ..models import Correo
 
@@ -15,6 +15,7 @@ OL_FOLDER_INBOX = 6
 OL_MAIL = 43
 OL_MEETING_REQUEST = 53
 OL_IMPORTANCE_HIGH = 2
+MAX_CORREOS = 3000
 
 
 def _dt(v) -> datetime:
@@ -57,16 +58,22 @@ class LectorOutlook:
             bandejas.append((ns.GetDefaultFolder(OL_FOLDER_INBOX), "Outlook"))
         return bandejas
 
-    def ultimos(self, n: int = 50) -> list[Correo]:
+    def ultimos(self, n: int = 50, dias: int = 0) -> list[Correo]:
+        """Los `n` mas recientes por cuenta y, ademas, todos los de los ultimos `dias`
+        (para no perder pendientes antiguos). Tope de seguridad: MAX_CORREOS por cuenta."""
+        limite = datetime.now() - timedelta(days=dias) if dias else None
         out: list[Correo] = []
         for bandeja, nombre_cuenta in self._bandejas():
             items = bandeja.Items
             items.Sort("[ReceivedTime]", True)
             it, cuantos = items.GetFirst(), 0
-            while it is not None and cuantos < n:
+            while it is not None and cuantos < MAX_CORREOS:
                 try:
                     clase = it.Class
                     if clase in (OL_MAIL, OL_MEETING_REQUEST):
+                        recibido = _dt(it.ReceivedTime)
+                        if cuantos >= n and (limite is None or recibido < limite):
+                            break               # ya tenemos los recientes y el periodo pedido
                         c = self._convertir(it, clase)
                         c.cuenta = nombre_cuenta
                         out.append(c)
@@ -74,7 +81,7 @@ class LectorOutlook:
                 except Exception:
                     pass
                 it = items.GetNext()
-        return sorted(out, key=lambda c: c.recibido, reverse=True)[:n]
+        return sorted(out, key=lambda c: c.recibido, reverse=True)
 
     def _convertir(self, it, clase) -> Correo:
         conv = None

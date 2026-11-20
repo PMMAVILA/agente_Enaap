@@ -47,6 +47,7 @@ jobs:
           --hidden-import win32timezone
           --hidden-import google_auth_oauthlib.flow
           --collect-data googleapiclient
+          --hidden-import openpyxl
           run.py
 
       - name: Armar ZIP portable

@@ -18,11 +18,11 @@ class LectorMultiple:
         self._de: dict[str, object] = {}        # id de correo -> lector que lo trajo
         self.errores: list[str] = []
 
-    def ultimos(self, n: int = 50):
+    def ultimos(self, n: int = 50, dias: int = 0):
         correos, self.errores = [], []
         for lector in self.lectores:
             try:
-                for c in lector.ultimos(n):
+                for c in lector.ultimos(n, dias):
                     self._de[c.id] = lector
                     correos.append(c)
             except Exception as e:                 # una cuenta caida no frena las demas
@@ -34,7 +34,7 @@ class LectorMultiple:
             if c.id not in vistos:
                 vistos.add(c.id)
                 unicos.append(c)
-        return unicos[: n * max(1, len(self.lectores))]
+        return unicos if dias else unicos[: n * max(1, len(self.lectores))]
 
     def marcar_leido(self, correo_id: str) -> None:
         lector = self._de.get(correo_id)

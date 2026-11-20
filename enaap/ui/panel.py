@@ -21,6 +21,10 @@ from .estilo import COLOR_PRIORIDAD, QSS
 ROL_REC, ROL_CORREO = Qt.UserRole, Qt.UserRole + 1
 
 
+ORDENES_CORREO = (("prioridad", "Ordenar: prioridad"), ("antiguos", "Ordenar: más antiguos primero"),
+                  ("nuevos", "Ordenar: más nuevos primero"))
+
+
 def _boton(t, sec=True):
     b = QPushButton(t)
     b.setProperty("secundario", sec)
@@ -133,6 +137,9 @@ class Panel(QWidget):
         self.e_rapido.returnPressed.connect(self._agregar_rapido)
         b.clicked.connect(self._agregar_rapido)
         v.addWidget(_fila(self.e_rapido, self.c_rapido, b))
+        self.c_orden_hoy = self._combo_orden()
+        if self.n.cfg.puede("correo"):
+            v.addWidget(_fila(QLabel("Correos pendientes:", objectName="sub"), self.c_orden_hoy, "stretch"))
         self.lista_hoy = QListWidget()
         self.lista_hoy.itemChanged.connect(self._check_cambio)
         self.lista_hoy.itemDoubleClicked.connect(self._abrir_item_hoy)
@@ -199,7 +206,7 @@ class Panel(QWidget):
             self._item_check(txt, COLOR_PRIORIDAD[r.prioridad], False, r.id, ROL_REC)
         if self.n.cfg.puede("correo"):
             self._seccion(f"Correos pendientes ({len(correos)})")
-            for c in correos[:30]:
+            for c in self._ordenar(correos):
                 cuenta = f"   · {c.cuenta}" if c.cuenta and self._varias_cuentas() else ""
                 self._item_check(f"[{NOMBRE_PRIORIDAD[c.prioridad]}]  ✉ {c.asunto}   · {c.motivo}{cuenta}",
                                  COLOR_PRIORIDAD[c.prioridad], False, c.id, ROL_CORREO)
@@ -218,6 +225,90 @@ class Panel(QWidget):
 
     def _varias_cuentas(self) -> bool:
         return len({c.cuenta for c in self.n.correos if c.cuenta}) > 1
+
+    # ------------------------------------------------------------------ orden de correos
+    def _combo_orden(self) -> QComboBox:
+        c = QComboBox()
+        for k, t in ORDENES_CORREO:
+            c.addItem(t, k)
+        c.setCurrentIndex(max(0, c.findData(self.n.cfg.orden_correos)))
+        c.currentIndexChanged.connect(lambda _=0, c=c: self._cambiar_orden(c.currentData()))
+        return c
+
+    def _ordenar(self, correos: list) -> list:
+        orden = self.n.cfg.orden_correos
+        if orden == "antiguos":
+            return sorted(correos, key=lambda c: c.recibido)
+        if orden == "nuevos":
+            return sorted(correos, key=lambda c: c.recibido, reverse=True)
+        return sorted(correos, key=lambda c: (-c.puntaje, c.recibido))
+
+    def _cambiar_orden(self, orden: str):
+        if orden == self.n.cfg.orden_correos:
+            return
+        self.n.cfg.orden_correos = orden
+        self.n.cfg.guardar()
+        for c in (getattr(self, "c_orden_hoy", None), getattr(self, "c_orden_correos", None)):
+            if c is not None and c.currentData() != orden:
+                c.blockSignals(True)
+                c.setCurrentIndex(c.findData(orden))
+                c.blockSignals(False)
+        self.refrescar_hoy()
+        self.refrescar_correos()
+
+    def _correos_visibles(self) -> list:
+        """Lo que muestra la tabla (y lo que se exporta): Mostrar + filtro + orden."""
+        from ..priority import normalizar
+        base = self.n.correos if self.n.cfg.ver_correos == "todos" else self.n.correos_pendientes()
+        texto = normalizar(self.e_filtro.text().strip()) if hasattr(self, "e_filtro") else ""
+        if texto:
+            palabras = texto.split()
+            base = [c for c in base
+                    if all(p in normalizar(f"{c.asunto} {c.remitente}") for p in palabras)]
+        return self._ordenar(base)
+
+    def _exportar_excel(self):
+        import os
+        import sys
+        from pathlib import Path
+        from PySide6.QtWidgets import QFileDialog
+        from ..exportar import exportar_correos
+        cs = self._correos_visibles()
+        if not cs:
+            QMessageBox.information(self, "Exportar", "No hay correos que exportar con el filtro actual.")
+            return
+        docs = Path.home() / "Documents"
+        nombre = f"Enaap_correos_{datetime.now():%Y%m%d_%H%M}.xlsx"
+        ruta, _ = QFileDialog.getSaveFileName(self, "Exportar correos a Excel",
+                                              str((docs if docs.is_dir() else Path.home()) / nombre),
+                                              "Libro de Excel (*.xlsx)")
+        if not ruta:
+            return
+        partes = ["solo pendientes" if self.n.cfg.ver_correos != "todos" else "todos los correos",
+                  dict(ORDENES_CORREO)[self.n.cfg.orden_correos].replace("Ordenar: ", "orden: ")]
+        if self.e_filtro.text().strip():
+            partes.insert(0, f"filtro «{self.e_filtro.text().strip()}»")
+        try:
+            final = exportar_correos(cs, ruta, self.n.atendidos.datos, " · ".join(partes))
+        except PermissionError:
+            QMessageBox.warning(self, "Exportar", "No pude guardar: ¿el archivo está abierto en Excel?")
+            return
+        except Exception as e:
+            QMessageBox.warning(self, "Exportar", f"No pude exportar:\n{e}")
+            return
+        if QMessageBox.question(self, "Exportar", f"Exporté {len(cs)} correo(s) a:\n{final}\n\n¿Abrirlo ahora?") \
+                == QMessageBox.Yes:
+            if sys.platform == "win32":
+                os.startfile(str(final))       # noqa: S606
+            else:
+                from PySide6.QtCore import QUrl
+                from PySide6.QtGui import QDesktopServices
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(final)))
+
+    def _cambiar_ver(self):
+        self.n.cfg.ver_correos = self.c_ver.currentData()
+        self.n.cfg.guardar()
+        self.refrescar_correos()
 
     def _rec(self, rid) -> Recordatorio | None:
         return next((r for r in self.n.agenda.mis_recordatorios() if r.id == rid), None)
@@ -260,6 +351,16 @@ class Panel(QWidget):
     def _tab_correos(self):
         w = QWidget()
         v = QVBoxLayout(w)
+        self.c_ver = QComboBox()
+        self.c_ver.addItem("Mostrar: solo pendientes", "pendientes")
+        self.c_ver.addItem("Mostrar: todos los correos", "todos")
+        self.c_ver.setCurrentIndex(max(0, self.c_ver.findData(self.n.cfg.ver_correos)))
+        self.c_ver.currentIndexChanged.connect(self._cambiar_ver)
+        self.c_orden_correos = self._combo_orden()
+        self.e_filtro = QLineEdit(placeholderText="🔎 Filtrar por asunto o remitente…")
+        self.e_filtro.setClearButtonEnabled(True)
+        self.e_filtro.textChanged.connect(lambda _: self.refrescar_correos())
+        v.addWidget(_fila(self.e_filtro, self.c_ver, self.c_orden_correos))
         self.t_correos = QTableWidget(0, 7)
         self.t_correos.setHorizontalHeaderLabels(["Prioridad", "Asunto", "De", "Cuenta", "Recibido", "Estado",
                                                   "Motivo"])
@@ -275,12 +376,15 @@ class Panel(QWidget):
         b_rec = _boton("⏰ Recordármelo en…", False)
         b_ok = _boton("✔ Marcar atendido")
         b_abrir = _boton("Abrir")
+        b_excel = _boton("📊 Exportar a Excel")
+        b_excel.setToolTip("Exporta exactamente lo que ves: con el filtro, el «Mostrar» y el orden actuales")
+        b_excel.clicked.connect(self._exportar_excel)
         b_act.clicked.connect(self.n.revisar_correo)
         b_rec.clicked.connect(self._recordar_correo)
         b_ok.clicked.connect(lambda: self._correo_sel() and self.n.atender_correo(self._correo_sel()))
         b_abrir.clicked.connect(lambda: self._correo_sel() and self.n.abrir_correo(self._correo_sel()))
         self.l_correo_est = QLabel(objectName="sub")
-        v.addWidget(_fila(b_act, b_rec, b_ok, b_abrir, "stretch", self.l_correo_est))
+        v.addWidget(_fila(b_act, b_rec, b_ok, b_abrir, b_excel, "stretch", self.l_correo_est))
         return w
 
     def _correo_sel(self) -> Correo | None:
@@ -305,12 +409,12 @@ class Panel(QWidget):
     def refrescar_correos(self):
         if not hasattr(self, "t_correos"):
             return
-        cs = self.n.correos
+        cs = self._correos_visibles()
         self.t_correos.setRowCount(len(cs))
         for i, c in enumerate(cs):
             atendido = c.id in self.n.atendidos
             vals = [NOMBRE_PRIORIDAD[c.prioridad], ("📅 " if c.es_convocatoria else "") + c.asunto,
-                    c.remitente, c.cuenta, c.recibido.strftime("%d/%m %H:%M"),
+                    c.remitente, c.cuenta, c.recibido.strftime("%d/%m/%y %H:%M"),
                     "atendido" if atendido else ("leído" if c.leido else "sin leer"), c.motivo]
             for j, v in enumerate(vals):
                 it = QTableWidgetItem(v)
@@ -325,7 +429,11 @@ class Panel(QWidget):
                     f.setBold(True)
                     it.setFont(f)
                 self.t_correos.setItem(i, j, it)
-        self.l_correo_est.setText(f"{len(cs)} correos · {len(self.n.correos_pendientes())} pendientes · "
+        dias = self.n.cfg.dias_correos
+        periodo = f"últimos {dias} días" if dias else "últimos correos"
+        filtro = f"{len(cs)} coinciden con «{self.e_filtro.text().strip()}» · " if self.e_filtro.text().strip() else ""
+        self.l_correo_est.setText(f"{filtro}{len(self.n.correos)} correos ({periodo}) · "
+                                  f"{len(self.n.correos_pendientes())} pendientes · "
                                   f"actualizado {datetime.now():%H:%M}")
 
     # ------------------------------------------------------------------ resumen

@@ -99,7 +99,12 @@ class FormAjustes(QWidget):
         self._cuentas: list[dict] = []
         self._llenar_cuentas()
         self.s_min = QSpinBox(minimum=1, maximum=120, value=cfg.minutos_revision_correo, suffix=" min")
+        self.s_dias = QSpinBox(minimum=0, maximum=365, value=cfg.dias_correos, suffix=" días")
+        self.s_dias.setSpecialValueText("solo los últimos 60 correos")
+        self.s_dias.setToolTip("Reviso todos los correos recibidos en este periodo para no perder pendientes "
+                               "antiguos. Más días = la revisión tarda un poco más.")
         f.addRow("Revisar cada:", self.s_min)
+        f.addRow("Buscar pendientes de los últimos:", self.s_dias)
         lay.addWidget(self.g_correo)
 
         # --- asuntos -------------------------------------------------------------
@@ -395,6 +400,7 @@ class FormAjustes(QWidget):
         c.cliente_correo = (clientes.pop() if len(clientes) == 1 else "varios") if clientes else "ninguno"
         c.cuenta_correo, c.cuenta_correo_nombre = "", ""      # reemplazado por cuentas_correo
         c.minutos_revision_correo = self.s_min.value()
+        c.dias_correos = self.s_dias.value()
         c.google_credenciales = self.e_cred.text().strip() if self.k_avanzado.isChecked() else ""
         asuntos = {}
         for r in range(self.t_asuntos.rowCount()):

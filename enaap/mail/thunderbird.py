@@ -18,7 +18,8 @@ import email.policy
 import hashlib
 import os
 import re
-from datetime import datetime
+import sys
+from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Optional
@@ -29,6 +30,8 @@ from ..models import Correo
 MSG_READ = 0x0001
 MSG_EXPUNGED = 0x0008
 COLA_BYTES = 12 * 1024 * 1024
+MAX_COLA_BYTES = 256 * 1024 * 1024     # tope al buscar pendientes antiguos en bandejas grandes
+MAX_CORREOS = 3000
 
 
 def bases_thunderbird(extra: list[str] | None = None) -> list[Path]:
@@ -103,6 +106,32 @@ def bandejas(perfil: Path) -> list[Path]:
             if b:
                 out.append(b)
     return out
+
+
+def _fecha_rapida(crudo: bytes):
+    m = re.search(rb"^Date:\s*(.+)$", crudo[:4000], re.M | re.I)
+    if not m:
+        return None
+    try:
+        d = parsedate_to_datetime(m.group(1).decode("latin-1").strip())
+        return d.astimezone().replace(tzinfo=None) if d.tzinfo else d
+    except Exception:
+        return None
+
+
+def leer_bandeja_desde(ruta: Path, n: int, limite) -> list[bytes]:
+    """Al menos los `n` ultimos mensajes y todos los posteriores a `limite`.
+    En mbox grandes va leyendo un trozo final cada vez mayor (12 MB, 24 MB...)."""
+    if limite is None or ruta.is_dir():
+        return leer_bandeja(ruta, MAX_CORREOS if limite is not None else n)
+    tam, trozo = ruta.stat().st_size, COLA_BYTES
+    while True:
+        crudos = leer_cola_mbox(ruta, trozo)
+        primero = next((d for d in map(_fecha_rapida, crudos) if d), None)
+        if trozo >= tam or trozo >= MAX_COLA_BYTES or len(crudos) >= MAX_CORREOS or \
+                (primero is not None and primero < limite):
+            return crudos[-MAX_CORREOS:]
+        trozo *= 2
 
 
 def leer_bandeja(ruta: Path, n: int = 100) -> list[bytes]:
@@ -189,6 +218,60 @@ def mensaje_a_correo(crudo: bytes, origen_archivo: str = "") -> Optional[Correo]
     )
 
 
+def _id_de(crudo: bytes) -> str:
+    m = re.search(rb"^Message-ID:\s*(.+)$", crudo[:16000], re.M | re.I)
+    if m:
+        return m.group(1).decode("latin-1").strip()
+    return hashlib.sha1(crudo[:2048]).hexdigest()
+
+
+def buscar_crudo(bandeja: Path, correo_id: str) -> Optional[bytes]:
+    """Devuelve el mensaje completo con ese id (busca en un trozo final cada vez mayor)."""
+    clave = correo_id.encode("latin-1", "ignore")
+    if bandeja.is_dir():
+        for crudo in leer_bandeja(bandeja, MAX_CORREOS):
+            if clave in crudo[:16000] and _id_de(crudo) == correo_id:
+                return crudo
+        return None
+    tam, trozo = bandeja.stat().st_size, COLA_BYTES
+    while True:
+        crudos = leer_cola_mbox(bandeja, trozo)
+        for crudo in reversed(crudos):
+            if (clave in crudo[:16000] or len(correo_id) == 40) and _id_de(crudo) == correo_id:
+                return crudo
+        if trozo >= tam:
+            return None
+        trozo *= 2
+
+
+def exe_thunderbird(perfil: Optional[Path] = None) -> Optional[str]:
+    """Ruta de thunderbird.exe (instalado, Microsoft Store o portable)."""
+    import shutil
+    if sys.platform == "win32":
+        try:
+            import winreg
+            for raiz in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                try:
+                    with winreg.OpenKey(raiz, r"Software\Microsoft\Windows\CurrentVersion\App Paths"
+                                              r"\thunderbird.exe") as k:
+                        ruta = winreg.QueryValue(k, None)
+                        if ruta and Path(ruta.strip('"')).is_file():
+                            return ruta.strip('"')
+                except OSError:
+                    continue
+        except ImportError:
+            pass
+        for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
+            if base and (Path(base) / "Mozilla Thunderbird" / "thunderbird.exe").is_file():
+                return str(Path(base) / "Mozilla Thunderbird" / "thunderbird.exe")
+        if perfil:                      # Thunderbird portable: ...\ThunderbirdPortable\Data\profile
+            for sube in perfil.parents[:4]:
+                for nombre in ("ThunderbirdPortable.exe", "thunderbird.exe"):
+                    if (sube / nombre).is_file():
+                        return str(sube / nombre)
+    return shutil.which("thunderbird")   # incluye el alias de la Microsoft Store
+
+
 class LectorThunderbird:
     nombre = "Thunderbird"
 
@@ -196,6 +279,7 @@ class LectorThunderbird:
         self.perfil = Path(perfil) if perfil else None
         self.cuenta = Path(cuenta) if cuenta else None     # carpeta de la cuenta elegida
         self.nombre_cuenta = nombre
+        self._ubic: dict[str, Path] = {}       # id de correo -> bandeja donde esta
 
     def _perfil(self) -> Optional[Path]:
         if self.perfil and self.perfil.is_dir():
@@ -203,7 +287,8 @@ class LectorThunderbird:
         ps = perfiles_thunderbird()
         return ps[0] if ps else None
 
-    def ultimos(self, n: int = 50) -> list[Correo]:
+    def ultimos(self, n: int = 50, dias: int = 0) -> list[Correo]:
+        limite = datetime.now() - timedelta(days=dias) if dias else None
         if self.cuenta and self.cuenta.is_dir():
             b = bandeja_de(self.cuenta)
             lista = [b] if b else []
@@ -214,20 +299,50 @@ class LectorThunderbird:
             lista = bandejas(perfil)
         correos: list[Correo] = []
         for bandeja in lista:
-            for crudo in leer_bandeja(bandeja, n * 2):
+            for crudo in leer_bandeja_desde(bandeja, n * 2, limite):
                 c = mensaje_a_correo(crudo, str(bandeja))
                 if c:
                     c.cuenta = self.nombre_cuenta or bandeja.parent.name
+                    self._ubic[c.id] = bandeja
                     correos.append(c)
         vistos, unicos = set(), []
         for c in sorted(correos, key=lambda c: c.recibido, reverse=True):
             if c.id not in vistos:
                 vistos.add(c.id)
                 unicos.append(c)
-        return unicos[:n]
+        if limite is None:
+            return unicos[:n]
+        return [c for i, c in enumerate(unicos) if i < n or c.recibido >= limite]
 
     def marcar_leido(self, correo_id: str) -> None:
         pass        # Thunderbird bloquea sus mbox; el estado se gestiona en la app
 
     def abrir(self, correo_id: str) -> None:
-        pass
+        """Abre el mensaje en Thunderbird (como .eml); si no se encuentra Thunderbird,
+        con el programa predeterminado para archivos .eml."""
+        bandeja = self._ubic.get(correo_id)
+        if bandeja is None:
+            raise FileNotFoundError("No encuentro ese correo; pulsa «Revisar ahora» e inténtalo de nuevo")
+        crudo = buscar_crudo(bandeja, correo_id)
+        if crudo is None:
+            raise FileNotFoundError("El correo ya no está en la bandeja (¿se movió o se borró?)")
+        from ..config import dir_datos
+        carpeta = dir_datos() / "correos_abiertos"
+        carpeta.mkdir(exist_ok=True)
+        for viejo in carpeta.glob("*.eml"):            # limpiar los abiertos antes
+            try:
+                viejo.unlink()
+            except OSError:
+                pass
+        eml = carpeta / f"correo_{hashlib.sha1(correo_id.encode()).hexdigest()[:10]}.eml"
+        eml.write_bytes(crudo)
+        exe = exe_thunderbird(self.perfil)
+        if exe:
+            import subprocess
+            subprocess.Popen([exe, str(eml)], close_fds=True,
+                             creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        elif sys.platform == "win32":
+            os.startfile(str(eml))                       # noqa: S606 (programa predeterminado)
+        else:
+            import webbrowser
+            webbrowser.open(eml.as_uri())

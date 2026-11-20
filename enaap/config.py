@@ -122,6 +122,9 @@ class Config:
     google_calendario: str = "primary"
     asuntos: dict = field(default_factory=lambda: dict(ASUNTOS_DEFECTO))
     minutos_revision_correo: int = 5
+    dias_correos: int = 30                # revisar todos los correos de los ultimos N dias
+    orden_correos: str = "prioridad"      # prioridad | antiguos | nuevos
+    ver_correos: str = "pendientes"       # pendientes | todos (pestaña Correos)
     resumen_ultimo_dia: str = ""          # fecha ISO del ultimo resumen mostrado
     posicion: list = field(default_factory=list)   # [x, y] del avatar
     tam_avatar: int = 150

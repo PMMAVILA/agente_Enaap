@@ -272,7 +272,7 @@ class Nucleo(QObject):
             self.lector = crear_lector(self.cfg)
         if self.lector is None:
             return
-        correos = self.lector.ultimos(60)
+        correos = self.lector.ultimos(60, max(0, self.cfg.dias_correos))
         if getattr(self.lector, "errores", None):      # alguna cuenta fallo; las demas si se leyeron
             self.error.emit("No pude leer: " + "; ".join(self.lector.errores))
         for c in correos:

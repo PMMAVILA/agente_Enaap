@@ -70,7 +70,7 @@ def test_varias_cuentas_de_varios_clientes(tmp_path, monkeypatch):
     class Caida:                       # una cuenta que falla no impide leer las demas
         nombre = "Outlook"
 
-        def ultimos(self, n):
+        def ultimos(self, n, dias=0):
             raise OSError("Outlook no responde")
     lector.lectores.append(Caida())
     assert len(lector.ultimos(10)) == 2 and "Outlook no responde" in lector.errores[0]
@@ -138,3 +138,40 @@ def test_busca_en_otras_unidades(tmp_path, monkeypatch):
     monkeypatch.setattr(descubrir, "unidades_locales", lambda: [unidad_d])
     cuentas, avisos = descubrir.descubrir(todas_las_unidades=True)
     assert [c["nombre"] for c in cuentas] == ["ana@gmail.com"] and avisos == []
+
+
+def test_lee_todos_los_de_n_dias(tmp_path):
+    """Con `dias` se leen todos los correos del periodo, no solo los ultimos n."""
+    from datetime import datetime, timedelta
+    from email.utils import format_datetime
+    carpeta = tmp_path / "ImapMail" / "imap.x.pe"
+    carpeta.mkdir(parents=True)
+    ahora = datetime.now().astimezone()
+    msgs = []
+    for i, horas in enumerate([1, 30, 24 * 10, 24 * 20, 24 * 45]):     # el ultimo: hace 45 dias
+        msgs.append(f"From - x\nX-Mozilla-Status: 0000\nMessage-ID: <{i}@x>\nSubject: M{i}\n"
+                    f"Date: {format_datetime(ahora - timedelta(hours=horas))}\n\nhola\n")
+    (carpeta / "INBOX").write_text("\n".join(reversed(msgs)))          # mbox: del mas viejo al mas nuevo
+    lector = LectorThunderbird(str(tmp_path), str(carpeta), "x")
+    assert [c.asunto for c in lector.ultimos(2)] == ["M0", "M1"]
+    assert [c.asunto for c in lector.ultimos(2, dias=30)] == ["M0", "M1", "M2", "M3"]
+
+
+def test_abrir_correo_thunderbird(tmp_path, monkeypatch):
+    """«Abrir» busca el mensaje en la bandeja, lo guarda como .eml y lo abre con Thunderbird."""
+    from enaap.mail import thunderbird as tb
+    monkeypatch.setenv("APPDATA", str(tmp_path / "datos"))
+    carpeta = tmp_path / "ImapMail" / "imap.x.pe"
+    carpeta.mkdir(parents=True)
+    (carpeta / "INBOX").write_text(MSG.format(id="a", asunto="Uno") + "\n" + MSG.format(id="b", asunto="Dos"))
+    lector = tb.LectorThunderbird(str(tmp_path), str(carpeta), "x")
+    correos = lector.ultimos(10)
+    lanzados = []
+    monkeypatch.setattr(tb, "exe_thunderbird", lambda perfil=None: "thunderbird.exe")
+    import subprocess
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: lanzados.append(args))
+    dos = next(c for c in correos if c.asunto == "Dos")
+    lector.abrir(dos.id)
+    exe, eml = lanzados[0]
+    assert exe == "thunderbird.exe" and eml.endswith(".eml")
+    assert b"Subject: Dos" in Path(eml).read_bytes() and b"Subject: Uno" not in Path(eml).read_bytes()
