@@ -98,6 +98,14 @@ incluso mezclando Outlook y Thunderbird; sin ninguna marcada, no se lee correo. 
 quedan marcadas todas las detectadas. **🔍 Buscar cuentas** vuelve a escanear. Cada correo muestra
 de qué cuenta viene, y si una cuenta falla (p. ej. Outlook cerrado) las demás se siguen leyendo.
 
+**Dónde busca Thunderbird.** En `%APPDATA%\Thunderbird`, en la versión de la Microsoft Store
+(`%LOCALAPPDATA%\Packages\…Thunderbird…`) y, si ahí no aparece, en **todas las unidades locales**
+(C:, D:, USB…): baja hasta 7 niveles de carpetas, se salta las del sistema y tarda como máximo
+25 s. Admite bandejas mbox y maildir ("un archivo por mensaje"). Si aun así no lo encuentra,
+usa **📂 Elegir carpeta de Thunderbird…** con la ruta que muestra Thunderbird en
+*Ayuda → Información para solucionar problemas → Carpeta de perfil*. Los perfiles hallados se
+recuerdan para las siguientes búsquedas.
+
 - **Outlook de escritorio:** se lee por COM (`pywin32`) desde la Bandeja de entrada del perfil por
   defecto. Las convocatorias (MeetingItem) se agendan solas.
 - **Thunderbird:** se leen los archivos mbox del perfil (`%APPDATA%\Thunderbird\Profiles\...`).

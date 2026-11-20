@@ -21,7 +21,10 @@ def _fila(*ws) -> QWidget:
     h = QHBoxLayout(w)
     h.setContentsMargins(0, 0, 0, 0)
     for x in ws:
-        h.addWidget(x)
+        if x == "stretch":
+            h.addStretch(1)
+        else:
+            h.addWidget(x)
     return w
 
 
@@ -85,9 +88,12 @@ class FormAjustes(QWidget):
         self.l_lista_cuentas.setMinimumHeight(70)
         self.l_lista_cuentas.setMaximumHeight(170)
         self.b_buscar_cuentas = _boton("🔍 Buscar cuentas")
+        self.b_carpeta_tb = _boton("📂 Elegir carpeta de Thunderbird…")
+        self._rutas_tb = list(cfg.thunderbird_rutas)
         f.addRow("Trabajar con:", self.l_lista_cuentas)
-        f.addRow("", _fila(self.b_buscar_cuentas, QLabel("Marca una o varias cuentas. Sin ninguna marcada, "
-                                                         "no leo correo.", objectName="sub")))
+        f.addRow("", _fila(self.b_buscar_cuentas, self.b_carpeta_tb, "stretch"))
+        f.addRow("", QLabel("Marca una o varias cuentas. Sin ninguna marcada, no leo correo.",
+                            objectName="sub"))
         self.l_cuentas = QLabel("", objectName="sub", wordWrap=True)
         f.addRow("", self.l_cuentas)
         self._cuentas: list[dict] = []
@@ -166,7 +172,8 @@ class FormAjustes(QWidget):
 
         # señales
         self.c_perfil.currentIndexChanged.connect(self._visibilidad)
-        self.b_buscar_cuentas.clicked.connect(self.buscar_cuentas)
+        self.b_buscar_cuentas.clicked.connect(lambda: self.buscar_cuentas(True))
+        self.b_carpeta_tb.clicked.connect(self._elegir_carpeta_tb)
         self.cuentas_listas.connect(self._cuentas_encontradas)
         self.b_buscar.clicked.connect(self._buscar_recursos)
         self.c_recursos.activated.connect(self._elegir_recurso)
@@ -181,8 +188,9 @@ class FormAjustes(QWidget):
 
     # ------------------------------------------------------------------
     # ------------------------------------------------------------------ cuentas
-    def buscar_cuentas(self):
-        """Escanea Outlook y Thunderbird en segundo plano (Outlook puede tardar en abrir)."""
+    def buscar_cuentas(self, todas_las_unidades: bool = True):
+        """Escanea Outlook y Thunderbird en segundo plano (Outlook puede tardar en abrir).
+        Si en las rutas habituales no aparece Thunderbird, recorre todas las unidades."""
         if getattr(self, "_buscando", False):
             return
         self._buscando = self._buscado = True
@@ -192,13 +200,23 @@ class FormAjustes(QWidget):
         def tarea():
             from ..mail.descubrir import descubrir
             try:
-                cuentas, avisos = descubrir()
+                cuentas, avisos = descubrir(self._rutas_tb)
+                if todas_las_unidades and not any(c["cliente"] == "thunderbird" for c in cuentas):
+                    self.cuentas_listas.emit([], ["__progreso__"])
+                    cuentas, avisos = descubrir(self._rutas_tb, todas_las_unidades=True)
             except Exception as e:
                 cuentas, avisos = [], [str(e)]
             self.cuentas_listas.emit(cuentas, avisos)
         threading.Thread(target=tarea, name="enaap-cuentas", daemon=True).start()
 
     def _cuentas_encontradas(self, cuentas, avisos):
+        if avisos == ["__progreso__"]:
+            self.l_cuentas.setText("No está en la ruta habitual: buscando Thunderbird en todas las unidades "
+                                   "(C:, D:, USB…). Puede tardar unos segundos…")
+            return
+        for c in cuentas:           # recordar perfiles hallados fuera de lo habitual
+            if c["cliente"] == "thunderbird" and c.get("perfil") and c["perfil"] not in self._rutas_tb:
+                self._rutas_tb.append(c["perfil"])
         self._buscando = False
         self.b_buscar_cuentas.setEnabled(True)
         self._cuentas = cuentas
@@ -210,10 +228,37 @@ class FormAjustes(QWidget):
                       for n, k in ((n_o, "Outlook"), (n_t, "Thunderbird")) if n]
             txt = f"Encontré {' y '.join(partes)}. Marca las que quieras que revise."
         else:
-            txt = "No encontré cuentas de correo. ¿Está instalado y configurado Outlook o Thunderbird?"
+            txt = "No encontré cuentas de correo."
         if avisos and not cuentas:
             txt += " (" + "; ".join(a[:80] for a in avisos) + ")"
+        if not n_t:
+            from ..mail.descubrir import donde_busque
+            lugares = donde_busque(self._rutas_tb)
+            txt += ("<br><b>¿Usas Thunderbird?</b> En Thunderbird abre el menú ☰ → <b>Ayuda → Información "
+                    "para solucionar problemas</b> → fila <b>Carpeta de perfil</b> → <b>Abrir carpeta</b>. "
+                    "Copia esa ruta y elígela con «📂 Elegir carpeta de Thunderbird…».")
+            if lugares:
+                txt += "<br><span style='font-size:11px'>Revisé: " + " · ".join(lugares) + "</span>"
         self.l_cuentas.setText(txt)
+
+    def _elegir_carpeta_tb(self):
+        d = QFileDialog.getExistingDirectory(
+            self, "Carpeta de perfil de Thunderbird (Ayuda → Información para solucionar problemas)", "")
+        if not d:
+            return
+        from pathlib import Path
+        from ..mail.thunderbird import perfiles_en
+        if not perfiles_en(Path(d)):
+            QMessageBox.warning(self, "Thunderbird",
+                                "En esa carpeta no encuentro un perfil de Thunderbird.\n\n"
+                                "Debe ser la «Carpeta de perfil» que muestra Thunderbird en Ayuda → "
+                                "Información para solucionar problemas (contiene prefs.js y las "
+                                "carpetas Mail o ImapMail).")
+            return
+        if d not in self._rutas_tb:
+            self._rutas_tb.append(d)
+        self._buscado = False
+        self.buscar_cuentas()
 
     @staticmethod
     def _clave(d: dict) -> tuple:
@@ -345,6 +390,7 @@ class FormAjustes(QWidget):
         c.carpeta_red = self.e_carpeta.text().strip()
         elegidas = self._marcadas()
         c.cuentas_correo = elegidas
+        c.thunderbird_rutas = list(self._rutas_tb)
         clientes = {d["cliente"] for d in elegidas}
         c.cliente_correo = (clientes.pop() if len(clientes) == 1 else "varios") if clientes else "ninguno"
         c.cuenta_correo, c.cuenta_correo_nombre = "", ""      # reemplazado por cuentas_correo

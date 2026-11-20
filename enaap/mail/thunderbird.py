@@ -1,9 +1,12 @@
 """
 Lector de Mozilla Thunderbird.
 
-Thunderbird guarda cada carpeta como un archivo mbox dentro del perfil:
-  %APPDATA%\\Thunderbird\\Profiles\\<perfil>\\Mail\\<cuenta>\\Inbox
-  %APPDATA%\\Thunderbird\\Profiles\\<perfil>\\ImapMail\\<servidor>\\INBOX
+Thunderbird guarda cada carpeta dentro del perfil:
+  <perfil>\\Mail\\<cuenta>\\Inbox  o  <perfil>\\ImapMail\\<servidor>\\INBOX
+como un archivo mbox (lo normal) o como carpeta maildir ("un archivo por mensaje").
+Los perfiles pueden estar en %APPDATA%\\Thunderbird, en la version de la Microsoft
+Store (%LOCALAPPDATA%\\Packages\\...Thunderbird...\\LocalCache\\Roaming\\Thunderbird),
+en Linux/Mac, o en una carpeta elegida a mano (Thunderbird portable).
 Para no cargar bandejas de varios GB solo se lee el final del archivo.
 El estado leido/no leido sale de la cabecera X-Mozilla-Status (bit 0x0001).
 """
@@ -28,16 +31,65 @@ MSG_EXPUNGED = 0x0008
 COLA_BYTES = 12 * 1024 * 1024
 
 
-def perfiles_thunderbird() -> list[Path]:
-    bases = []
+def bases_thunderbird(extra: list[str] | None = None) -> list[Path]:
+    """Carpetas raiz de Thunderbird (las que contienen profiles.ini / Profiles)."""
+    cand: list[Path] = [Path(x) for x in (extra or []) if x]
     if os.environ.get("APPDATA"):
-        bases.append(Path(os.environ["APPDATA"]) / "Thunderbird" / "Profiles")
-    bases += [Path.home() / ".thunderbird", Path.home() / "Library/Thunderbird/Profiles"]
+        cand.append(Path(os.environ["APPDATA"]) / "Thunderbird")
+    local = os.environ.get("LOCALAPPDATA")
+    if local:                              # version de la Microsoft Store (MSIX)
+        try:
+            for pkg in (Path(local) / "Packages").glob("*Thunderbird*"):
+                cand.append(pkg / "LocalCache" / "Roaming" / "Thunderbird")
+        except OSError:
+            pass
+    h = Path.home()
+    cand += [h / ".thunderbird", h / "snap/thunderbird/common/.thunderbird",
+             h / ".var/app/org.mozilla.Thunderbird/.thunderbird", h / "Library/Thunderbird"]
+    vistos, out = set(), []
+    for c in cand:
+        try:
+            ok = c.is_dir()
+        except OSError:
+            ok = False
+        if ok and str(c).lower() not in vistos:
+            vistos.add(str(c).lower())
+            out.append(c)
+    return out
+
+
+def es_perfil(p: Path) -> bool:
+    return (p / "prefs.js").is_file() or (p / "Mail").is_dir() or (p / "ImapMail").is_dir()
+
+
+def perfiles_en(ruta: Path) -> list[Path]:
+    """Perfiles dentro de una ruta elegida a mano: el propio perfil, la carpeta
+    Profiles o la carpeta raiz de Thunderbird (portable: Data\\profile)."""
+    if es_perfil(ruta):
+        return [ruta]
     out = []
-    for b in bases:
-        if b.is_dir():
-            out += [p for p in b.iterdir() if p.is_dir()]
-    return sorted(out, key=lambda p: p.stat().st_mtime, reverse=True)
+    for sub in (ruta, ruta / "Profiles", ruta / "Data", ruta / "Data" / "profile"):
+        if es_perfil(sub):
+            out.append(sub)
+        elif sub.is_dir():
+            out += [p for p in sub.iterdir() if p.is_dir() and es_perfil(p)]
+    return list(dict.fromkeys(out))
+
+
+def perfiles_thunderbird(extra: list[str] | None = None) -> list[Path]:
+    out = []
+    for b in bases_thunderbird(extra):
+        out += perfiles_en(b)
+    return sorted(set(out), key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def bandeja_de(carpeta: Path) -> Optional[Path]:
+    """Bandeja de entrada de una carpeta de cuenta: archivo mbox o carpeta maildir."""
+    for nombre in ("INBOX", "Inbox"):
+        f = carpeta / nombre
+        if f.is_file() or (f.is_dir() and ((f / "cur").is_dir() or (f / "new").is_dir())):
+            return f
+    return None
 
 
 def bandejas(perfil: Path) -> list[Path]:
@@ -47,12 +99,28 @@ def bandejas(perfil: Path) -> list[Path]:
         if not d.is_dir():
             continue
         for cuenta in d.iterdir():
-            for nombre in ("INBOX", "Inbox"):
-                f = cuenta / nombre
-                if f.is_file():
-                    out.append(f)
-                    break
+            b = bandeja_de(cuenta) if cuenta.is_dir() else None
+            if b:
+                out.append(b)
     return out
+
+
+def leer_bandeja(ruta: Path, n: int = 100) -> list[bytes]:
+    if ruta.is_dir():                      # maildir: un archivo por mensaje
+        archivos = []
+        for sub in ("cur", "new"):
+            d = ruta / sub
+            if d.is_dir():
+                archivos += [f for f in d.iterdir() if f.is_file()]
+        archivos.sort(key=lambda f: f.stat().st_mtime)
+        out = []
+        for f in archivos[-n:]:
+            try:
+                out.append(f.read_bytes())
+            except OSError:
+                continue
+        return out
+    return leer_cola_mbox(ruta)[-n:]
 
 
 def leer_cola_mbox(ruta: Path, max_bytes: int = COLA_BYTES) -> list[bytes]:
@@ -137,7 +205,8 @@ class LectorThunderbird:
 
     def ultimos(self, n: int = 50) -> list[Correo]:
         if self.cuenta and self.cuenta.is_dir():
-            lista = [self.cuenta / x for x in ("INBOX", "Inbox") if (self.cuenta / x).is_file()][:1]
+            b = bandeja_de(self.cuenta)
+            lista = [b] if b else []
         else:
             perfil = self._perfil()
             if not perfil:
@@ -145,7 +214,7 @@ class LectorThunderbird:
             lista = bandejas(perfil)
         correos: list[Correo] = []
         for bandeja in lista:
-            for crudo in leer_cola_mbox(bandeja)[-n * 2:]:
+            for crudo in leer_bandeja(bandeja, n * 2):
                 c = mensaje_a_correo(crudo, str(bandeja))
                 if c:
                     c.cuenta = self.nombre_cuenta or bandeja.parent.name

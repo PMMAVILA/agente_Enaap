@@ -117,6 +117,7 @@ class Config:
     cuenta_correo_nombre: str = ""
     # cuentas elegidas, de uno o ambos clientes: [{"cliente","id","nombre","perfil"}]
     cuentas_correo: list = field(default_factory=list)
+    thunderbird_rutas: list = field(default_factory=list)   # carpetas de Thunderbird elegidas a mano
     google_credenciales: str = ""         # ruta a credentials.json (OAuth escritorio)
     google_calendario: str = "primary"
     asuntos: dict = field(default_factory=lambda: dict(ASUNTOS_DEFECTO))

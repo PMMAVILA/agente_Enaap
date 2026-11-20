@@ -80,3 +80,61 @@ def test_varias_cuentas_de_varios_clientes(tmp_path, monkeypatch):
                    cuenta_correo=cuentas[0]["id"], thunderbird_perfil=str(perfil))
     assert len(cuentas_elegidas(viejo)) == 1 and crear_lector(viejo).ultimos(5)
     assert crear_lector(Config(usuario="a", perfil="supervisor", cliente_correo="ninguno")) is None
+
+
+def test_thunderbird_microsoft_store_maildir_y_tildes(tmp_path, monkeypatch):
+    """Perfil de la version Microsoft Store, bandeja maildir y ruta con tildes en prefs.js."""
+    local = tmp_path / "Local"
+    raiz = local / "Packages" / "Mozilla.Thunderbird_abc123" / "LocalCache" / "Roaming" / "Thunderbird"
+    perfil = raiz / "Profiles" / "x.default-release"
+    carpeta = tmp_path / "Correo de José" / "imap.empresa.pe"          # directory absoluto con tilde
+    for sub in ("cur", "new"):
+        (carpeta / "INBOX" / sub).mkdir(parents=True)
+    (carpeta / "INBOX" / "cur" / "1.eml").write_text(MSG.format(id="m1", asunto="Maildir"))
+    perfil.mkdir(parents=True)
+    (raiz / "profiles.ini").write_text("[Profile0]\nName=default-release\nIsRelative=1\n"
+                                       "Path=Profiles/x.default-release\n")
+    ruta_js = str(carpeta).replace("\\", "\\\\")
+    (perfil / "prefs.js").write_text(
+        f'user_pref("mail.server.server1.directory", "{ruta_js}");\n'
+        'user_pref("mail.server.server1.name", "jos\\u00e9@empresa.pe");\n', encoding="utf-8")
+    monkeypatch.delenv("APPDATA", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "sin_home")
+    cuentas = descubrir.cuentas_thunderbird()
+    assert [c["nombre"] for c in cuentas] == ["josé@empresa.pe"]
+    correos = LectorThunderbird(cuentas[0]["perfil"], cuentas[0]["id"], cuentas[0]["nombre"]).ultimos(5)
+    assert [(c.asunto, c.cuenta) for c in correos] == [("Maildir", "josé@empresa.pe")]
+
+
+def test_thunderbird_portable_elegido_a_mano(tmp_path, monkeypatch):
+    monkeypatch.delenv("APPDATA", raising=False)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "sin_home")
+    portable = tmp_path / "ThunderbirdPortable"
+    perfil = portable / "Data" / "profile"
+    (perfil / "Mail" / "pop.empresa.pe").mkdir(parents=True)
+    (perfil / "Mail" / "pop.empresa.pe" / "Inbox").write_text(MSG.format(id="p", asunto="Portable"))
+    assert descubrir.cuentas_thunderbird() == []
+    cuentas = descubrir.cuentas_thunderbird([str(portable)])       # carpeta raiz elegida a mano
+    assert [c["nombre"] for c in cuentas] == ["pop.empresa.pe"]
+
+
+def test_busca_en_otras_unidades(tmp_path, monkeypatch):
+    """Perfil en otra unidad (p. ej. D:\\Correo\\Thunderbird\\...) encontrado recorriendo la unidad."""
+    monkeypatch.delenv("APPDATA", raising=False)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "sin_home")
+    unidad_d = tmp_path / "D"
+    perfil = unidad_d / "Respaldos" / "Correo" / "Thunderbird" / "Profiles" / "y.default"
+    (perfil / "ImapMail" / "imap.gmail.com").mkdir(parents=True)
+    (perfil / "ImapMail" / "imap.gmail.com" / "INBOX").write_text(MSG.format(id="d", asunto="En D"))
+    (perfil / "prefs.js").write_text('user_pref("mail.server.server1.directory-rel", '
+                                     '"[ProfD]ImapMail/imap.gmail.com");\n'
+                                     'user_pref("mail.server.server1.name", "ana@gmail.com");\n')
+    (unidad_d / "Windows" / "System32").mkdir(parents=True)          # se salta
+    hallados = descubrir.buscar_en_unidades([unidad_d])
+    assert hallados == [perfil]
+    monkeypatch.setattr(descubrir, "unidades_locales", lambda: [unidad_d])
+    cuentas, avisos = descubrir.descubrir(todas_las_unidades=True)
+    assert [c["nombre"] for c in cuentas] == ["ana@gmail.com"] and avisos == []
