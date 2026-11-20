@@ -79,6 +79,7 @@ class App:
         self.panel.ajustes_cambiados = self._ajustes_cambiados
         self._ultimo_estado = None
         self._ultimo_error = ""
+        self._espera_google = None
 
         self._bandeja()
         self._conectar()
@@ -135,8 +136,8 @@ class App:
         n.resumen_listo.connect(self._resumen)
         n.asignados.connect(self._asignados)
         n.sugerir_google.connect(self._sugerir_google)
-        n.google_conectado.connect(lambda ok, _: ok and self.overlay.decir(
-            "¡Listo! Tu Google Calendar quedó conectado 📅", 5))
+        n.google_url.connect(self._google_url)
+        n.google_conectado.connect(self._google_resultado)
         n.error.connect(self._error)
         ov.abrir_panel.connect(self.abrir_panel)
         ov.pedir_menu.connect(lambda p: self.menu.exec(p))
@@ -181,8 +182,8 @@ class App:
             self.n.abrir_en_google(getattr(self, "_para_google", []))
             return
         if clave == "conectar_google":
-            self.n.conectar_google()
-            self.overlay.decir("Abrí Google en tu navegador: entra con tu Gmail y pulsa Permitir.", 8)
+            if not self.n.conectar_google():
+                self.overlay.decir("Este portable no trae credencial de Google: uso el modo navegador.", 6)
             return
         if not rec:
             return
@@ -210,6 +211,22 @@ class App:
         urg = "".join(f"<br>• {html.escape(u[:60])}" for u in r["urgentes"][:3])
         self.overlay.decir(f"<b>☀ Buenos días.</b> {html.escape(r['frase'])}{urg}", 0,
                            [("resumen", "Ver resumen"), ("cerrar", "Luego")])
+
+    def _google_url(self, url):
+        if self._espera_google is None:
+            from .ui.google_espera import EsperaGoogle
+            self._espera_google = EsperaGoogle(self.icono)
+        self._espera_google.mostrar_url(url)
+
+    def _google_resultado(self, ok, error):
+        if self._espera_google is not None:
+            self._espera_google.hide()
+        if ok:
+            self.overlay.celebrar()
+            self.overlay.decir("¡Listo! Tu Google Calendar quedó conectado 📅", 6)
+        else:
+            QMessageBox.warning(None, "Google Calendar", f"No se pudo conectar con Google.\n\n{error}\n\n"
+                                f"Detalle técnico en: {dir_datos() / 'enaap.log'}")
 
     def _sugerir_google(self, recs):
         self._para_google = recs
@@ -284,7 +301,27 @@ class App:
         self.qapp.quit()
 
 
+def _registro() -> None:
+    """En el .exe (sin consola) los errores se perdian: se guardan en datos/enaap.log."""
+    import logging
+    ruta = dir_datos() / "enaap.log"
+    try:
+        if ruta.exists() and ruta.stat().st_size > 1_000_000:
+            ruta.unlink()
+        fh = open(ruta, "a", encoding="utf-8", buffering=1)
+    except OSError:
+        return
+    if sys.stderr is None or getattr(sys, "frozen", False):
+        sys.stderr = fh
+        sys.stdout = fh
+    logging.basicConfig(stream=fh, level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    sys.excepthook = lambda t, v, tb: logging.getLogger("enaap").error("Error no controlado",
+                                                                      exc_info=(t, v, tb))
+
+
 def main():
+    _registro()
     if sys.platform == "win32":
         try:
             import ctypes

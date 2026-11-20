@@ -622,19 +622,13 @@ class Panel(QWidget):
             QMessageBox.information(self, "Google", "No hay credencial: Enaap usará el modo navegador "
                                     "(abre el evento en Google Calendar y solo pulsas Guardar).")
             return
-        self.form.b_google.setEnabled(False)
-        self.form.b_google.setText("Esperando inicio de sesión en el navegador…")
-        self.n.conectar_google()
+        if self.n.conectar_google():
+            self.form.b_google.setText("Esperando el permiso en el navegador… (pulsa para reabrir)")
 
     def _google_resultado(self, ok: bool, error: str):
-        if not hasattr(self, "form"):
-            return
-        self.form.b_google.setEnabled(True)
-        self.form.b_google.setText("Conectar con Google")
-        if ok:
-            QMessageBox.information(self, "Google", "Google Calendar conectado ✅")
-        else:
-            QMessageBox.warning(self, "Google", f"No se pudo conectar:\n{error}")
+        # El aviso al usuario lo muestra la app (ventana de espera); aqui solo el boton.
+        if hasattr(self, "form"):
+            self.form.b_google.setText("✅ Conectado · reconectar" if ok else "Conectar con Google")
 
     # ------------------------------------------------------------------ refresco
     def refrescar(self):

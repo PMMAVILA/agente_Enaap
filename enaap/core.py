@@ -10,6 +10,7 @@ mismo hilo y la interfaz nunca se congele.
 from __future__ import annotations
 
 import json
+import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
@@ -57,6 +58,7 @@ class Nucleo(QObject):
     asignados = Signal(list)               # recordatorios que me reasignaron
     sugerir_google = Signal(list)          # convocatorias para agregar a Google con un clic
     google_conectado = Signal(bool, str)   # resultado de "Conectar con Google"
+    google_url = Signal(str)               # pagina de permisos de Google para abrir
     equipo_cambio = Signal()               # llego una copia nueva de la agenda del equipo
     error = Signal(str)
 
@@ -353,16 +355,33 @@ class Nucleo(QObject):
     def google_modo(self) -> str:
         return getattr(self.google, "modo", "") if self.google is not None else ""
 
-    def conectar_google(self) -> None:
-        """Abre el inicio de sesion de Google en segundo plano (no congela la interfaz)."""
+    def conectar_google(self) -> bool:
+        """Inicia el permiso de Google en un hilo PROPIO: no espera detras de la
+        sincronizacion de red ni congela la interfaz. Emite `google_url` con la
+        pagina de permisos y luego `google_conectado` con el resultado."""
+        if self.google_modo != "api":
+            return False
+        if getattr(self, "_conectando", False):
+            if getattr(self, "_url_google", ""):
+                self.google_url.emit(self._url_google)      # ya en curso: reabrir
+            return True
+        self._conectando, self._url_google = True, ""
+
+        def al_url(url):
+            self._url_google = url
+            self.google_url.emit(url)
+
         def tarea():
             try:
-                self.google.conectar()
+                self.google.conectar(al_url=al_url)
                 self.google_conectado.emit(True, "")
             except Exception as e:
-                self.google_conectado.emit(False, str(e))
-        if self.google_modo == "api":
-            self._en_fondo(tarea)
+                traceback.print_exc()
+                self.google_conectado.emit(False, f"{type(e).__name__}: {e}")
+            finally:
+                self._conectando = False
+        threading.Thread(target=tarea, name="enaap-google", daemon=True).start()
+        return True
 
     def abrir_en_google(self, recs: list[Recordatorio]) -> None:
         from .gcal import MARCA_NAVEGADOR, enlace_de_recordatorio

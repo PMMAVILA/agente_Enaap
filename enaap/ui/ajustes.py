@@ -123,7 +123,11 @@ class FormAjustes(QWidget):
             "automáticamente), pide al administrador el portable con credencial incluida.</span>")
         f.addRow(self.l_google)
         self.b_google = _boton("Conectar con Google", secundario=False)
-        self.b_google.setVisible(incluida or bool(cfg.google_credenciales))
+        # En el asistente inicial no se conecta todavia: Enaap lo ofrece al terminar.
+        self.b_google.setVisible((incluida or bool(cfg.google_credenciales)) and not asistente)
+        if asistente and incluida:
+            self.l_google.setText("✅ Credencial de la empresa incluida. Al terminar este asistente, "
+                                  "Enaap te ofrecerá <b>conectar tu Google Calendar</b> con un clic.")
         f.addRow("", self.b_google)
         self.k_avanzado = QCheckBox("Avanzado: usar mi propio credentials.json")
         self.e_cred = QLineEdit(cfg.google_credenciales)
@@ -240,7 +244,7 @@ class FormAjustes(QWidget):
         f, _ = QFileDialog.getOpenFileName(self, "credentials.json de Google", "", "JSON (*.json)")
         if f:
             self.e_cred.setText(f)
-            self.b_google.setVisible(True)
+            self.b_google.setVisible(not self.asistente)
 
     def leer(self) -> Config:
         c = self.cfg

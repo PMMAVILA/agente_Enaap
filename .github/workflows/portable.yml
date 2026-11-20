@@ -45,6 +45,8 @@ jobs:
           --icon enaap\assets\enaap.ico
           --add-data "enaap\assets;enaap\assets"
           --hidden-import win32timezone
+          --hidden-import google_auth_oauthlib.flow
+          --collect-data googleapiclient
           run.py
 
       - name: Armar ZIP portable

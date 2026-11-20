@@ -105,7 +105,7 @@ class GoogleCalendar:
     def conectado(self) -> bool:
         return self.token_path.exists()
 
-    def servicio(self, interactivo: bool = False):
+    def servicio(self, interactivo: bool = False, al_url=None):
         if self._srv is not None:
             return self._srv
         from google.auth.transport.requests import Request
@@ -121,14 +121,38 @@ class GoogleCalendar:
             if not interactivo:
                 raise RuntimeError("Google Calendar no autorizado (Configuración > Conectar Google)")
             from google_auth_oauthlib.flow import InstalledAppFlow
-            flow = InstalledAppFlow.from_client_secrets_file(self.credenciales, SCOPES)
-            creds = flow.run_local_server(port=0)
+
+            class _Flujo(InstalledAppFlow):
+                # Captura la URL de permisos para que la interfaz la abra y la muestre
+                # (mas fiable que abrir el navegador desde un hilo de fondo).
+                def authorization_url(self, **kw):
+                    url, estado = super().authorization_url(**kw)
+                    if al_url:
+                        al_url(url)
+                    return url, estado
+
+            flow = _Flujo.from_client_secrets_file(self.credenciales, SCOPES)
+            try:
+                creds = flow.run_local_server(
+                    host="localhost", port=0, open_browser=al_url is None,
+                    authorization_prompt_message="", timeout_seconds=300,
+                    success_message="Listo: Agente Enaap ya está conectado a tu Google Calendar. "
+                                    "Puedes cerrar esta pestaña.")
+            except Exception as e:
+                if "Timed out" in str(e) or type(e).__name__ == "WSGITimeoutError":
+                    raise TimeoutError("No se completó el permiso en el navegador en 5 minutos") from e
+                if "access_denied" in str(e):
+                    raise PermissionError("Se canceló o se negó el permiso en Google") from e
+                raise
+            if creds is None:
+                raise TimeoutError("No se completó el inicio de sesión en 5 minutos")
         self.token_path.write_text(creds.to_json(), encoding="utf-8")
         self._srv = build("calendar", "v3", credentials=creds, cache_discovery=False)
         return self._srv
 
-    def conectar(self) -> None:
-        self.servicio(interactivo=True)
+    def conectar(self, al_url=None) -> None:
+        self._srv = None
+        self.servicio(interactivo=True, al_url=al_url)
 
     def desconectar(self) -> None:
         self._srv = None
