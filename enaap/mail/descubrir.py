@@ -19,15 +19,26 @@ from .thunderbird import bandejas
 
 
 # ---------------------------------------------------------------- Outlook
+# CO_E_CLASSSTRING / REGDB_E_CLASSNOTREG: la clase Outlook.Application no existe
+_SIN_OUTLOOK = (-2147221005, -2147221164)
+
+
 def cuentas_outlook() -> list[dict]:
     """Cuentas y buzones del perfil de Outlook (usa COM; solo Windows)."""
     if sys.platform != "win32":
         return []
     import pythoncom
+    import pywintypes
     import win32com.client
     pythoncom.CoInitialize()
     try:
-        ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
+        try:
+            app = win32com.client.Dispatch("Outlook.Application")
+        except pywintypes.com_error as e:
+            if e.args and e.args[0] in _SIN_OUTLOOK:
+                return []                       # Outlook no esta instalado: no es un error
+            raise RuntimeError("Outlook no respondió (¿está abierto con un diálogo pendiente?)") from e
+        ns = app.GetNamespace("MAPI")
         nombres = {}
         try:
             for i in range(1, ns.Accounts.Count + 1):
