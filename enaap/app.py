@@ -191,13 +191,13 @@ class App:
         self._ultimo_estado = a.estado
 
     def _resumen(self, r):
-        self.overlay.llamar_atencion()
+        self.overlay.celebrar()          # sin pasar al frente: solo los recordatorios saltan
         urg = "".join(f"<br>• {html.escape(u[:60])}" for u in r["urgentes"][:3])
         self.overlay.decir(f"<b>☀ Buenos días.</b> {html.escape(r['frase'])}{urg}", 0,
                            [("resumen", "Ver resumen"), ("cerrar", "Luego")])
 
     def _asignados(self, recs):
-        self.overlay.llamar_atencion()
+        self.overlay.celebrar()
         lista = "".join(f"<br>• {html.escape(r.titulo)} <small>({html.escape(r.creado_por_nombre)})</small>"
                         for r in recs[:4])
         self.overlay.decir(f"<b>Te asignaron {len(recs)} tarea(s):</b>{lista}", 0,
@@ -221,7 +221,8 @@ class App:
     def abrir_panel(self, pestaña: str = ""):
         self.panel.refrescar()
         if hasattr(self.panel, "l_usuarios"):
-            self.panel.refrescar_equipo()
+            self.panel.refrescar_equipo()      # copia en memoria, instantaneo
+            self.n.refrescar_equipo()          # y pide una nueva en segundo plano
         if pestaña:
             for i in range(self.panel.tabs.count()):
                 if self.panel.tabs.tabText(i).startswith(pestaña):
@@ -236,7 +237,7 @@ class App:
     def _traer_avatar(self):
         self.overlay.posicion_inicial(None)
         self.overlay.show()
-        self.overlay.llamar_atencion()
+        self.overlay.celebrar()
 
     def _ajustes_cambiados(self, cfg):
         self.cfg = cfg

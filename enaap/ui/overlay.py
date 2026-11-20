@@ -15,6 +15,7 @@ Interacciones:
 from __future__ import annotations
 
 import math
+import sys
 import random
 import time
 
@@ -23,6 +24,7 @@ from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
+from .capas import BANDERAS_FONDO, fijar_capa
 from .globo import Globo
 from .mascota import EnaapRender
 
@@ -45,12 +47,19 @@ class Overlay(QWidget):
     interaccion = Signal(str)
 
     def __init__(self, tam: int = 150):
-        super().__init__(None, Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint)
+        # Vive al fondo, sobre el escritorio: no tapa tus ventanas ni roba el foco.
+        # Solo pasa al frente (llamar_atencion) cuando vence un recordatorio.
+        super().__init__(None, BANDERAS_FONDO)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setMouseTracking(True)
         self.setCursor(Qt.OpenHandCursor)
         self.render_ = EnaapRender(tam)
         self.globo = Globo()
+        self.globo.cerrado.connect(lambda: self.en_frente and self.al_fondo())
+        self.en_frente = False
+        self.t_volver = QTimer(self, singleShot=True, timeout=self.al_fondo)
+        self._t_capa = 0.0
         self._pix: QPixmap | None = None
         self._aplicar_tam(tam)
 
@@ -118,11 +127,23 @@ class Overlay(QWidget):
             self._particula("!", 3)
         self._ultimo_estado = animo.estado
 
-    def llamar_atencion(self) -> None:
-        """Salta al frente: se trae arriba de todo, salta y tiembla."""
+    def _capa(self, arriba: bool) -> None:
+        self.en_frente = arriba
+        self.globo.al_frente = arriba
+        fijar_capa(self, arriba)
+        fijar_capa(self.globo, arriba)
+
+    def al_fondo(self) -> None:
+        self.t_volver.stop()
+        self._capa(False)
+
+    def llamar_atencion(self, segundos: int = 90) -> None:
+        """Recordatorio: salta al frente de todas las ventanas, salta y tiembla.
+        Vuelve al fondo cuando se responde/cierra el globo o tras `segundos`."""
         self._despertar()
         self.show()
-        self.raise_()
+        self._capa(True)
+        self.t_volver.start(segundos * 1000)
         self.render_.reaccion("sorpresa", 18)
         self._particula("!", 4)
         QTimer.singleShot(450, lambda: self.render_.reaccion("sorpresa", 14))
@@ -308,6 +329,11 @@ class Overlay(QWidget):
 
     def _tick(self):
         ahora = time.time()
+        # reafirmar la capa del fondo (otras ventanas pueden reordenar el z-order)
+        if not self.en_frente and not self._arrastrando and ahora - self._t_capa > 3:
+            self._t_capa = ahora
+            if sys.platform == "win32":
+                fijar_capa(self, False)
         dt = min(0.05, ahora - self._t_ult)
         self._t_ult = ahora
         r = self.render_

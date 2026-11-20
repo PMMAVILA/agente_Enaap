@@ -6,14 +6,18 @@ from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from .capas import BANDERAS_FONDO, fijar_capa
+
 COLA = 14
 
 
 class Globo(QWidget):
     accion = Signal(str)
+    cerrado = Signal()
 
     def __init__(self):
-        super().__init__(None, Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint)
+        super().__init__(None, BANDERAS_FONDO)
+        self.al_frente = False
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.cola_abajo = True
@@ -54,7 +58,11 @@ class Globo(QWidget):
         if segundos > 0:
             self.t_ocultar.start(segundos * 1000)
         self.show()
-        self.raise_()
+        fijar_capa(self, self.al_frente)
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        self.cerrado.emit()
 
     def ubicar(self, ancla: QPoint, pantalla) -> None:
         """Coloca el globo sobre (o bajo) el punto ancla (cabeza del avatar)."""

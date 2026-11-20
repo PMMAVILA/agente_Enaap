@@ -90,9 +90,10 @@ class Panel(QWidget):
 
         n = self.n
         n.datos_cambio.connect(self.refrescar)
-        n.correos_cambio.connect(self.refrescar_correos)
+        n.correos_cambio.connect(lambda: (self.refrescar_correos(), self.refrescar_hoy()))
         n.animo_cambio.connect(lambda a: self.l_sub.setText(self._subtitulo(a.frase)))
         n.resumen_listo.connect(lambda _: self.refrescar_resumen())
+        n.equipo_cambio.connect(self.refrescar_equipo)
 
     # ================================================================== tabs
     def _construir_tabs(self):
@@ -112,7 +113,10 @@ class Panel(QWidget):
 
     def _subtitulo(self, frase: str) -> str:
         cfg = self.n.cfg
-        red = "red conectada" if self.n.agenda.red.raiz and cfg.carpeta_red else "sin carpeta de red"
+        if not cfg.carpeta_red:
+            red = "sin carpeta de red"
+        else:
+            red = {True: "red conectada", False: "red no disponible", None: "conectando a la red…"}[self.n.red_ok]
         return f"Perfil {NOMBRE_PERFIL[cfg.perfil]} · {cfg.usuario} · {red}" + (f" — {frase}" if frase else "")
 
     # ------------------------------------------------------------------ hoy
@@ -317,7 +321,6 @@ class Panel(QWidget):
                 self.t_correos.setItem(i, j, it)
         self.l_correo_est.setText(f"{len(cs)} correos · {len(self.n.correos_pendientes())} pendientes · "
                                   f"actualizado {datetime.now():%H:%M}")
-        self.refrescar_hoy()
 
     # ------------------------------------------------------------------ resumen
     def _tab_resumen(self):
@@ -479,7 +482,7 @@ class Panel(QWidget):
         b_re.clicked.connect(self._reasignar)
         b_nuevo.clicked.connect(self._tarea_para)
         b_mio.clicked.connect(self._reasignar_mio)
-        b_act.clicked.connect(self.refrescar_equipo)
+        b_act.clicked.connect(self.n.refrescar_equipo)
         dv.addWidget(_fila(b_re, b_nuevo, b_mio, "stretch", b_act))
         sp.addWidget(der)
         sp.setSizes([240, 640])
@@ -492,10 +495,11 @@ class Panel(QWidget):
         if not hasattr(self, "l_usuarios"):
             return
         actual = self.l_usuarios.currentItem().data(Qt.UserRole)["usuario"] if self.l_usuarios.currentItem() else None
+        self.l_usuarios.blockSignals(True)
         self.l_usuarios.clear()
-        usuarios = self.n.agenda.equipo_visible()
+        usuarios = self.n.equipo          # copia en memoria: aqui nunca se lee la red
         for u in usuarios:
-            pend = sum(1 for r in self.n.agenda.agenda_de(u["usuario"]) if r.pendiente)
+            pend = sum(1 for r in self.n.agendas_equipo.get(u["usuario"], []) if r.pendiente)
             ult = (parse_iso(u.get("ultima_conexion")) or datetime.min)
             en_linea = "🟢" if datetime.now() - ult < timedelta(minutes=5) else "⚪"
             it = QListWidgetItem(f"{en_linea} {u.get('nombre')}  ({u['usuario']})\n"
@@ -504,11 +508,22 @@ class Panel(QWidget):
             self.l_usuarios.addItem(it)
             if u["usuario"] == actual:
                 self.l_usuarios.setCurrentItem(it)
-        if not usuarios:
-            self.l_equipo_est.setText("No hay usuarios visibles: configura la carpeta de red y pide al equipo "
-                                      "que inicie el Agente Enaap al menos una vez.")
+        self.l_usuarios.blockSignals(False)
+        if self.l_usuarios.currentItem() is None and self.l_usuarios.count():
+            self.l_usuarios.setCurrentRow(0)
+        self.refrescar_agenda_usuario()
+        if self.n.red_ok is False:
+            self.l_equipo_est.setText(f"⚠️ La carpeta {self.n.cfg.carpeta_red} no responde; "
+                                      "reintento automático cada minuto.")
+        elif self.n.equipo_actualizado is None:
+            self.l_equipo_est.setText("Cargando agenda del equipo…")
+        elif not usuarios:
+            self.l_equipo_est.setText("No hay usuarios visibles: pide al equipo que inicie el Agente Enaap "
+                                      "al menos una vez con la misma carpeta de red.")
         else:
-            self.l_equipo_est.setText(f"{len(usuarios)} usuario(s) en {self.n.cfg.carpeta_red}")
+            self.l_equipo_est.setText(f"{len(usuarios)} usuario(s) · actualizado "
+                                      f"{self.n.equipo_actualizado:%H:%M:%S}")
+        self.l_sub.setText(self._subtitulo(""))
 
     def _usuario_sel(self) -> dict | None:
         it = self.l_usuarios.currentItem()
@@ -516,7 +531,7 @@ class Panel(QWidget):
 
     def refrescar_agenda_usuario(self):
         u = self._usuario_sel()
-        recs = self.n.agenda.agenda_de(u["usuario"]) if u else []
+        recs = self.n.agendas_equipo.get(u["usuario"], []) if u else []
         recs = [r for r in recs if r.estado != "reasignado"]
         from ..priority import ordenar_recordatorios
         recs = ordenar_recordatorios(recs)
@@ -531,7 +546,7 @@ class Panel(QWidget):
                 self.t_equipo.setItem(i, j, it)
 
     def _elegir_destino(self, excluir: str = "") -> dict | None:
-        opciones = [u for u in self.n.agenda.red.usuarios() if u["usuario"] != excluir and
+        opciones = [u for u in self.n.usuarios_red if u["usuario"] != excluir and
                     (u.get("perfil") in self.n.cfg.permisos["ver_agenda_de"] or u["usuario"] == self.n.cfg.usuario)]
         if not opciones:
             QMessageBox.information(self, "Reasignar", "No hay otros usuarios disponibles.")
@@ -549,7 +564,7 @@ class Panel(QWidget):
         dest = self._elegir_destino(excluir=u["usuario"])
         if dest:
             self.n.reasignar(rec, dest["usuario"], dest["nombre"])
-            self.refrescar_agenda_usuario()
+            self.l_equipo_est.setText(f"Reasignando «{rec.titulo}» a {dest['nombre']}…")
 
     def _reasignar_mio(self):
         u = self._usuario_sel()
@@ -561,7 +576,7 @@ class Panel(QWidget):
                                         etiquetas, 0, False)
         if ok:
             self.n.reasignar(mios[etiquetas.index(elec)], u["usuario"], u["nombre"])
-            self.refrescar_agenda_usuario()
+            self.l_equipo_est.setText(f"Reasignando a {u['nombre']}…")
 
     def _tarea_para(self):
         u = self._usuario_sel()
@@ -573,7 +588,7 @@ class Panel(QWidget):
                                              [NOMBRE_PRIORIDAD[p] for p in PRIORIDADES], 1, False)
             p = PRIORIDADES[[NOMBRE_PRIORIDAD[x] for x in PRIORIDADES].index(prio)] if ok2 else "media"
             self.n.asignar_nuevo(u["usuario"], u["nombre"], t.strip(), prioridad=p)
-            self.refrescar_agenda_usuario()
+            self.l_equipo_est.setText(f"Asignando tarea a {u['nombre']}…")
 
     # ------------------------------------------------------------------ ajustes
     def _tab_ajustes(self):
@@ -614,5 +629,3 @@ class Panel(QWidget):
         self.refrescar_recs()
         if hasattr(self, "t_correos"):
             self.refrescar_correos()
-        if hasattr(self, "l_usuarios") and self.isVisible():
-            self.refrescar_equipo()

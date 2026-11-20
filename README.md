@@ -25,8 +25,10 @@ en el asistente de la primera vez.
 
 ## El avatar
 
-Es una ventana transparente que queda siempre encima del escritorio. Por defecto mide 150 px;
-se cambia con Ctrl + rueda del mouse o desde Configuración.
+Es una ventana transparente que vive **en el fondo, sobre el escritorio**: queda detrás de tus
+ventanas y no les quita el foco. **Solo pasa al frente cuando vence un recordatorio**, y vuelve
+al fondo al responder el globo (o a los 90 s). Por defecto mide 150 px; se cambia con
+Ctrl + rueda del mouse o desde Configuración.
 
 | Acción | Cómo reacciona Enaap |
 |---|---|
@@ -48,6 +50,11 @@ se cambia con Ctrl + rueda del mouse o desde Configuración.
 
 **Recordatorios.** Cuando vence uno, Enaap pasa al frente de todas las ventanas, salta y muestra un
 globo con los botones *Hecho*, *10 min* y *Abrir*. También manda una notificación a la bandeja.
+Los demás avisos (resumen del día, tareas asignadas, correos) aparecen en el globo sin sacarlo del fondo.
+
+**Red lenta o caída.** La carpeta compartida y Google se leen y escriben siempre en segundo plano;
+la interfaz solo toca el archivo local. Antes de tocar `\\servidor\...` se comprueba en 1,5 s que
+el servidor responda (puerto 445); si no responde, se reintenta al minuto.
 
 ## Cómo se enlazan los recordatorios
 
