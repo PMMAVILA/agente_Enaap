@@ -144,6 +144,11 @@ class Nucleo(QObject):
         for t in (self.t_recordatorios, self.t_red, self.t_correo):
             t.stop()
         self.pool_correo.shutdown(wait=False, cancel_futures=True)
+        try:
+            from .mail.trabajador import cerrar
+            cerrar()
+        except Exception:
+            pass
         self.pool_red.shutdown(wait=False, cancel_futures=True)
 
     def _en_fondo(self, fn, *a, pool=None):

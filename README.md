@@ -208,6 +208,22 @@ las imágenes de Enaap y las fuentes Archivo.
 
 En Configuración puedes activar **Iniciar con Windows**; usa la clave `HKCU\...\Run`.
 
+## Rendimiento con buzones grandes
+
+- La lectura de Thunderbird y de Outlook corre en un **proceso aparte con prioridad baja**. Por
+  más que pesen los buzones, la ventana y el avatar no se traban (el GIL de Python queda fuera).
+- **Lectura incremental:**
+  - si el archivo del buzón creció, solo se lee lo nuevo;
+  - si solo cambió una marca de leído o borrado, se relee esa cabecera;
+  - si se compactó, se lee completo.
+- La Bandeja de entrada se muestra primero. Las subcarpetas tienen un tope de 48 MB y de 20 s
+  por revisión; lo que falte se completa en las siguientes.
+- La tabla de correos es **virtual**: solo dibuja las filas que se ven, haya 30 o 30.000. El
+  panel solo refresca la pestaña visible y no hace nada si está cerrado.
+- `AgenteEnaap.exe --autoprueba informe.json` arma un buzón de 6.000 correos, lo lee en el
+  proceso aparte y mide la traba de la interfaz. La compilación de Windows lo ejecuta y falla si
+  algo no está bien.
+
 ## Pruebas
 
 ```bash

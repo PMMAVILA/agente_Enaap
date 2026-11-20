@@ -75,10 +75,10 @@ def crear_lector(cfg: Config):
         # un solo lector COM para todas las cuentas de Outlook ("" = todas)
         ids = [] if any(not c["id"] for c in outlook) else [c["id"] for c in outlook]
         lectores.append(LectorOutlook(ids, {c["id"]: c.get("nombre", "") for c in outlook},
-                                      cfg.todas_carpetas_correo))
+                                      cfg.todas_carpetas_correo, en_proceso=True))
     for c in cuentas:
         if c["cliente"] == "thunderbird":
             from .thunderbird import LectorThunderbird
             lectores.append(LectorThunderbird(c.get("perfil", ""), c["id"], c.get("nombre", ""),
-                                              cfg.todas_carpetas_correo))
+                                              cfg.todas_carpetas_correo, en_proceso=True))
     return lectores[0] if len(lectores) == 1 else LectorMultiple(lectores)

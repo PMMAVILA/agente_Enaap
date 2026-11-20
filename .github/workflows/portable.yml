@@ -67,6 +67,13 @@ jobs:
           Stop-Process -Id $p.Id -Force
           Write-Host "El exe sigue en ejecucion tras 12 s: OK"
 
+      - name: Autoprueba del ejecutable (proceso lector + buzon grande)
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\AgenteEnaap\AgenteEnaap.exe -ArgumentList "--autoprueba","$env:RUNNER_TEMP\autoprueba.json" -PassThru -Wait
+          Get-Content "$env:RUNNER_TEMP\autoprueba.json"
+          if ($p.ExitCode -ne 0) { Write-Error "La autoprueba falló (código $($p.ExitCode))"; exit 1 }
+
       - uses: actions/upload-artifact@v4
         with:
           name: AgenteEnaap-portable

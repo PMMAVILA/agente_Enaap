@@ -228,6 +228,106 @@ def _partir_mbox(datos: bytes) -> list[bytes]:
     return out
 
 
+# --------------------------------------------------------------------------- mbox incremental
+_VENTANAS: dict[str, dict] = {}     # ruta -> {"tam", "mtime", "param", "msgs": [(offset, Correo)]}
+
+
+def _con_offsets(datos: bytes, base: int) -> list[tuple[int, bytes]]:
+    """Como _partir_mbox pero devolviendo el offset de cada mensaje en el archivo."""
+    out, pos, n = [], 0, len(datos)
+    if datos.startswith(b"From "):
+        fin = datos.find(b"\n", 0)
+        pos = n if fin < 0 else fin + 1
+    inicio = 0
+    while pos < n:
+        sig = datos.find(b"\nFrom ", pos)
+        trozo = datos[pos:sig if sig >= 0 else n]
+        if trozo.strip():
+            out.append((base + inicio, trozo))
+        if sig < 0:
+            break
+        inicio = sig + 1
+        fin = datos.find(b"\n", sig + 1)
+        pos = n if fin < 0 else fin + 1
+    return out
+
+
+def _leer_desde(ruta: Path, desde: int) -> tuple[int, bytes]:
+    with open(ruta, "rb") as fh:
+        fh.seek(desde)
+        datos = fh.read()
+    if desde and not datos.startswith(b"From "):          # alinear al inicio de un mensaje
+        corte = datos.find(b"\nFrom ")
+        if corte < 0:
+            return desde + len(datos), b""
+        desde, datos = desde + corte + 1, datos[corte + 1:]
+    return desde, datos
+
+
+_RE_ESTADO = re.compile(rb"^X-Mozilla-Status:\s*([0-9a-fA-F]{1,4})", re.M)
+
+
+def _refrescar_marcas(ruta: Path, msgs: list) -> list:
+    """Thunderbird cambia leido/borrado dentro del archivo: se relee solo esa cabecera."""
+    vivos = []
+    try:
+        with open(ruta, "rb") as fh:
+            for off, c in msgs:
+                fh.seek(off)
+                cab = fh.read(1500)
+                m = _RE_ESTADO.search(cab)
+                if m:
+                    flags = int(m.group(1), 16)
+                    if flags & MSG_EXPUNGED:
+                        continue
+                    c.leido = bool(flags & MSG_READ)
+                vivos.append((off, c))
+    except OSError:
+        return msgs
+    return vivos
+
+
+def leer_mbox_incremental(ruta: Path, n_min: int, limite, tope: Optional[int] = None) -> list[Correo]:
+    """Correos de un mbox leyendo solo lo nuevo: si el archivo crecio, solo lo agregado;
+    si cambio sin crecer, solo las marcas de leido; si se achico (compactado), completo."""
+    st = ruta.stat()
+    param = (n_min, limite.date() if limite else None, tope)
+    v = _VENTANAS.get(str(ruta))
+    if v and v["param"] == param and st.st_size >= v["tam"]:
+        if st.st_size == v["tam"] and st.st_mtime_ns == v["mtime"]:
+            return [c for _, c in v["msgs"]]
+        if st.st_size > v["tam"]:                             # llegaron correos nuevos
+            base, datos = _leer_desde(ruta, v["tam"])
+            for off, crudo in _con_offsets(datos, base):
+                c = mensaje_a_correo(crudo, str(ruta))
+                if c:
+                    v["msgs"].append((off, c))
+        v["msgs"] = _refrescar_marcas(ruta, v["msgs"])
+        v["tam"], v["mtime"] = st.st_size, st.st_mtime_ns
+        return [c for _, c in v["msgs"]]
+    # lectura completa de la ventana necesaria (crece hasta cubrir el periodo)
+    tam, trozo = st.st_size, COLA_BYTES
+    while True:
+        base, datos = _leer_desde(ruta, max(0, tam - trozo))
+        pares = _con_offsets(datos, base)
+        if limite is None:
+            pares = pares[-max(1, n_min):] if n_min else pares
+            break
+        primero = next((d for d in (_fecha_rapida(x) for _, x in pares) if d), None)
+        if trozo >= tam or trozo >= (tope or MAX_COLA_BYTES) or len(pares) >= MAX_CORREOS or \
+                (primero is not None and primero < limite):
+            pares = pares[-MAX_CORREOS:]
+            break
+        trozo *= 2
+    msgs = []
+    for off, crudo in pares:
+        c = mensaje_a_correo(crudo, str(ruta))
+        if c:
+            msgs.append((off, c))
+    _VENTANAS[str(ruta)] = {"tam": st.st_size, "mtime": st.st_mtime_ns, "param": param, "msgs": msgs}
+    return [c for _, c in msgs]
+
+
 def _decodificar(valor) -> str:
     return str(valor or "").strip()
 
@@ -258,11 +358,33 @@ def _texto_cabecera(valor) -> str:
     """Decodifica =?utf-8?...?= y similares (tildes, ñ)."""
     if valor is None:
         return ""
+    texto = str(valor)
+    if any("\udc80" <= ch <= "\udcff" for ch in texto):
+        # cabecera con UTF-8 "crudo" (sin =?utf-8?...?=): compat32 la deja con sustitutos
+        crudo = texto.encode("ascii", "surrogateescape")
+        try:
+            texto = crudo.decode("utf-8")
+        except UnicodeDecodeError:
+            texto = crudo.decode("cp1252", "replace")
     try:
         from email.header import decode_header, make_header
-        return str(make_header(decode_header(str(valor)))).strip()
+        return str(make_header(decode_header(texto))).strip()
     except Exception:
-        return str(valor).strip()
+        return texto.strip()
+
+
+def _cabecera_cruda(cabeceras: bytes, nombre: bytes) -> Optional[str]:
+    """Valor de una cabecera leido de los bytes originales (respeta UTF-8 sin codificar
+    y lineas plegadas); luego se decodifican las partes =?...?=."""
+    m = re.search(rb"^" + nombre + rb":[ \t]*(.*(?:\r?\n[ \t].*)*)", cabeceras, re.M | re.I)
+    if not m:
+        return None
+    crudo = re.sub(rb"\r?\n[ \t]+", b" ", m.group(1)).strip()
+    try:
+        texto = crudo.decode("utf-8")
+    except UnicodeDecodeError:
+        texto = crudo.decode("cp1252", "replace")
+    return _texto_cabecera(texto)
 
 
 def _carga_texto(parte) -> str:
@@ -315,12 +437,13 @@ def _analizar(crudo: bytes) -> Optional[Correo]:
         except Exception:
             continue
 
-    mid = _texto_cabecera(msg.get("Message-ID")) or hashlib.sha1(crudo[:16000]).hexdigest()
+    cab = crudo[:corte]
+    mid = _cabecera_cruda(cab, b"Message-ID") or hashlib.sha1(crudo[:16000]).hexdigest()
     prioridad = str(msg.get("X-Priority", "3")).strip()[:1]
     return Correo(
         id=mid,
-        asunto=_texto_cabecera(msg.get("Subject")) or "(sin asunto)",
-        remitente=_texto_cabecera(msg.get("From")),
+        asunto=_cabecera_cruda(cab, b"Subject") or "(sin asunto)",
+        remitente=_cabecera_cruda(cab, b"From") or "",
         recibido=recibido,
         leido=bool(flags & MSG_READ),
         importante=prioridad in ("1", "2") or "high" in str(msg.get("Importance", "")).lower(),
@@ -394,11 +517,13 @@ def exe_thunderbird(perfil: Optional[Path] = None) -> Optional[str]:
 class LectorThunderbird:
     nombre = "Thunderbird"
 
-    def __init__(self, perfil: str = "", cuenta: str = "", nombre: str = "", todas_carpetas: bool = True):
+    def __init__(self, perfil: str = "", cuenta: str = "", nombre: str = "", todas_carpetas: bool = True,
+                 en_proceso: bool = False):
         self.perfil = Path(perfil) if perfil else None
         self.cuenta = Path(cuenta) if cuenta else None     # carpeta de la cuenta elegida
         self.nombre_cuenta = nombre
         self.todas_carpetas = todas_carpetas
+        self.en_proceso = en_proceso           # leer en el proceso trabajador (no traba la interfaz)
         self._ubic: dict[str, tuple] = {}      # id -> (carpeta, Message-ID original, fecha)
         self.estadisticas: list[dict] = []     # por carpeta: cuantos y desde que fecha
 
@@ -410,6 +535,17 @@ class LectorThunderbird:
 
     def ultimos(self, n: int = 50, dias: int = 0, solo_bandeja: bool = False,
                 presupuesto_s: float = 20.0) -> list[Correo]:
+        if self.en_proceso:
+            from .trabajador import leer_en_proceso
+            correos, self.estadisticas, ubic = leer_en_proceso(
+                str(self.perfil or ""), str(self.cuenta or ""), self.nombre_cuenta, self.todas_carpetas,
+                n, dias, solo_bandeja)
+            self._ubic.update(ubic)
+            return correos
+        return self._ultimos_local(n, dias, solo_bandeja, presupuesto_s)
+
+    def _ultimos_local(self, n: int = 50, dias: int = 0, solo_bandeja: bool = False,
+                       presupuesto_s: float = 20.0) -> list[Correo]:
         """Lee la Bandeja de entrada y (si corresponde) subcarpetas.
         - `solo_bandeja`: pasada rapida para mostrar algo en segundos.
         - Una carpeta sin cambios (mismo tamano y fecha) no se vuelve a leer: cache.
@@ -446,12 +582,14 @@ class LectorThunderbird:
                           for c in (previo[1] if previo else [])]
                 estado = "pendiente (se lee en la próxima revisión)"
             else:
-                leidos = []
                 tope = None if es_inbox else 48 * 1024 * 1024
-                for crudo in leer_bandeja_desde(bandeja, n_min, limite, tope):
-                    c = mensaje_a_correo(crudo, str(bandeja))
-                    if c and (limite is None or es_inbox or c.recibido >= limite):
-                        leidos.append(c)
+                if bandeja.is_file():
+                    crudos_c = leer_mbox_incremental(bandeja, n_min, limite, tope)
+                else:
+                    crudos_c = [c for c in (mensaje_a_correo(x, str(bandeja))
+                                            for x in leer_bandeja_desde(bandeja, n_min, limite, tope)) if c]
+                leidos = [Correo(**{k: getattr(c, k) for k in c.__dataclass_fields__}) for c in crudos_c
+                          if limite is None or es_inbox or c.recibido >= limite]
                 base = self.nombre_cuenta or bandeja.parent.name
                 for c in leidos:
                     c.cuenta = base if es_inbox else f"{base} · {nombre_carpeta}"

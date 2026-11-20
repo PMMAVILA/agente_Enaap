@@ -28,11 +28,13 @@ def _dt(v) -> datetime:
 class LectorOutlook:
     nombre = "Outlook"
 
-    def __init__(self, cuenta="", nombres: dict | None = None, todas_carpetas: bool = True):
+    def __init__(self, cuenta="", nombres: dict | None = None, todas_carpetas: bool = True,
+                 en_proceso: bool = False):
         # StoreID elegido, o lista de StoreIDs; "" / [] = todas las cuentas
         self.cuentas = [cuenta] if isinstance(cuenta, str) and cuenta else list(cuenta or [])
         self.nombres = nombres or {}    # StoreID -> nombre a mostrar
         self.todas_carpetas = todas_carpetas   # incluir subcarpetas de la Bandeja de entrada
+        self.en_proceso = en_proceso           # leer en el proceso trabajador (no traba la interfaz)
         self.estadisticas: list[dict] = []
         self._ns = None
 
@@ -78,6 +80,15 @@ class LectorOutlook:
 
     def ultimos(self, n: int = 50, dias: int = 0, solo_bandeja: bool = False,
                 presupuesto_s: float = 20.0) -> list[Correo]:
+        if self.en_proceso:
+            from .trabajador import leer_outlook_en_proceso
+            correos, self.estadisticas = leer_outlook_en_proceso(
+                self.cuentas, self.nombres, self.todas_carpetas, n, dias, solo_bandeja)
+            return correos
+        return self._ultimos_local(n, dias, solo_bandeja, presupuesto_s)
+
+    def _ultimos_local(self, n: int = 50, dias: int = 0, solo_bandeja: bool = False,
+                       presupuesto_s: float = 20.0) -> list[Correo]:
         """Los `n` mas recientes por cuenta y, ademas, todos los de los ultimos `dias`
         (para no perder pendientes antiguos). Tope de seguridad: MAX_CORREOS por cuenta."""
         limite = datetime.now() - timedelta(days=dias) if dias else None

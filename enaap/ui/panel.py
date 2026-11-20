@@ -25,6 +25,9 @@ ORDENES_CORREO = (("prioridad", "Ordenar: prioridad"), ("antiguos", "Ordenar: m�
                   ("nuevos", "Ordenar: más nuevos primero"))
 
 
+TOPE_CHECKLIST = 250        # el checklist muestra los 250 primeros; la pestaña Correos, todos
+
+
 def _boton(t, sec=True):
     b = QPushButton(t)
     b.setProperty("secundario", sec)
@@ -89,6 +92,7 @@ class Panel(QWidget):
         lay.addLayout(cab)
 
         self.tabs = QTabWidget()
+        self.tabs.currentChanged.connect(lambda _: self._refrescar_pestana(self.tabs.currentWidget()))
         lay.addWidget(self.tabs)
         self._construir_tabs()
 
@@ -108,14 +112,17 @@ class Panel(QWidget):
     def _construir_tabs(self):
         self.tabs.clear()
         cfg = self.n.cfg
-        self.tabs.addTab(self._tab_hoy(), "✔ Pendientes de hoy")
+        self.w_hoy = self._tab_hoy()
+        self.tabs.addTab(self.w_hoy, "✔ Pendientes de hoy")
         from .agenda import MiAgenda
         self.agenda_personal = MiAgenda(self.n)
         self.tabs.addTab(self.agenda_personal, "📅 Mi agenda")
         if cfg.puede("correo"):
-            self.tabs.addTab(self._tab_correos(), "✉ Correos")
+            self.w_correos = self._tab_correos()
+            self.tabs.addTab(self.w_correos, "✉ Correos")
             self.tabs.addTab(self._tab_resumen(), "☀ Resumen del día")
-        self.tabs.addTab(self._tab_recordatorios(), "⏰ Recordatorios")
+        self.w_recs = self._tab_recordatorios()
+        self.tabs.addTab(self.w_recs, "⏰ Recordatorios")
         if cfg.permisos["ver_agenda_de"]:
             self.tabs.addTab(self._tab_equipo(), "👥 Agenda del equipo")
         self.tabs.addTab(self._tab_ajustes(), "⚙ Configuración")
@@ -216,10 +223,17 @@ class Panel(QWidget):
         if self.n.cfg.puede("correo"):
             self._seccion(f"Correos pendientes ({len(correos)})")
             varias = self._varias_cuentas()          # una sola vez (antes: por cada correo)
-            for c in self._ordenar(correos):
+            ordenados = self._ordenar(correos)
+            for c in ordenados[:TOPE_CHECKLIST]:
                 cuenta = f"   · {c.cuenta}" if c.cuenta and varias else ""
                 self._item_check(f"[{NOMBRE_PRIORIDAD[c.prioridad]}]  ✉ {c.asunto}   · {c.motivo}{cuenta}",
                                  COLOR_PRIORIDAD[c.prioridad], False, c.id, ROL_CORREO)
+            if len(ordenados) > TOPE_CHECKLIST:
+                mas = QListWidgetItem(f"   … y {len(ordenados) - TOPE_CHECKLIST} correos pendientes más: "
+                                      "están todos en la pestaña ✉ Correos (Mostrar: solo pendientes).")
+                mas.setFlags(Qt.ItemIsEnabled)
+                mas.setForeground(QColor("#5C8B71"))
+                self.lista_hoy.addItem(mas)
         if futuros:
             self._seccion(f"Próximos días ({len(futuros)})")
             for r in futuros[:20]:
@@ -403,11 +417,17 @@ class Panel(QWidget):
         self.c_orden_correos = self._combo_orden()
         self.e_filtro = QLineEdit(placeholderText="🔎 Filtrar por asunto o remitente…")
         self.e_filtro.setClearButtonEnabled(True)
-        self.e_filtro.textChanged.connect(lambda _: self.refrescar_correos())
+        from PySide6.QtCore import QTimer
+        self._t_filtro = QTimer(self, singleShot=True, interval=220, timeout=self.refrescar_correos)
+        self.e_filtro.textChanged.connect(lambda _: self._t_filtro.start())   # espera a que termines de escribir
         v.addWidget(_fila(self.e_filtro, self.c_ver, self.c_orden_correos))
-        self.t_correos = QTableWidget(0, 7)
-        self.t_correos.setHorizontalHeaderLabels(["Prioridad", "Asunto", "De", "Cuenta", "Recibido", "Estado",
-                                                  "Motivo"])
+        from PySide6.QtWidgets import QTableView
+        from .modelo_correos import ModeloCorreos
+        self.m_correos = ModeloCorreos(self)
+        self.t_correos = QTableView()
+        self.t_correos.setModel(self.m_correos)
+        self.t_correos.setWordWrap(False)
+        self.t_correos.verticalHeader().setDefaultSectionSize(26)
         self.t_correos.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.t_correos.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.t_correos.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -435,9 +455,8 @@ class Panel(QWidget):
         return w
 
     def _correo_sel(self) -> Correo | None:
-        r = self.t_correos.currentRow()
-        it = self.t_correos.item(r, 0) if r >= 0 else None
-        return self._correo(it.data(ROL_CORREO)) if it else None
+        i = self.t_correos.currentIndex()
+        return self.m_correos.correo(i.row()) if i.isValid() else None
 
     def _recordar_correo(self):
         c = self._correo_sel()
@@ -457,25 +476,12 @@ class Panel(QWidget):
         if not hasattr(self, "t_correos"):
             return
         cs = self._correos_visibles()
-        self.t_correos.setRowCount(len(cs))
-        for i, c in enumerate(cs):
-            atendido = c.id in self.n.atendidos
-            vals = [NOMBRE_PRIORIDAD[c.prioridad], ("📅 " if c.es_convocatoria else "") + c.asunto,
-                    c.remitente, c.cuenta, c.recibido.strftime("%d/%m/%y %H:%M"),
-                    "atendido" if atendido else ("leído" if c.leido else "sin leer"), c.motivo]
-            for j, v in enumerate(vals):
-                it = QTableWidgetItem(v)
-                if j == 0:
-                    it.setData(ROL_CORREO, c.id)
-                    it.setForeground(QColor(COLOR_PRIORIDAD[c.prioridad]))
-                    f = it.font()
-                    f.setBold(True)
-                    it.setFont(f)
-                if not c.leido and j == 1:
-                    f = it.font()
-                    f.setBold(True)
-                    it.setFont(f)
-                self.t_correos.setItem(i, j, it)
+        sel = self._correo_sel()
+        self.m_correos.poner(cs, set(self.n.atendidos.datos))     # tabla virtual: instantaneo
+        if sel is not None:
+            fila = next((i for i, c in enumerate(cs) if c.id == sel.id), -1)
+            if fila >= 0:
+                self.t_correos.selectRow(fila)
         self._mostrar_estado_correo()
         dias = self.n.cfg.dias_correos
         periodo = f"últimos {dias} días" if dias else "últimos correos"
@@ -820,10 +826,23 @@ class Panel(QWidget):
             self._t_refresco.start(0)
 
     def refrescar(self):
+        """Refresca solo la pestaña visible; las demás quedan marcadas y se refrescan al
+        entrar en ellas (con miles de correos, redibujar todo trababa la interfaz)."""
         self._sucio = False
         if hasattr(self, "l_correo_est") or hasattr(self, "l_estado_hoy"):
             self._mostrar_estado_correo()
-        self.refrescar_hoy()
-        self.refrescar_recs()
-        if hasattr(self, "t_correos"):
+        actual = self.tabs.currentWidget() if hasattr(self, "tabs") else None
+        self._pestanas_sucias = {"hoy", "recs", "correos"}
+        self._refrescar_pestana(actual)
+
+    def _refrescar_pestana(self, w):
+        sucias = getattr(self, "_pestanas_sucias", set())
+        if w is getattr(self, "w_hoy", None) and "hoy" in sucias:
+            sucias.discard("hoy")
+            self.refrescar_hoy()
+        elif w is getattr(self, "w_recs", None) and "recs" in sucias:
+            sucias.discard("recs")
+            self.refrescar_recs()
+        elif w is getattr(self, "w_correos", None) and "correos" in sucias:
+            sucias.discard("correos")
             self.refrescar_correos()

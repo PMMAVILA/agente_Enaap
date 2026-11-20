@@ -365,7 +365,8 @@ class Overlay(QWidget):
         if self.globo.isVisible():
             self.globo.ubicar(self.cabeza, self.screen())
         activo = self._arrastrando or self._volando or r.react or self._particulas
-        self.timer.setInterval(45 if activo else (140 if r.dormido else 80))
+        # en reposo basta ~9 cuadros/s (la respiracion es lenta); rapido solo al interactuar
+        self.timer.setInterval(40 if activo else (200 if r.dormido else 110))
         self.update()
 
     def paintEvent(self, _):
