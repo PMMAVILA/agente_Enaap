@@ -16,6 +16,22 @@ from ..models import NOMBRE_PRIORIDAD, PRIORIDADES, Recordatorio
 from .estilo import COLOR_PRIORIDAD, COLORS, QSS
 
 ROL = Qt.UserRole
+NOMBRES_DESTINO = {"local": "Este equipo", "red": "Carpeta compartida", "google": "Google Calendar",
+                   "outlook": "Outlook", "thunderbird": "Thunderbird"}
+
+ICONO_FUENTE = {"reunion": "👥", "recordatorio": "⏰", "google": "🌐", "outlook": "📘", "thunderbird": "🐦"}
+NOMBRE_FUENTE = {"google": "Google Calendar", "outlook": "Outlook", "thunderbird": "Thunderbird"}
+
+
+def destino_por_defecto(n, d: str) -> bool:
+    """Lo creado nuevo se sincroniza con todo lo que este conectado y sea automatico."""
+    if d in ("local", "outlook"):
+        return True
+    if d == "red":
+        return bool(n.cfg.carpeta_red)
+    if d == "google":
+        return n.google_modo == "api" and n.google.conectado()
+    return False        # Thunderbird pide confirmar cada importacion: se marca a mano
 
 
 def _boton(t, sec=True):
@@ -67,18 +83,19 @@ class DialogoReunion(QDialog):
         f.addRow("Lugar:", self.e_lugar)
         f.addRow("Detalle:", self.e_detalle)
         f.addRow("Prioridad:", self.c_prio)
-        nombres = {"local": "Este equipo", "red": "Carpeta compartida", "google": "Google Calendar"}
         self.k_dest = {}
         fila = QWidget()
         h = QHBoxLayout(fila)
         h.setContentsMargins(0, 0, 0, 0)
-        for d in nucleo.cfg.permisos["destinos"]:
-            k = QCheckBox(nombres[d])
-            k.setChecked(d == "local" or (d == "google" and nucleo.google_modo == "api"
-                                          and nucleo.google.conectado()))
+        for d in nucleo.destinos_disponibles():
+            k = QCheckBox(NOMBRES_DESTINO[d])
+            k.setChecked(destino_por_defecto(nucleo, d))
+            if d == "thunderbird":
+                k.setToolTip("Thunderbird te pedirá confirmar la importación con un clic")
             self.k_dest[d] = k
             h.addWidget(k)
-        f.addRow("Guardar en:", fila)
+        h.addStretch(1)
+        f.addRow("Sincronizar con:", fila)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText("Agendar")
         bb.button(QDialogButtonBox.Cancel).setText("Cancelar")
@@ -114,13 +131,25 @@ class MiAgenda(QWidget):
         self.c_vista.addItem("Vista: día", "dia")
         self.c_vista.addItem("Vista: semana", "semana")
         self.b_nueva = _boton("+ Nueva reunión / sesión", False)
-        self.b_google = _boton("↻ Google")
+        self.b_google = _boton("↻ Actualizar calendarios")
         self.l_estado = QLabel(objectName="sub")
         for w in (self.b_hoy, self.c_vista, self.b_nueva, self.b_google):
             barra.addWidget(w)
         barra.addStretch(1)
         barra.addWidget(self.l_estado)
         v.addLayout(barra)
+        filtros = QHBoxLayout()
+        filtros.addWidget(QLabel("Mostrar:", objectName="sub"))
+        self.k_fuentes = {}
+        for k, t in (("enaap", "⏰ Enaap"), ("google", "🌐 Google"), ("outlook", "📘 Outlook"),
+                     ("thunderbird", "🐦 Thunderbird")):
+            c = QCheckBox(t)
+            c.setChecked(True)
+            c.toggled.connect(lambda _=False: self.refrescar())
+            self.k_fuentes[k] = c
+            filtros.addWidget(c)
+        filtros.addStretch(1)
+        v.addLayout(filtros)
 
         sp = QSplitter()
         self.cal = QCalendarWidget()
@@ -143,7 +172,10 @@ class MiAgenda(QWidget):
         self.b_hecho = _boton("✔ Hecho / reabrir")
         self.b_abrir = _boton("Ver detalle")
         self.b_gcal = _boton("📅 Agregar a Google")
-        for b in (self.b_hecho, self.b_abrir, self.b_gcal):
+        self.b_tb = _boton("🐦 Enviar a Thunderbird")
+        self.b_tb.setVisible(bool(nucleo.perfiles_thunderbird()))
+        self.b_tb.clicked.connect(self._a_thunderbird)
+        for b in (self.b_hecho, self.b_abrir, self.b_gcal, self.b_tb):
             fila.addWidget(b)
         fila.addStretch(1)
         dv.addLayout(fila)
@@ -155,13 +187,13 @@ class MiAgenda(QWidget):
                            wordWrap=True))
 
         self.b_gcal.setVisible(nucleo.cfg.puede("google"))
-        self.b_google.setVisible(nucleo.cfg.puede("google"))
+
         self.b_hoy.clicked.connect(lambda: self.cal.setSelectedDate(QDate.currentDate()))
         self.c_vista.currentIndexChanged.connect(lambda _: self.refrescar())
         self.cal.selectionChanged.connect(self.refrescar)
         self.cal.currentPageChanged.connect(lambda *_: self._marcar_dias())
         self.b_nueva.clicked.connect(self._nueva)
-        self.b_google.clicked.connect(self.n.refrescar_agenda_google)
+        self.b_google.clicked.connect(self.n.refrescar_agendas_externas)
         self.b_hecho.clicked.connect(self._hecho)
         self.b_abrir.clicked.connect(lambda: self._abrir(self.lista.currentItem()))
         self.b_gcal.clicked.connect(self._a_google)
@@ -172,24 +204,28 @@ class MiAgenda(QWidget):
 
     # ------------------------------------------------------------------ datos
     def _entradas(self) -> list[dict]:
-        """Recordatorios con fecha + eventos de Google (sin duplicar los creados por Enaap)."""
+        """Enaap (local/red) + Google + Outlook + Thunderbird, sin duplicados."""
         out = []
-        ids = set()
-        for r in self.n.recordatorios():
-            ini = r.inicio_dt
-            if not ini:
+        ver = {k: c.isChecked() for k, c in self.k_fuentes.items()}
+        if ver.get("enaap", True):
+            for r in self.n.recordatorios():
+                ini = r.inicio_dt
+                if not ini:
+                    continue
+                en = [NOMBRE_FUENTE[k] for k in ("google", "outlook", "thunderbird") if r.enlaces.get(k)]
+                if r.enlaces.get("red"):
+                    en.insert(0, "Carpeta compartida")
+                out.append({"tipo": "reunion" if r.es_reunion else "recordatorio", "inicio": ini,
+                            "fin": r.fin_dt, "titulo": r.titulo, "lugar": r.lugar, "rec": r,
+                            "prioridad": r.prioridad, "hecho": not r.pendiente, "sincronizado": en})
+        for ev in self.n.eventos_externos():
+            fuente = ev.get("fuente") or "google"
+            if not ver.get(fuente, True):
                 continue
-            ids.add(r.id)
-            out.append({"tipo": "reunion" if r.es_reunion else "recordatorio", "inicio": ini,
-                        "fin": r.fin_dt, "titulo": r.titulo, "lugar": r.lugar, "rec": r,
-                        "prioridad": r.prioridad, "hecho": not r.pendiente,
-                        "google": bool(r.enlaces.get("google"))})
-        for ev in self.n.eventos_google:
-            if ev.get("enaap_id") in ids:
-                continue
-            out.append({"tipo": "google", "inicio": ev["inicio"], "fin": ev["fin"], "titulo": ev["titulo"],
+            out.append({"tipo": fuente, "inicio": ev["inicio"], "fin": ev["fin"], "titulo": ev["titulo"],
                         "lugar": ev.get("lugar", ""), "ev": ev, "prioridad": "media", "hecho": False,
-                        "todo_el_dia": ev.get("todo_el_dia")})
+                        "todo_el_dia": ev.get("todo_el_dia"),
+                        "calendario": ev.get("calendario") or NOMBRE_FUENTE.get(fuente, "")})
         return out
 
     def _rango(self) -> tuple[date, date]:
@@ -250,20 +286,21 @@ class MiAgenda(QWidget):
                 hora = f"{e['inicio']:%H:%M}–{e['fin']:%H:%M}"
             else:
                 hora = f"{e['inicio']:%H:%M}"
-            icono = {"reunion": "👥", "recordatorio": "⏰", "google": "🌐"}[e["tipo"]]
+            icono = ICONO_FUENTE[e["tipo"]]
+            externo = e["tipo"] in NOMBRE_FUENTE
             extra = []
             if e["lugar"]:
                 extra.append(f"📍 {e['lugar']}")
-            if e["tipo"] == "google":
-                extra.append("Google Calendar")
-            elif e.get("google"):
-                extra.append("también en Google")
-            if e["tipo"] != "google":
+            if externo:
+                extra.append(e.get("calendario") or NOMBRE_FUENTE[e["tipo"]])
+            else:
                 extra.append(NOMBRE_PRIORIDAD[e["prioridad"]])
+                if e.get("sincronizado"):
+                    extra.append("🔗 " + ", ".join(e["sincronizado"]))
             it = QListWidgetItem(f"{hora}   {icono}  {e['titulo']}" + (f"\n          {' · '.join(extra)}"
                                                                       if extra else ""))
             it.setData(ROL, e)
-            col = "#8AA898" if e["hecho"] else (COLORS["text"] if e["tipo"] == "google"
+            col = "#8AA898" if e["hecho"] else (COLORS["text"] if externo
                                                 else COLOR_PRIORIDAD[e["prioridad"]])
             it.setForeground(QColor(col))
             if e["hecho"]:
@@ -276,15 +313,18 @@ class MiAgenda(QWidget):
             vacio.setFlags(Qt.NoItemFlags)
             vacio.setForeground(QColor(COLORS["text_dim"]))
             self.lista.addItem(vacio)
-        n_g = len(self.n.eventos_google)
+        partes = []
         if self.n.google_modo == "api" and self.n.google.conectado():
-            est = (f"⚠️ Google: {self.n.eventos_google_error[:60]}" if self.n.eventos_google_error
-                   else f"Google Calendar: {n_g} evento(s) sincronizado(s)")
+            partes.append(f"⚠️ Google: {self.n.eventos_google_error[:40]}" if self.n.eventos_google_error
+                          else f"Google {len(self.n.eventos_google)}")
         elif self.n.cfg.puede("google"):
-            est = "Google Calendar sin conectar (Configuración)"
-        else:
-            est = ""
-        self.l_estado.setText(est)
+            partes.append("Google sin conectar")
+        if self.n.outlook_cal is not None:
+            partes.append(f"Outlook {len(self.n.eventos_outlook)}")
+        if self.n.cfg.agenda_thunderbird and self.n.perfiles_thunderbird():
+            partes.append(f"⚠️ Thunderbird: {self.n.eventos_thunderbird_error[:40]}"
+                          if self.n.eventos_thunderbird_error else f"Thunderbird {len(self.n.eventos_thunderbird)}")
+        self.l_estado.setText(("Eventos leídos: " + " · ".join(partes)) if partes else "")
 
     # ------------------------------------------------------------------ acciones
     def _sel(self) -> dict | None:
@@ -300,6 +340,14 @@ class MiAgenda(QWidget):
         if e and e.get("rec"):
             self.n.completar(e["rec"], e["rec"].pendiente)
 
+    def _a_thunderbird(self):
+        e = self._sel()
+        if e and e.get("rec"):
+            try:
+                self.n.enviar_a_thunderbird(e["rec"])
+            except Exception as ex:
+                QMessageBox.warning(self, "Thunderbird", str(ex))
+
     def _a_google(self):
         e = self._sel()
         if e and e.get("rec"):
@@ -309,9 +357,15 @@ class MiAgenda(QWidget):
         e = it.data(ROL) if it else None
         if not e:
             return
-        if e["tipo"] == "google":
-            if e["ev"].get("enlace"):
-                QDesktopServices.openUrl(QUrl(e["ev"]["enlace"]))
+        if e["tipo"] in NOMBRE_FUENTE:
+            ev = e["ev"]
+            if ev.get("enlace"):
+                QDesktopServices.openUrl(QUrl(ev["enlace"]))
+            else:
+                QMessageBox.information(self, ev["titulo"], f"{ev['inicio']:%d/%m/%Y %H:%M}"
+                                        + (f" – {ev['fin']:%H:%M}" if ev.get("fin") else "")
+                                        + f"\nCalendario: {e.get('calendario')}\nLugar: {ev.get('lugar') or '—'}"
+                                        + (f"\n\n{ev.get('detalle', '')[:500]}" if ev.get("detalle") else ""))
             return
         r: Recordatorio = e["rec"]
         cuando = f"{r.inicio_dt:%d/%m/%Y %H:%M}" + (f" – {r.fin_dt:%H:%M}" if r.fin_dt else "")

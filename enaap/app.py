@@ -162,6 +162,15 @@ class App:
         self._rec_actual = rec
         self.overlay.llamar_atencion()
         urgente = rec.prioridad in ("critica", "alta")
+        if rec.origen == "externo":            # evento de Google / Outlook / Thunderbird
+            ini = rec.inicio_dt
+            self.overlay.decir(
+                f"<b>📅 En unos minutos:</b> <span style='color:#5C8B71'>{ini:%H:%M} · "
+                f"{html.escape(rec.detalle)}</span><br>{html.escape(rec.titulo)}"
+                + (f"<br><small>📍 {html.escape(rec.lugar)}</small>" if rec.lugar else ""),
+                0, [("agenda", "Ver agenda"), ("cerrar", "Ok")], urgente)
+            self.tray.showMessage("Agente Enaap", f"{ini:%H:%M} {rec.titulo}", self.icono, 8000)
+            return
         cuando = rec.dt.strftime("%H:%M") if rec.dt else ""
         self.overlay.decir(
             f"<b>⏰ ¡Recordatorio!</b> <span style='color:#5C8B71'>{cuando} · "
@@ -177,6 +186,11 @@ class App:
             return
         if clave == "panel":
             self.abrir_panel()
+            return
+        if clave == "agenda":
+            self.abrir_panel("📅")
+            return
+        if rec is not None and rec.origen == "externo":
             return
         if clave == "google_conv":
             self.n.abrir_en_google(getattr(self, "_para_google", []))
@@ -263,7 +277,7 @@ class App:
         if hasattr(self.panel, "l_usuarios"):
             self.panel.refrescar_equipo()      # copia en memoria, instantaneo
             self.n.refrescar_equipo()          # y pide una nueva en segundo plano
-        self.n.refrescar_agenda_google()
+        self.n.refrescar_agendas_externas()
         if pestaña:
             for i in range(self.panel.tabs.count()):
                 if self.panel.tabs.tabText(i).startswith(pestaña):

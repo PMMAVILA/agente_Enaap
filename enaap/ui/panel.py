@@ -503,12 +503,11 @@ class Panel(QWidget):
         f.addRow(self.k_hora, self.e_fecha)
         f.addRow("Prioridad:", self.c_prio)
         self.k_destinos = {}
-        nombres = {"local": "Este equipo (local)", "red": "Carpeta compartida", "google": "Google Calendar"}
+        from .agenda import NOMBRES_DESTINO, destino_por_defecto
         cajas = []
-        for d in self.n.cfg.permisos["destinos"]:
-            k = QCheckBox(nombres[d])
-            k.setChecked(d == "local" or (d == "red" and bool(self.n.cfg.carpeta_red)) or
-                         (d == "google" and self.n.google_modo == "api" and self.n.google.conectado()))
+        for d in self.n.destinos_disponibles():
+            k = QCheckBox(NOMBRES_DESTINO[d])
+            k.setChecked(destino_por_defecto(self.n, d))
             self.k_destinos[d] = k
             cajas.append(k)
         f.addRow("Guardar en:", _fila(*cajas, "stretch"))

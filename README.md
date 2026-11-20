@@ -58,20 +58,41 @@ el servidor responda (puerto 445); si no responde, se reintenta al minuto.
 
 ## Mi agenda (todos los perfiles)
 
-Pestaña **📅 Mi agenda**:
-- **Calendario del mes** con los días que tienen actividad resaltados (en rojo si hay algo crítico).
-- **Vista de día o de semana** con reuniones, sesiones y recordatorios ordenados por hora.
-- **Eventos de tu Google Calendar** (perfil Ejecutivo conectado) mezclados con los de Enaap y sin
-  duplicar los que creó Enaap. Se actualizan cada 10 minutos o con **↻ Google**.
-- **+ Nueva reunión / sesión**: título, inicio, fin, lugar o enlace, prioridad, cuándo avisar
-  (al empezar, 5, 10, 15 o 30 min, 1 o 2 h, o 1 día antes) y dónde guardarla.
+Pestaña **📅 Mi agenda**: calendario del mes con los días ocupados resaltados (en rojo si hay algo
+crítico), vista de **día** o de **semana** ordenada por hora, y filtros por fuente
+(⏰ Enaap · 🌐 Google · 📘 Outlook · 🐦 Thunderbird).
+
+### Qué lee la agenda
+| Fuente | Cómo se lee |
+|---|---|
+| Enaap (local y carpeta compartida) | Recordatorios, reuniones, sesiones y convocatorias |
+| 🌐 Google Calendar | Vía API (perfil Ejecutivo conectado) |
+| 📘 Outlook | Calendario predeterminado por COM, con citas repetitivas |
+| 🐦 Thunderbird | Todos los calendarios del perfil (locales, CalDAV, Google suscrito), desde `calendar-data/*.sqlite`, con repeticiones y excepciones. La base se copia antes de leerla, así que no se toca la de Thunderbird. |
+
+- Si un evento está en varias fuentes, se muestra una sola vez.
+- Los calendarios se actualizan cada 10 minutos o con **↻ Actualizar calendarios**.
+- Enaap avisa 10 minutos antes de los eventos de Google, Outlook y Thunderbird.
+
+### Lo creado nuevo se sincroniza con todo
+Al crear una reunión, sesión o recordatorio con hora, en **Sincronizar con** eliges los destinos:
+
+| Destino | Cómo se escribe | Ejecutivo | Supervisor | Agente |
+|---|---|:-:|:-:|:-:|
+| Este equipo | Directo | ✅ | ✅ | ✅ |
+| Carpeta compartida | Directo | ✅ | ✅ | ✅ |
+| Google Calendar | Directo (API) | ✅ | — | — |
+| Outlook | Directo (COM): crea, actualiza, marca ✔ y borra | ✅ | ✅ | — |
+| Thunderbird | Importa un `.ics` y Thunderbird pide confirmar con un clic. Solo al crear. | ✅ | ✅ | — |
+
+- Quedan marcados por defecto todos los destinos automáticos que estén conectados.
+- Si después marcas el evento como hecho o lo borras, el cambio llega a Google y Outlook.
+- Solo aparecen los destinos disponibles en el equipo (por ejemplo, Outlook solo si está instalado).
 
 **Recordatorios de sesiones.**
 - Las convocatorias que llegan por correo (Outlook o un `.ics` en Thunderbird) se agendan solas
   con su hora de inicio y fin, y Enaap avisa 10 minutos antes.
 - En las sesiones creadas a mano, Enaap avisa con la anticipación que elijas.
-- En el perfil Ejecutivo, la reunión también se crea en Google Calendar con la hora real y ese
-  mismo aviso.
 
 ## Cómo se enlazan los recordatorios
 

@@ -71,6 +71,10 @@ class Nucleo(QObject):
         self.lector = None
         self.correos: list[Correo] = []
         self.atendidos = _Persistente("correos_atendidos.json")
+        self.externos_avisados = _Persistente("eventos_externos_avisados.json")
+        self.eventos_thunderbird: list[dict] = []
+        self.eventos_outlook: list[dict] = []
+        self.eventos_thunderbird_error = ""
         self.convocatorias = _Persistente("convocatorias_importadas.json")
         # Dos hilos de fondo: uno para el correo (los objetos COM de Outlook deben
         # quedarse siempre en el mismo hilo) y otro para la carpeta de red y Google.
@@ -104,6 +108,13 @@ class Nucleo(QObject):
             cred = resolver_credenciales(cfg.google_credenciales)
             self.google = (GoogleCalendar(cred, cfg.google_calendario) if cred else GoogleEnlace())
         self.agenda.google = self.google
+        from . import calendario_outlook
+        usa_outlook = cfg.cliente_correo in ("outlook", "varios") or any(
+            c.get("cliente") == "outlook" for c in cfg.cuentas_correo)
+        self.outlook_cal = calendario_outlook.CalendarioOutlook() \
+            if calendario_outlook.disponible() and (usa_outlook or not cfg.puede("correo")) else None
+        self.agenda.outlook = self.outlook_cal
+        self.agenda.thunderbird = self._importar_en_thunderbird
         self.lector = None
         self.correos = [] if not cfg.puede("correo") else self.correos
 
@@ -117,7 +128,9 @@ class Nucleo(QObject):
         if self.cfg.permisos["ver_agenda_de"]:
             QTimer.singleShot(1500, self.refrescar_equipo)
         QTimer.singleShot(4000, self.refrescar_agenda_google)
-        self.t_agenda = QTimer(self, interval=10 * 60_000, timeout=self.refrescar_agenda_google)
+        QTimer.singleShot(5000, self.refrescar_agenda_thunderbird)
+        QTimer.singleShot(6000, self.refrescar_agenda_outlook)
+        self.t_agenda = QTimer(self, interval=10 * 60_000, timeout=self.refrescar_agendas_externas)
         self.t_agenda.start()
         QTimer.singleShot(400, self.recalcular_animo)
         QTimer.singleShot(3000, self.revisar_recordatorios)
@@ -139,7 +152,7 @@ class Nucleo(QObject):
 
     def _publicar(self, rec: Recordatorio) -> None:
         """Sube a red/Google en segundo plano; la interfaz ya guardo en local."""
-        if any(d in rec.destinos for d in ("red", "google")):
+        if any(d in rec.destinos for d in ("red", "google", "outlook", "thunderbird")):
             self._en_fondo(self._publicar_ya, rec)
 
     def _publicar_ya(self, rec: Recordatorio) -> None:
@@ -196,6 +209,8 @@ class Nucleo(QObject):
                 self.recordar.emit(r)
                 self.recalcular_animo()
                 return          # uno a la vez; el resto en el siguiente ciclo
+        if self._avisar_evento_externo(ahora):
+            return
         # recordatorio periodico de correos criticos sin atender
         crit = [c for c in self.correos_pendientes() if c.prioridad in ("critica", "alta")]
         if crit and ahora - self._ultimo_aviso_correo > timedelta(minutes=30):
@@ -409,10 +424,164 @@ class Nucleo(QObject):
             self.agenda_google_cambio.emit()
         threading.Thread(target=tarea, name="enaap-agenda", daemon=True).start()
 
+    def refrescar_agendas_externas(self) -> None:
+        self.refrescar_agenda_google()
+        self.refrescar_agenda_thunderbird()
+        self.refrescar_agenda_outlook()
+
+    def refrescar_agenda_outlook(self) -> None:
+        cal = self.outlook_cal
+        if cal is None:
+            return
+
+        def tarea():
+            try:
+                hoy = datetime.now()
+                self.eventos_outlook = cal.eventos(hoy - timedelta(days=7), hoy + timedelta(days=60))
+            except Exception:
+                traceback.print_exc()
+            self.agenda_google_cambio.emit()
+        self._en_fondo(tarea, pool=self.pool_correo)       # COM de Outlook en su hilo
+
+    def destinos_disponibles(self) -> list[str]:
+        """Destinos que tienen sentido en este equipo (perfil + programas presentes)."""
+        out = []
+        for d in self.cfg.permisos["destinos"]:
+            if d == "outlook" and self.outlook_cal is None:
+                continue
+            if d == "thunderbird" and not self.perfiles_thunderbird():
+                continue
+            if d == "red" and not self.cfg.carpeta_red:
+                continue
+            out.append(d)
+        return out
+
+    # ------------------------------------------------------------------ thunderbird (calendario)
+    def perfiles_thunderbird(self) -> list:
+        """Perfiles de Thunderbird conocidos: los de las cuentas elegidas, los elegidos a
+        mano y los de las ubicaciones habituales."""
+        from pathlib import Path
+        from .mail.thunderbird import perfiles_en, perfiles_thunderbird
+        perfiles = []
+        for c in self.cfg.cuentas_correo:
+            if c.get("cliente") == "thunderbird" and c.get("perfil"):
+                perfiles.append(Path(c["perfil"]))
+        for r in self.cfg.thunderbird_rutas:
+            try:
+                perfiles += perfiles_en(Path(r))
+            except OSError:
+                continue
+        try:
+            perfiles += perfiles_thunderbird(self.cfg.thunderbird_rutas)
+        except OSError:
+            pass
+        vistos, out = set(), []
+        for p in perfiles:
+            k = str(p).lower()
+            if k not in vistos and (p / "calendar-data").is_dir():
+                vistos.add(k)
+                out.append(p)
+        return out
+
+    def refrescar_agenda_thunderbird(self) -> None:
+        if not self.cfg.agenda_thunderbird:
+            self.eventos_thunderbird = []
+            return
+
+        def tarea():
+            from .calendario_tb import leer_eventos
+            try:
+                hoy = datetime.now()
+                self.eventos_thunderbird = leer_eventos(self.perfiles_thunderbird(),
+                                                        hoy - timedelta(days=7), hoy + timedelta(days=60))
+                self.eventos_thunderbird_error = ""
+            except Exception as e:
+                traceback.print_exc()
+                self.eventos_thunderbird_error = str(e)
+            self.agenda_google_cambio.emit()
+        threading.Thread(target=tarea, name="enaap-agenda-tb", daemon=True).start()
+
+    def enviar_a_thunderbird(self, rec: Recordatorio) -> None:
+        """Agrega Thunderbird como destino de un recordatorio ya creado."""
+        uid = self._importar_en_thunderbird(rec)
+        rec.enlaces["thunderbird"] = uid
+        if "thunderbird" not in rec.destinos:
+            rec.destinos.append("thunderbird")
+        self.agenda.guardar_local(rec)
+        self.datos_cambio.emit()
+
+    def _importar_en_thunderbird(self, rec: Recordatorio) -> str:
+        """Genera un .ics y lo abre con Thunderbird, que pide confirmar la importacion
+        (no se toca su base de datos). Devuelve el UID usado."""
+        import os
+        import subprocess
+        import sys
+        from .calendario_tb import ics_de_reunion
+        from .config import dir_datos
+        from .mail.thunderbird import exe_thunderbird
+        ini = rec.inicio_dt or datetime.now()
+        fin = rec.fin_dt or ini + timedelta(minutes=30)
+        aviso = int((ini - rec.dt).total_seconds() // 60) if rec.dt and rec.dt <= ini else 10
+        carpeta = dir_datos() / "ics"
+        carpeta.mkdir(exist_ok=True)
+        ruta = carpeta / f"enaap_{rec.id[:12]}.ics"
+        ruta.write_text(ics_de_reunion(rec.titulo, ini, fin, aviso, rec.lugar, rec.detalle,
+                                       uid=f"{rec.id}@agente-enaap"), encoding="utf-8")
+        perfiles = self.perfiles_thunderbird()
+        exe = exe_thunderbird(perfiles[0] if perfiles else None)
+        if exe:
+            subprocess.Popen([exe, str(ruta)], close_fds=True,
+                             creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        elif sys.platform == "win32":
+            os.startfile(str(ruta))                          # noqa: S606
+        else:
+            raise FileNotFoundError("No encontré Thunderbird para importar el evento")
+        return f"{rec.id}@agente-enaap"
+
+    # ------------------------------------------------------------------ avisos de eventos externos
+    def eventos_externos(self) -> list[dict]:
+        """Eventos de Google y Thunderbird que no son copia de un recordatorio de Enaap."""
+        propios = {r.id for r in self.agenda.mis_recordatorios()}
+        uids = {r.ical_uid for r in self.agenda.mis_recordatorios() if r.ical_uid}
+        out, vistos = [], set()
+        de_outlook = {r.enlaces.get("outlook") for r in self.agenda.mis_recordatorios() if r.enlaces.get("outlook")}
+        for ev in self.eventos_google + self.eventos_outlook + self.eventos_thunderbird:
+            uid = ev.get("uid", "")
+            if ev.get("enaap_id") in propios or uid in uids or uid.split("@")[0] in propios \
+                    or ev.get("entry_id") in de_outlook:
+                continue
+            clave = (ev["titulo"].strip().lower(), ev["inicio"].strftime("%Y%m%d%H%M"))
+            if clave in vistos:              # mismo evento en Google y en Thunderbird
+                continue
+            vistos.add(clave)
+            out.append(ev)
+        return out
+
+    def _avisar_evento_externo(self, ahora: datetime) -> bool:
+        if not self.cfg.avisar_externos:
+            return False
+        margen = timedelta(minutes=max(0, self.cfg.aviso_externos_min))
+        for ev in self.eventos_externos():
+            if ev.get("todo_el_dia") or ev["id"] in self.externos_avisados:
+                continue
+            if ev["inicio"] - margen <= ahora < ev["inicio"] + timedelta(minutes=5):
+                self.externos_avisados.add(ev["id"])
+                fuente = {"thunderbird": f"Thunderbird · {ev.get('calendario', '')}",
+                          "outlook": "Outlook"}.get(ev.get("fuente"), "Google Calendar")
+                aviso = Recordatorio(ev["titulo"], detalle=f"Evento de {fuente}", prioridad="alta",
+                                     fecha=(ev["inicio"] - margen).isoformat(), inicio=ev["inicio"].isoformat(),
+                                     fin=ev["fin"].isoformat() if ev.get("fin") else None,
+                                     lugar=ev.get("lugar", ""), origen="externo", id=ev["id"])
+                self.recordar.emit(aviso)
+                return True
+        return False
+
     def nueva_reunion(self, titulo: str, inicio: datetime, fin: datetime, aviso_min: int,
                       destinos, lugar: str = "", detalle: str = "", prioridad: str = "alta") -> Recordatorio:
-        """Reunion / sesion: avisa `aviso_min` antes de `inicio`."""
-        return self.crear(titulo, destinos, detalle=detalle, lugar=lugar, prioridad=prioridad,
+        """Reunion / sesion: avisa `aviso_min` antes de `inicio`. Destinos: local, red,
+        google y/o thunderbird (este ultimo se importa con un clic en Thunderbird)."""
+        return self.crear(titulo, list(destinos) or ["local"], detalle=detalle, lugar=lugar,
+                          prioridad=prioridad,
                           fecha=(inicio - timedelta(minutes=aviso_min)).replace(second=0, microsecond=0).isoformat(),
                           inicio=inicio.replace(second=0, microsecond=0).isoformat(),
                           fin=fin.replace(second=0, microsecond=0).isoformat())

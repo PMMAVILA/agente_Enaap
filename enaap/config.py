@@ -34,7 +34,7 @@ PERMISOS = {
     PERFIL_EJECUTIVO: {
         "correo": True,
         "google": True,
-        "destinos": ("local", "red", "google"),
+        "destinos": ("local", "red", "google", "outlook", "thunderbird"),
         "convocatorias_a": "google",
         "ver_agenda_de": (PERFIL_SUPERVISOR, PERFIL_AGENTE),
         "reasignar": True,
@@ -42,7 +42,7 @@ PERMISOS = {
     PERFIL_SUPERVISOR: {
         "correo": True,
         "google": False,
-        "destinos": ("local", "red"),
+        "destinos": ("local", "red", "outlook", "thunderbird"),
         "convocatorias_a": "local",
         "ver_agenda_de": (PERFIL_AGENTE,),
         "reasignar": True,
@@ -123,6 +123,9 @@ class Config:
     asuntos: dict = field(default_factory=lambda: dict(ASUNTOS_DEFECTO))
     minutos_revision_correo: int = 5
     dias_correos: int = 30                # revisar todos los correos de los ultimos N dias
+    agenda_thunderbird: bool = True       # leer los calendarios de Thunderbird en "Mi agenda"
+    avisar_externos: bool = True          # avisar tambien los eventos de Google / Thunderbird
+    aviso_externos_min: int = 10
     orden_correos: str = "prioridad"      # prioridad | antiguos | nuevos
     ver_correos: str = "pendientes"       # pendientes | todos (pestaña Correos)
     resumen_ultimo_dia: str = ""          # fecha ISO del ultimo resumen mostrado

@@ -215,7 +215,9 @@ class CarpetaCompartida:
         if "red" not in nuevo.destinos:
             nuevo.destinos.append("red")
         nuevo.enlaces["red"] = str(self._agenda(a_usuario))
-        nuevo.enlaces.pop("google", None)       # el evento Google era del dueno anterior
+        for k in ("google", "outlook", "thunderbird"):  # eran calendarios del dueno anterior
+            nuevo.enlaces.pop(k, None)
+        nuevo.destinos = [d for d in nuevo.destinos if d in ("local", "red")]
         nuevo.tocar(f"reasignado desde {de_usuario}", por)
 
         if de_usuario and de_usuario != a_usuario:
@@ -243,6 +245,8 @@ class Agenda:
         self.local = local or AlmacenLocal()
         self.red = CarpetaCompartida(cfg.carpeta_red)
         self.google = google          # objeto con crear_evento/actualizar_evento o None
+        self.outlook = None           # calendario de Outlook (mismo protocolo), o None
+        self.thunderbird = None       # funcion(rec) -> uid: importa el evento en Thunderbird
         self.errores: list[str] = []
         self.lock = threading.RLock()
 
@@ -281,14 +285,23 @@ class Agenda:
         """Sube el recordatorio a red/Google y guarda los enlaces resultantes en local."""
         errores: list[str] = []
         enlaces: dict = {}
-        if "google" in rec.destinos and self.google is not None and rec.dt:
-            try:
-                if rec.enlaces.get("google"):
-                    self.google.actualizar_evento(rec)
-                else:
-                    enlaces["google"] = self.google.crear_evento(rec)
-            except Exception as e:      # sin red / sin token: se reintenta luego
-                errores.append(f"Google: {e}")
+        for clave, nombre, cal in (("google", "Google", self.google), ("outlook", "Outlook", self.outlook)):
+            if clave in rec.destinos and cal is not None and rec.dt:
+                try:
+                    if rec.enlaces.get(clave):
+                        cal.actualizar_evento(rec)
+                        if rec.enlaces.get(clave):          # Outlook puede recrear la cita
+                            enlaces[clave] = rec.enlaces[clave]
+                    else:
+                        enlaces[clave] = cal.crear_evento(rec)
+                except Exception as e:      # sin red / sin token / Outlook cerrado: se reintenta
+                    errores.append(f"{nombre}: {e}")
+        if "thunderbird" in rec.destinos and self.thunderbird is not None and rec.dt \
+                and not rec.enlaces.get("thunderbird") and rec.pendiente:
+            try:                            # solo al crear: Thunderbird pide confirmar la importacion
+                enlaces["thunderbird"] = self.thunderbird(rec)
+            except Exception as e:
+                errores.append(f"Thunderbird: {e}")
         if "red" in rec.destinos:
             if self.red.disponible:
                 try:
@@ -322,11 +335,12 @@ class Agenda:
 
     def eliminar_remoto(self, rec: Recordatorio) -> list[str]:
         errores = []
-        if rec.enlaces.get("google") and self.google is not None:
-            try:
-                self.google.eliminar_evento(rec.enlaces["google"])
-            except Exception as e:
-                errores.append(f"Google: {e}")
+        for clave, nombre, cal in (("google", "Google", self.google), ("outlook", "Outlook", self.outlook)):
+            if rec.enlaces.get(clave) and cal is not None:
+                try:
+                    cal.eliminar_evento(rec.enlaces[clave])
+                except Exception as e:
+                    errores.append(f"{nombre}: {e}")
         if "red" in rec.destinos and self.red.disponible:
             try:
                 self.red.modificar_agenda(rec.asignado_a,
