@@ -104,10 +104,23 @@ class AlmacenLocal:
         self.ruta = Path(ruta) if ruta else (dir_datos() / "recordatorios.json")
 
     def todos(self) -> list[Recordatorio]:
-        return [Recordatorio.from_dict(d) for d in _leer_json(self.ruta, [])]
+        # el archivo se relee solo si cambio (se consulta muchas veces por minuto)
+        try:
+            st = self.ruta.stat()
+            firma = (st.st_size, st.st_mtime_ns)
+        except OSError:
+            firma = None
+        if firma is None or getattr(self, "_firma", None) != firma:
+            self._datos = _leer_json(self.ruta, [])
+            self._firma = firma
+        return [Recordatorio.from_dict(dict(d, enlaces=dict(d.get("enlaces", {})),
+                                            destinos=list(d.get("destinos", [])),
+                                            historial=list(d.get("historial", []))))
+                for d in self._datos]
 
     def guardar_todos(self, items: list[Recordatorio]) -> None:
         _escribir_json(self.ruta, [r.to_dict() for r in items])
+        self._firma = None
 
     def upsert(self, rec: Recordatorio) -> None:
         items = [r for r in self.todos() if r.id != rec.id]

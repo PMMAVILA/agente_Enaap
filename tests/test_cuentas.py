@@ -70,7 +70,7 @@ def test_varias_cuentas_de_varios_clientes(tmp_path, monkeypatch):
     class Caida:                       # una cuenta que falla no impide leer las demas
         nombre = "Outlook"
 
-        def ultimos(self, n, dias=0):
+        def ultimos(self, n, dias=0, solo_bandeja=False):
             raise OSError("Outlook no responde")
     lector.lectores.append(Caida())
     assert len(lector.ultimos(10)) == 2 and "Outlook no responde" in lector.errores[0]

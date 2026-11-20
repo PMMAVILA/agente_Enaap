@@ -75,6 +75,10 @@ class Nucleo(QObject):
         self.eventos_thunderbird: list[dict] = []
         self.eventos_outlook: list[dict] = []
         self.estadisticas_correo: list[dict] = []
+        self._leyendo_correo = False
+        self._pendientes_cache = None
+        self.estado_correo = ""
+        self.ultima_lectura_s = 0.0
         self.eventos_thunderbird_error = ""
         self.convocatorias = _Persistente("convocatorias_importadas.json")
         # Dos hilos de fondo: uno para el correo (los objetos COM de Outlook deben
@@ -286,24 +290,58 @@ class Nucleo(QObject):
     # ------------------------------------------------------------------ correo
     def revisar_correo(self) -> None:
         from .mail import cuentas_elegidas
-        if self.cfg.puede("correo") and cuentas_elegidas(self.cfg):
-            self._en_fondo(self._revisar_correo, pool=self.pool_correo)
+        if not (self.cfg.puede("correo") and cuentas_elegidas(self.cfg)):
+            return
+        if self._leyendo_correo:            # la anterior no termino: no encolar otra
+            return
+        self._leyendo_correo = True
+        self._en_fondo(self._revisar_correo_seguro, pool=self.pool_correo)
+
+    def _revisar_correo_seguro(self) -> None:
+        try:
+            self._revisar_correo()
+            self.estado_correo = ""
+        except Exception as e:
+            self.estado_correo = f"No pude leer el correo: {e}"
+            self.correos_cambio.emit()
+            raise
+        finally:
+            self._leyendo_correo = False
 
     def _revisar_correo(self) -> None:
+        import time as _t
         if self.lector is None:
             self.lector = crear_lector(self.cfg)
         if self.lector is None:
             return
+        if not self.correos:                # primera vez: mostrar la bandeja de entrada en segundos
+            self.estado_correo = "Leyendo la bandeja de entrada…"
+            self.correos_cambio.emit()
+            try:
+                self._publicar_correos(self.lector.ultimos(60, 0, solo_bandeja=True), primera=True)
+            except TypeError:
+                pass
+            self.estado_correo = "Leyendo el resto del periodo y las subcarpetas…"
+            self.correos_cambio.emit()
+        t0 = _t.monotonic()
         correos = self.lector.ultimos(60, max(0, self.cfg.dias_correos))
+        self.ultima_lectura_s = round(_t.monotonic() - t0, 1)
         self.estadisticas_correo = list(getattr(self.lector, "estadisticas", []) or [])
         if getattr(self.lector, "errores", None):      # alguna cuenta fallo; las demas si se leyeron
             self.error.emit("No pude leer: " + "; ".join(self.lector.errores))
+        self._publicar_correos(correos)
+
+    def _publicar_correos(self, correos, primera: bool = False) -> None:
         for c in correos:
             priority.evaluar_correo(c, self.cfg.asuntos)
         self.correos = priority.ordenar_correos(correos)
-        self._procesar_convocatorias(correos)
+        self._pendientes_cache = None
+        if not primera:
+            self._procesar_convocatorias(correos)
         self.correos_cambio.emit()
         self.datos_cambio.emit()
+        if primera:
+            return
 
         hoy = date.today().isoformat()
         if self.cfg.resumen_ultimo_dia != hoy and correos:
@@ -315,8 +353,13 @@ class Nucleo(QObject):
             self.ultimo_resumen = resumir(correos, 20)
 
     def correos_pendientes(self) -> list[Correo]:
-        return [c for c in self.correos
-                if priority.es_pendiente(c, self.cfg.asuntos, self.atendidos.datos)]
+        # memoizado: se llama muchas veces por segundo (animo, panel, avisos)
+        clave = (id(self.correos), len(self.correos), len(self.atendidos.datos), id(self.cfg.asuntos))
+        if self._pendientes_cache and self._pendientes_cache[0] == clave:
+            return self._pendientes_cache[1]
+        res = [c for c in self.correos if priority.es_pendiente(c, self.cfg.asuntos, self.atendidos.datos)]
+        self._pendientes_cache = (clave, res)
+        return res
 
     def atender_correo(self, c: Correo, atendido: bool = True) -> None:
         (self.atendidos.add if atendido else self.atendidos.discard)(c.id)
@@ -460,6 +503,18 @@ class Nucleo(QObject):
 
     # ------------------------------------------------------------------ thunderbird (calendario)
     def perfiles_thunderbird(self) -> list:
+        """Perfiles de Thunderbird conocidos (cacheado 2 min: recorre carpetas del disco)."""
+        import time as _t
+        clave = (tuple(sorted(str(c.get("perfil")) for c in self.cfg.cuentas_correo)),
+                 tuple(self.cfg.thunderbird_rutas))
+        previo = getattr(self, "_perfiles_tb", None)
+        if previo and previo[0] == clave and _t.monotonic() - previo[1] < 120:
+            return previo[2]
+        res = self._buscar_perfiles_thunderbird()
+        self._perfiles_tb = (clave, _t.monotonic(), res)
+        return res
+
+    def _buscar_perfiles_thunderbird(self) -> list:
         """Perfiles de Thunderbird conocidos: los de las cuentas elegidas, los elegidos a
         mano y los de las ubicaciones habituales."""
         from pathlib import Path

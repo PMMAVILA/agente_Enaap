@@ -76,13 +76,18 @@ class LectorOutlook:
         except Exception:
             pass
 
-    def ultimos(self, n: int = 50, dias: int = 0) -> list[Correo]:
+    def ultimos(self, n: int = 50, dias: int = 0, solo_bandeja: bool = False,
+                presupuesto_s: float = 20.0) -> list[Correo]:
         """Los `n` mas recientes por cuenta y, ademas, todos los de los ultimos `dias`
         (para no perder pendientes antiguos). Tope de seguridad: MAX_CORREOS por cuenta."""
         limite = datetime.now() - timedelta(days=dias) if dias else None
         out: list[Correo] = []
         self.estadisticas = []
+        import time as _t
+        inicio = _t.monotonic()
         for bandeja, nombre_cuenta, es_sub in self._bandejas():
+            if es_sub and (solo_bandeja or _t.monotonic() - inicio > presupuesto_s):
+                continue
             antes = len(out)
             n_min = 0 if (es_sub and limite) else n      # subcarpetas: solo el periodo pedido
             items = bandeja.Items
@@ -93,9 +98,10 @@ class LectorOutlook:
                     clase = it.Class
                     if clase in (OL_MAIL, OL_MEETING_REQUEST):
                         recibido = _dt(it.ReceivedTime)
-                        if cuantos >= n_min and (limite is None or recibido < limite):
+                        if cuantos >= n_min and (limite is None or solo_bandeja or recibido < limite):
                             break               # ya tenemos los recientes y el periodo pedido
-                        c = self._convertir(it, clase)
+                        # el texto (Body) es lo mas lento de COM: solo para los mas recientes
+                        c = self._convertir(it, clase, con_cuerpo=cuantos < 100 and not es_sub)
                         c.cuenta = nombre_cuenta
                         out.append(c)
                         cuantos += 1
@@ -109,7 +115,7 @@ class LectorOutlook:
                                       "hasta": max((c.recibido for c in propios), default=None)})
         return sorted(out, key=lambda c: c.recibido, reverse=True)
 
-    def _convertir(self, it, clase) -> Correo:
+    def _convertir(self, it, clase, con_cuerpo: bool = True) -> Correo:
         conv = None
         if clase == OL_MEETING_REQUEST:
             try:
@@ -130,7 +136,7 @@ class LectorOutlook:
         except Exception:
             remitente = ""
         try:
-            cuerpo = (it.Body or "")[:4000]
+            cuerpo = (it.Body or "")[:4000] if con_cuerpo else ""
         except Exception:
             cuerpo = ""
         return Correo(

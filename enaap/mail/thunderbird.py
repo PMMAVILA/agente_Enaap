@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import email
 import email.policy
+import time
 import hashlib
 import os
 import re
@@ -162,7 +163,7 @@ def _fecha_rapida(crudo: bytes):
         return None
 
 
-def leer_bandeja_desde(ruta: Path, n: int, limite) -> list[bytes]:
+def leer_bandeja_desde(ruta: Path, n: int, limite, tope: Optional[int] = None) -> list[bytes]:
     """Al menos los `n` ultimos mensajes y todos los posteriores a `limite`.
     En mbox grandes va leyendo un trozo final cada vez mayor (12 MB, 24 MB...)."""
     if limite is None or ruta.is_dir():
@@ -171,7 +172,7 @@ def leer_bandeja_desde(ruta: Path, n: int, limite) -> list[bytes]:
     while True:
         crudos = leer_cola_mbox(ruta, trozo)
         primero = next((d for d in map(_fecha_rapida, crudos) if d), None)
-        if trozo >= tam or trozo >= MAX_COLA_BYTES or len(crudos) >= MAX_CORREOS or \
+        if trozo >= tam or trozo >= (tope or MAX_COLA_BYTES) or len(crudos) >= MAX_CORREOS or \
                 (primero is not None and primero < limite):
             return crudos[-MAX_CORREOS:]
         trozo *= 2
@@ -205,17 +206,86 @@ def leer_cola_mbox(ruta: Path, max_bytes: int = COLA_BYTES) -> list[bytes]:
             datos = datos[corte + 1:] if corte >= 0 else b""
         else:
             datos = fh.read()
-    partes = re.split(rb"(?:^|\n)From [^\n]*\n", datos)
-    return [p for p in partes if p.strip()]
+    return _partir_mbox(datos)
+
+
+def _partir_mbox(datos: bytes) -> list[bytes]:
+    """Separa un mbox en mensajes con busquedas cortas (re.split sobre cientos de MB
+    bloqueaba el interprete y congelaba la interfaz)."""
+    out, pos, n = [], 0, len(datos)
+    if datos.startswith(b"From "):
+        fin = datos.find(b"\n", 0)
+        pos = n if fin < 0 else fin + 1
+    while pos < n:
+        sig = datos.find(b"\nFrom ", pos)
+        trozo = datos[pos:sig if sig >= 0 else n]
+        if trozo.strip():
+            out.append(trozo)
+        if sig < 0:
+            break
+        fin = datos.find(b"\n", sig + 1)
+        pos = n if fin < 0 else fin + 1
+    return out
 
 
 def _decodificar(valor) -> str:
     return str(valor or "").strip()
 
 
+_CACHE_MSG: dict[bytes, Optional[Correo]] = {}      # huella del mensaje -> Correo ya analizado
+_CACHE_CARPETA: dict[str, tuple] = {}               # ruta -> (tamano, fecha mod., parametros, correos)
+
+
+def _huella(crudo: bytes) -> bytes:
+    return hashlib.sha1(crudo[:6000] + str(len(crudo)).encode()).digest()
+
+
 def mensaje_a_correo(crudo: bytes, origen_archivo: str = "") -> Optional[Correo]:
+    """Analiza un mensaje. Rapido: solo cabeceras + el inicio del texto; el mensaje completo
+    solo si trae una convocatoria. Resultado en cache (no se re-analiza en cada revision)."""
+    h = _huella(crudo)
+    if h in _CACHE_MSG:
+        c = _CACHE_MSG[h]
+        return None if c is None else Correo(**{k: getattr(c, k) for k in c.__dataclass_fields__})
+    c = _analizar(crudo)
+    if len(_CACHE_MSG) > 60000:
+        _CACHE_MSG.clear()
+    _CACHE_MSG[h] = c
+    return None if c is None else Correo(**{k: getattr(c, k) for k in c.__dataclass_fields__})
+
+
+def _texto_cabecera(valor) -> str:
+    """Decodifica =?utf-8?...?= y similares (tildes, ñ)."""
+    if valor is None:
+        return ""
     try:
-        msg = email.message_from_bytes(crudo, policy=email.policy.default)
+        from email.header import decode_header, make_header
+        return str(make_header(decode_header(str(valor)))).strip()
+    except Exception:
+        return str(valor).strip()
+
+
+def _carga_texto(parte) -> str:
+    datos = parte.get_payload(decode=True)
+    if datos is None:
+        v = parte.get_payload()
+        return v if isinstance(v, str) else ""
+    juego = parte.get_content_charset() or "utf-8"
+    try:
+        return datos.decode(juego, "replace")
+    except LookupError:
+        return datos.decode("utf-8", "replace")
+
+
+def _analizar(crudo: bytes) -> Optional[Correo]:
+    corte = crudo.find(b"\n\n")
+    corte = len(crudo) if corte < 0 else corte
+    con_ics = b"text/calendar" in crudo or b".ics" in crudo
+    # cabeceras + ~12 KB del cuerpo bastan para asunto, fechas y el extracto
+    trozo = crudo if con_ics else crudo[:corte + 12000]
+    try:
+        # compat32: 10 veces mas rapido que policy.default; las cabeceras se decodifican aparte
+        msg = email.message_from_bytes(trozo, policy=email.policy.compat32)
     except Exception:
         return None
     estado = msg.get("X-Mozilla-Status", "0000")
@@ -233,24 +303,24 @@ def mensaje_a_correo(crudo: bytes, origen_archivo: str = "") -> Optional[Correo]
 
     cuerpo, conv = "", None
     for parte in msg.walk():
+        if parte.is_multipart():
+            continue
         ctype = parte.get_content_type()
+        nombre = (parte.get_filename() or "").lower()
         try:
-            if ctype == "text/calendar" or parte.get_filename("").lower().endswith(".ics"):
-                contenido = parte.get_content()
-                if isinstance(contenido, bytes):
-                    contenido = contenido.decode("utf-8", "ignore")
-                conv = parsear_convocatoria(contenido) or conv
-            elif ctype == "text/plain" and not cuerpo and not parte.get_filename():
-                cuerpo = str(parte.get_content())[:4000]
+            if ctype == "text/calendar" or nombre.endswith(".ics"):
+                conv = parsear_convocatoria(_carga_texto(parte)) or conv
+            elif ctype == "text/plain" and not cuerpo and not nombre:
+                cuerpo = _carga_texto(parte)[:4000]
         except Exception:
             continue
 
-    mid = _decodificar(msg.get("Message-ID")) or hashlib.sha1(crudo[:16000]).hexdigest()
+    mid = _texto_cabecera(msg.get("Message-ID")) or hashlib.sha1(crudo[:16000]).hexdigest()
     prioridad = str(msg.get("X-Priority", "3")).strip()[:1]
     return Correo(
         id=mid,
-        asunto=_decodificar(msg.get("Subject")) or "(sin asunto)",
-        remitente=_decodificar(msg.get("From")),
+        asunto=_texto_cabecera(msg.get("Subject")) or "(sin asunto)",
+        remitente=_texto_cabecera(msg.get("From")),
         recibido=recibido,
         leido=bool(flags & MSG_READ),
         importante=prioridad in ("1", "2") or "high" in str(msg.get("Importance", "")).lower(),
@@ -338,7 +408,13 @@ class LectorThunderbird:
         ps = perfiles_thunderbird()
         return ps[0] if ps else None
 
-    def ultimos(self, n: int = 50, dias: int = 0) -> list[Correo]:
+    def ultimos(self, n: int = 50, dias: int = 0, solo_bandeja: bool = False,
+                presupuesto_s: float = 20.0) -> list[Correo]:
+        """Lee la Bandeja de entrada y (si corresponde) subcarpetas.
+        - `solo_bandeja`: pasada rapida para mostrar algo en segundos.
+        - Una carpeta sin cambios (mismo tamano y fecha) no se vuelve a leer: cache.
+        - Las subcarpetas tienen un tope de tiempo por revision; las que no alcancen se
+          leen en la siguiente (con la cache, cada revision avanza)."""
         limite = datetime.now() - timedelta(days=dias) if dias else None
         if self.cuenta and self.cuenta.is_dir():
             lista = carpetas_cuenta(self.cuenta, self.todas_carpetas)
@@ -348,19 +424,42 @@ class LectorThunderbird:
                 raise FileNotFoundError("No se encontró un perfil de Thunderbird")
             lista = [(nombre, ruta) for b in bandejas(perfil)
                      for nombre, ruta in carpetas_cuenta(b.parent, self.todas_carpetas)]
+        if solo_bandeja:
+            lista = [x for x in lista if x[0] == "Bandeja de entrada"]
         correos: list[Correo] = []
         self.estadisticas = []
+        inicio = time.monotonic()
         for nombre_carpeta, bandeja in lista:
-            leidos = []
-            n_min = n * 2 if (nombre_carpeta == "Bandeja de entrada" or not limite) else 0
-            for crudo in leer_bandeja_desde(bandeja, n_min, limite):
-                c = mensaje_a_correo(crudo, str(bandeja))
-                if c:
-                    base = self.nombre_cuenta or bandeja.parent.name
-                    c.cuenta = base if nombre_carpeta == "Bandeja de entrada" else f"{base} · {nombre_carpeta}"
-                    leidos.append(c)
+            es_inbox = nombre_carpeta == "Bandeja de entrada"
+            n_min = n * 2 if (es_inbox or not limite) else 0
+            try:
+                st = bandeja.stat()
+                firma = (st.st_size, st.st_mtime, n_min, dias)
+            except OSError:
+                continue
+            previo = _CACHE_CARPETA.get(str(bandeja))
+            if previo and previo[0] == firma:
+                leidos = [Correo(**{k: getattr(c, k) for k in c.__dataclass_fields__}) for c in previo[1]]
+                estado = "sin cambios"
+            elif not es_inbox and time.monotonic() - inicio > presupuesto_s:
+                leidos = [Correo(**{k: getattr(c, k) for k in c.__dataclass_fields__})
+                          for c in (previo[1] if previo else [])]
+                estado = "pendiente (se lee en la próxima revisión)"
+            else:
+                leidos = []
+                tope = None if es_inbox else 48 * 1024 * 1024
+                for crudo in leer_bandeja_desde(bandeja, n_min, limite, tope):
+                    c = mensaje_a_correo(crudo, str(bandeja))
+                    if c and (limite is None or es_inbox or c.recibido >= limite):
+                        leidos.append(c)
+                base = self.nombre_cuenta or bandeja.parent.name
+                for c in leidos:
+                    c.cuenta = base if es_inbox else f"{base} · {nombre_carpeta}"
+                _CACHE_CARPETA[str(bandeja)] = (firma, [Correo(**{k: getattr(c, k) for k in c.__dataclass_fields__})
+                                                        for c in leidos])
+                estado = "leída"
             self.estadisticas.append({"cuenta": self.nombre_cuenta, "carpeta": nombre_carpeta,
-                                      "ruta": str(bandeja), "correos": len(leidos),
+                                      "ruta": str(bandeja), "correos": len(leidos), "estado": estado,
                                       "desde": min((c.recibido for c in leidos), default=None),
                                       "hasta": max((c.recibido for c in leidos), default=None)})
             for c in leidos:

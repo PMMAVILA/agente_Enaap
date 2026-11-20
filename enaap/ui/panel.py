@@ -93,8 +93,12 @@ class Panel(QWidget):
         self._construir_tabs()
 
         n = self.n
-        n.datos_cambio.connect(self.refrescar)
-        n.correos_cambio.connect(lambda: (self.refrescar_correos(), self.refrescar_hoy()))
+        # Con el panel cerrado no se redibuja nada: se marca "pendiente" y se refresca al abrirlo.
+        self._sucio = True
+        n.datos_cambio.connect(self._pedir_refresco)
+        n.correos_cambio.connect(self._pedir_refresco)
+        from PySide6.QtCore import QTimer
+        self._t_refresco = QTimer(self, singleShot=True, interval=250, timeout=self._refresco_diferido)
         n.animo_cambio.connect(lambda a: self.l_sub.setText(self._subtitulo(a.frase)))
         n.resumen_listo.connect(lambda _: self.refrescar_resumen())
         n.equipo_cambio.connect(self.refrescar_equipo)
@@ -143,6 +147,8 @@ class Panel(QWidget):
         self.c_orden_hoy = self._combo_orden()
         if self.n.cfg.puede("correo"):
             v.addWidget(_fila(QLabel("Correos pendientes:", objectName="sub"), self.c_orden_hoy, "stretch"))
+        self.l_estado_hoy = QLabel(objectName="sub", wordWrap=True)
+        v.addWidget(self.l_estado_hoy)
         self.lista_hoy = QListWidget()
         self.lista_hoy.itemChanged.connect(self._check_cambio)
         self.lista_hoy.itemDoubleClicked.connect(self._abrir_item_hoy)
@@ -209,8 +215,9 @@ class Panel(QWidget):
             self._item_check(txt, COLOR_PRIORIDAD[r.prioridad], False, r.id, ROL_REC)
         if self.n.cfg.puede("correo"):
             self._seccion(f"Correos pendientes ({len(correos)})")
+            varias = self._varias_cuentas()          # una sola vez (antes: por cada correo)
             for c in self._ordenar(correos):
-                cuenta = f"   · {c.cuenta}" if c.cuenta and self._varias_cuentas() else ""
+                cuenta = f"   · {c.cuenta}" if c.cuenta and varias else ""
                 self._item_check(f"[{NOMBRE_PRIORIDAD[c.prioridad]}]  ✉ {c.asunto}   · {c.motivo}{cuenta}",
                                  COLOR_PRIORIDAD[c.prioridad], False, c.id, ROL_CORREO)
         if futuros:
@@ -469,10 +476,14 @@ class Panel(QWidget):
                     f.setBold(True)
                     it.setFont(f)
                 self.t_correos.setItem(i, j, it)
+        self._mostrar_estado_correo()
         dias = self.n.cfg.dias_correos
         periodo = f"últimos {dias} días" if dias else "últimos correos"
+        estado = getattr(self.n, "estado_correo", "")
+        self.l_correo_est.setStyleSheet("color:#C0433C" if estado.startswith("No pude") else "")
         filtro = f"{len(cs)} coinciden con «{self.e_filtro.text().strip()}» · " if self.e_filtro.text().strip() else ""
-        self.l_correo_est.setText(f"{filtro}{len(self.n.correos)} correos ({periodo}) · "
+        self.l_correo_est.setText((f"{estado} · " if estado else "") +
+                                  f"{filtro}{len(self.n.correos)} correos ({periodo}) · "
                                   f"{len(self.n.correos_pendientes())} pendientes · "
                                   f"actualizado {datetime.now():%H:%M}")
 
@@ -786,7 +797,32 @@ class Panel(QWidget):
             self.form.b_google.setText("✅ Conectado · reconectar" if ok else "Conectar con Google")
 
     # ------------------------------------------------------------------ refresco
+    def _mostrar_estado_correo(self):
+        est = getattr(self.n, "estado_correo", "")
+        color = "#C0433C" if est.startswith("No pude") else "#5C8B71"
+        txt = f"<span style='color:{color}'>✉ {html.escape(est)}</span>" if est else ""
+        if hasattr(self, "l_estado_hoy"):
+            self.l_estado_hoy.setText(txt)
+            self.l_estado_hoy.setVisible(bool(est))
+
+    def _pedir_refresco(self):
+        self._sucio = True
+        if self.isVisible():
+            self._t_refresco.start()        # agrupa varias señales seguidas en un solo redibujo
+
+    def _refresco_diferido(self):
+        if self.isVisible():
+            self.refrescar()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self._sucio:
+            self._t_refresco.start(0)
+
     def refrescar(self):
+        self._sucio = False
+        if hasattr(self, "l_correo_est") or hasattr(self, "l_estado_hoy"):
+            self._mostrar_estado_correo()
         self.refrescar_hoy()
         self.refrescar_recs()
         if hasattr(self, "t_correos"):

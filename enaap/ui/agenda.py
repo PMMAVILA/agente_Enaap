@@ -197,10 +197,23 @@ class MiAgenda(QWidget):
         self.b_hecho.clicked.connect(self._hecho)
         self.b_abrir.clicked.connect(lambda: self._abrir(self.lista.currentItem()))
         self.b_gcal.clicked.connect(self._a_google)
-        nucleo.datos_cambio.connect(self.refrescar)
-        nucleo.agenda_google_cambio.connect(self.refrescar)
+        nucleo.datos_cambio.connect(self._pedir)
+        nucleo.agenda_google_cambio.connect(self._pedir)
+        self._sucio = False
         self._marcados: set[date] = set()
         self.refrescar()
+
+    def _pedir(self):
+        if self.isVisible():
+            self.refrescar()
+        else:
+            self._sucio = True
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self._sucio:
+            self._sucio = False
+            self.refrescar()
 
     # ------------------------------------------------------------------ datos
     def _entradas(self) -> list[dict]:
