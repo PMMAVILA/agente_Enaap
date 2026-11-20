@@ -1,0 +1,67 @@
+name: Portable Windows
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dependencias
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Pruebas
+        run: python -m pytest -q tests
+
+      - name: Compilar (PyInstaller, carpeta portable)
+        run: >
+          python -m PyInstaller --noconfirm --onedir --windowed --name AgenteEnaap
+          --icon enaap\assets\enaap.ico
+          --add-data "enaap\assets;enaap\assets"
+          --hidden-import win32timezone
+          run.py
+
+      - name: Armar ZIP portable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist\AgenteEnaap\datos | Out-Null
+          Set-Content dist\AgenteEnaap\datos\LEEME.txt "Modo portable: la configuracion y los recordatorios se guardan en esta carpeta. Borrala para usar %APPDATA%\AgenteEnaap."
+          Copy-Item README.md dist\AgenteEnaap\
+          Compress-Archive -Path dist\AgenteEnaap -DestinationPath AgenteEnaap-portable.zip -Force
+
+      - name: Prueba de arranque del ejecutable
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\AgenteEnaap\AgenteEnaap.exe -PassThru
+          Start-Sleep -Seconds 12
+          if ($p.HasExited) { Write-Error "El exe se cerro al iniciar (codigo $($p.ExitCode))"; exit 1 }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "El exe sigue en ejecucion tras 12 s: OK"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgenteEnaap-portable
+          path: AgenteEnaap-portable.zip
+
+      - name: Publicar en Releases (portable-latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: portable-latest
+          name: Agente Enaap - portable (ultima compilacion)
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          files: AgenteEnaap-portable.zip
+          body: |
+            Compilacion automatica de `${{ github.ref_name }}` (${{ github.sha }}).
+            Descomprime el ZIP y ejecuta `AgenteEnaap\AgenteEnaap.exe`. No requiere instalar Python.
