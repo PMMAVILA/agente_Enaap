@@ -103,6 +103,7 @@ class Correo:
     es_convocatoria: bool = False
     convocatoria: Optional[dict] = None     # {uid, titulo, inicio, fin, lugar, organizador}
     origen: str = ""                         # outlook | thunderbird
+    cuenta: str = ""                         # cuenta de donde vino (p. ej. juan@empresa.pe)
     # calculados por el motor de prioridad
     prioridad: str = "baja"
     puntaje: float = 0.0

@@ -27,8 +27,10 @@ def _dt(v) -> datetime:
 class LectorOutlook:
     nombre = "Outlook"
 
-    def __init__(self, cuenta: str = ""):
-        self.cuenta = cuenta            # StoreID elegido; "" = todas las cuentas
+    def __init__(self, cuenta="", nombres: dict | None = None):
+        # StoreID elegido, o lista de StoreIDs; "" / [] = todas las cuentas
+        self.cuentas = [cuenta] if isinstance(cuenta, str) and cuenta else list(cuenta or [])
+        self.nombres = nombres or {}    # StoreID -> nombre a mostrar
         self._ns = None
 
     def _namespace(self):
@@ -44,19 +46,20 @@ class LectorOutlook:
         bandejas = []
         for i in range(1, ns.Stores.Count + 1):
             st = ns.Stores.Item(i)
-            if self.cuenta and st.StoreID != self.cuenta:
+            if self.cuentas and st.StoreID not in self.cuentas:
                 continue
             try:
-                bandejas.append(st.GetDefaultFolder(OL_FOLDER_INBOX))
+                bandejas.append((st.GetDefaultFolder(OL_FOLDER_INBOX),
+                                 self.nombres.get(st.StoreID) or st.DisplayName))
             except Exception:
                 continue            # archivos .pst sin bandeja, carpetas publicas
         if not bandejas:            # cuenta elegida ya no existe: usar la predeterminada
-            bandejas.append(ns.GetDefaultFolder(OL_FOLDER_INBOX))
+            bandejas.append((ns.GetDefaultFolder(OL_FOLDER_INBOX), "Outlook"))
         return bandejas
 
     def ultimos(self, n: int = 50) -> list[Correo]:
         out: list[Correo] = []
-        for bandeja in self._bandejas():
+        for bandeja, nombre_cuenta in self._bandejas():
             items = bandeja.Items
             items.Sort("[ReceivedTime]", True)
             it, cuantos = items.GetFirst(), 0
@@ -64,7 +67,9 @@ class LectorOutlook:
                 try:
                     clase = it.Class
                     if clase in (OL_MAIL, OL_MEETING_REQUEST):
-                        out.append(self._convertir(it, clase))
+                        c = self._convertir(it, clase)
+                        c.cuenta = nombre_cuenta
+                        out.append(c)
                         cuantos += 1
                 except Exception:
                     pass

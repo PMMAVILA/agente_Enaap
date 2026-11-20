@@ -50,3 +50,33 @@ def test_descubrir_no_falla_sin_clientes(tmp_path, monkeypatch):
     cuentas, avisos = descubrir.descubrir()
     assert cuentas == [] and avisos == []
     assert os.environ["APPDATA"] == str(tmp_path)
+
+
+def test_varias_cuentas_de_varios_clientes(tmp_path, monkeypatch):
+    from enaap.config import Config
+    from enaap.mail import LectorMultiple, crear_lector, cuentas_elegidas
+    perfil = _perfil_falso(tmp_path)
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "sin_home")
+    cuentas = descubrir.cuentas_thunderbird()
+    cfg = Config(usuario="ana", perfil="supervisor", cuentas_correo=[
+        {k: c[k] for k in ("cliente", "id", "nombre", "perfil")} for c in cuentas])
+    lector = crear_lector(cfg)
+    assert isinstance(lector, LectorMultiple) and len(lector.lectores) == 2
+    correos = lector.ultimos(10)
+    assert sorted((c.asunto, c.cuenta) for c in correos) == [("Gmail", "juan@gmail.com"),
+                                                             ("Trabajo", "juan@empresa.pe")]
+
+    class Caida:                       # una cuenta que falla no impide leer las demas
+        nombre = "Outlook"
+
+        def ultimos(self, n):
+            raise OSError("Outlook no responde")
+    lector.lectores.append(Caida())
+    assert len(lector.ultimos(10)) == 2 and "Outlook no responde" in lector.errores[0]
+
+    # configuracion antigua (una sola cuenta) sigue funcionando
+    viejo = Config(usuario="ana", perfil="supervisor", cliente_correo="thunderbird",
+                   cuenta_correo=cuentas[0]["id"], thunderbird_perfil=str(perfil))
+    assert len(cuentas_elegidas(viejo)) == 1 and crear_lector(viejo).ultimos(5)
+    assert crear_lector(Config(usuario="a", perfil="supervisor", cliente_correo="ninguno")) is None

@@ -200,7 +200,8 @@ class Panel(QWidget):
         if self.n.cfg.puede("correo"):
             self._seccion(f"Correos pendientes ({len(correos)})")
             for c in correos[:30]:
-                self._item_check(f"[{NOMBRE_PRIORIDAD[c.prioridad]}]  ✉ {c.asunto}   · {c.motivo}",
+                cuenta = f"   · {c.cuenta}" if c.cuenta and self._varias_cuentas() else ""
+                self._item_check(f"[{NOMBRE_PRIORIDAD[c.prioridad]}]  ✉ {c.asunto}   · {c.motivo}{cuenta}",
                                  COLOR_PRIORIDAD[c.prioridad], False, c.id, ROL_CORREO)
         if futuros:
             self._seccion(f"Próximos días ({len(futuros)})")
@@ -214,6 +215,9 @@ class Panel(QWidget):
             for c in atendidos_hoy[:15]:
                 self._item_check(f"✉ {c.asunto}", "#888", True, c.id, ROL_CORREO)
         self._construyendo = False
+
+    def _varias_cuentas(self) -> bool:
+        return len({c.cuenta for c in self.n.correos if c.cuenta}) > 1
 
     def _rec(self, rid) -> Recordatorio | None:
         return next((r for r in self.n.agenda.mis_recordatorios() if r.id == rid), None)
@@ -256,8 +260,9 @@ class Panel(QWidget):
     def _tab_correos(self):
         w = QWidget()
         v = QVBoxLayout(w)
-        self.t_correos = QTableWidget(0, 6)
-        self.t_correos.setHorizontalHeaderLabels(["Prioridad", "Asunto", "De", "Recibido", "Estado", "Motivo"])
+        self.t_correos = QTableWidget(0, 7)
+        self.t_correos.setHorizontalHeaderLabels(["Prioridad", "Asunto", "De", "Cuenta", "Recibido", "Estado",
+                                                  "Motivo"])
         self.t_correos.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.t_correos.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.t_correos.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -305,7 +310,7 @@ class Panel(QWidget):
         for i, c in enumerate(cs):
             atendido = c.id in self.n.atendidos
             vals = [NOMBRE_PRIORIDAD[c.prioridad], ("📅 " if c.es_convocatoria else "") + c.asunto,
-                    c.remitente, c.recibido.strftime("%d/%m %H:%M"),
+                    c.remitente, c.cuenta, c.recibido.strftime("%d/%m %H:%M"),
                     "atendido" if atendido else ("leído" if c.leido else "sin leer"), c.motivo]
             for j, v in enumerate(vals):
                 it = QTableWidgetItem(v)
@@ -344,13 +349,16 @@ class Panel(QWidget):
                                     "Se generará automáticamente con la primera revisión del día.</p>")
             return
         filas = []
+        varias = len({it.get("cuenta") for it in r["items"] if it.get("cuenta")}) > 1
         for it in r["items"]:
             col = COLOR_PRIORIDAD[it["prioridad"]]
             peso = "700" if not it["leido"] else "400"
             filas.append(
                 f"<tr><td style='color:{col};font-weight:700;padding:4px 8px'>{it['prioridad_txt']}</td>"
                 f"<td style='padding:4px 8px;color:#5C8B71'>{it['hora']}</td>"
-                f"<td style='padding:4px 8px'>{html.escape(it['de'])}</td>"
+                f"<td style='padding:4px 8px'>{html.escape(it['de'])}"
+                + (f"<br><span style='color:#8AA898;font-size:11px'>{html.escape(it.get('cuenta', ''))}</span>"
+                   if varias else "") + "</td>"
                 f"<td style='padding:4px 8px;font-weight:{peso}'>{'📅 ' if it['convocatoria'] else ''}"
                 f"{html.escape(it['asunto'])}<br><span style='color:#8AA898;font-weight:400'>"
                 f"{html.escape(it['extracto'])}</span></td></tr>")

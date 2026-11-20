@@ -47,6 +47,7 @@ def resumir(correos: list[Correo], n: int = 20) -> dict:
         "id": c.id,
         "hora": c.recibido.strftime("%d/%m %H:%M"),
         "de": remitente_corto(c.remitente),
+        "cuenta": c.cuenta,
         "asunto": c.asunto,
         "prioridad": c.prioridad,
         "prioridad_txt": NOMBRE_PRIORIDAD[c.prioridad],

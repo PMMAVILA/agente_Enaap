@@ -78,13 +78,16 @@ class FormAjustes(QWidget):
         # --- correo --------------------------------------------------------------
         self.g_correo = QGroupBox("Correo")
         f = QFormLayout(self.g_correo)
-        self.c_cuenta = QComboBox()
-        self.c_cuenta.setMinimumWidth(340)
-        self.b_buscar_cuentas = _boton("🔍 Buscar")
-        from PySide6.QtWidgets import QSizePolicy
-        self.c_cuenta.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.b_buscar_cuentas.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        f.addRow("Trabajar con:", _fila(self.c_cuenta, self.b_buscar_cuentas))
+        # Lista con casillas: se puede trabajar con varias cuentas a la vez,
+        # de Outlook, de Thunderbird o de ambos.
+        from PySide6.QtWidgets import QListWidget
+        self.l_lista_cuentas = QListWidget()
+        self.l_lista_cuentas.setMinimumHeight(70)
+        self.l_lista_cuentas.setMaximumHeight(170)
+        self.b_buscar_cuentas = _boton("🔍 Buscar cuentas")
+        f.addRow("Trabajar con:", self.l_lista_cuentas)
+        f.addRow("", _fila(self.b_buscar_cuentas, QLabel("Marca una o varias cuentas. Sin ninguna marcada, "
+                                                         "no leo correo.", objectName="sub")))
         self.l_cuentas = QLabel("", objectName="sub", wordWrap=True)
         f.addRow("", self.l_cuentas)
         self._cuentas: list[dict] = []
@@ -205,45 +208,63 @@ class FormAjustes(QWidget):
         if cuentas:
             partes = [f"{n} {'cuenta' if n == 1 else 'cuentas'} de {k}"
                       for n, k in ((n_o, "Outlook"), (n_t, "Thunderbird")) if n]
-            txt = f"Encontré {' y '.join(partes)}. Elige con cuál trabajo."
+            txt = f"Encontré {' y '.join(partes)}. Marca las que quieras que revise."
         else:
             txt = "No encontré cuentas de correo. ¿Está instalado y configurado Outlook o Thunderbird?"
         if avisos and not cuentas:
             txt += " (" + "; ".join(a[:80] for a in avisos) + ")"
         self.l_cuentas.setText(txt)
 
+    @staticmethod
+    def _clave(d: dict) -> tuple:
+        return (d.get("cliente"), d.get("id", ""))
+
+    def _marcadas(self) -> list[dict]:
+        out = []
+        for i in range(self.l_lista_cuentas.count()):
+            it = self.l_lista_cuentas.item(i)
+            if it.checkState() == Qt.Checked:
+                d = dict(it.data(Qt.UserRole))
+                out.append({k: d.get(k, "") for k in ("cliente", "id", "nombre", "perfil")})
+        return out
+
     def _llenar_cuentas(self):
-        """Opciones: cada cuenta detectada, 'todas' por cliente y 'no leer correo'."""
-        cfg = self.cfg
-        actual = (cfg.cliente_correo, cfg.cuenta_correo)
-        if self.c_cuenta.currentData():
-            d = self.c_cuenta.currentData()
-            actual = (d["cliente"], d["id"])
-        self.c_cuenta.blockSignals(True)
-        self.c_cuenta.clear()
-        opciones = []
-        for cliente, titulo in (("outlook", "Outlook"), ("thunderbird", "Thunderbird")):
-            propias = [c for c in self._cuentas if c["cliente"] == cliente]
-            for c in propias:
-                opciones.append((f"✉ {c['nombre']}   —   {c['detalle']}", c))
-            if len(propias) > 1 or not self._cuentas:
-                opciones.append((f"✉ {titulo}: todas las cuentas",
-                                 {"cliente": cliente, "id": "", "nombre": "", "perfil": "",
-                                  "detalle": titulo}))
-        # conservar la eleccion guardada aunque esta vez no se haya detectado
-        if cfg.cuenta_correo and not any((d["cliente"], d["id"]) == (cfg.cliente_correo, cfg.cuenta_correo)
-                                         for _, d in opciones):
-            opciones.insert(0, (f"✉ {cfg.cuenta_correo_nombre or cfg.cuenta_correo}   —   (guardada)",
-                                {"cliente": cfg.cliente_correo, "id": cfg.cuenta_correo,
-                                 "nombre": cfg.cuenta_correo_nombre, "perfil": cfg.thunderbird_perfil}))
-        opciones.append(("No leer correo", {"cliente": "ninguno", "id": "", "nombre": "", "perfil": ""}))
-        idx = 0
-        for i, (texto, d) in enumerate(opciones):
-            self.c_cuenta.addItem(texto, d)
-            if (d["cliente"], d["id"]) == actual:
-                idx = i
-        self.c_cuenta.setCurrentIndex(idx)
-        self.c_cuenta.blockSignals(False)
+        """Cada cuenta detectada con su casilla; se conservan las ya elegidas."""
+        from PySide6.QtWidgets import QListWidgetItem
+        from ..mail import cuentas_elegidas
+        primera = not getattr(self, "_lista_lista", False)
+        if not primera:
+            elegidas = self._marcadas()
+        else:
+            # usuario nuevo: nada elegido aun (no asumir Outlook si no esta instalado)
+            elegidas = cuentas_elegidas(self.cfg) if self.cfg.configurado else []
+        if not elegidas and self._cuentas and not getattr(self, "_auto_marcado", False):
+            elegidas = list(self._cuentas)          # primera deteccion: marcar todas las cuentas
+            self._auto_marcado = True
+        if self._cuentas:
+            self._lista_lista = True
+        marcadas = {self._clave(d) for d in elegidas}
+        todas_de = {d["cliente"] for d in elegidas if not d.get("id")}    # "todas" (config antigua)
+        opciones = list(self._cuentas)
+        detectadas = {self._clave(d) for d in opciones}
+        for d in elegidas:              # elegida antes pero no detectada ahora (Outlook cerrado, etc.)
+            if d.get("id") and self._clave(d) not in detectadas:
+                opciones.append(dict(d, detalle="guardada · no detectada ahora"))
+            elif not d.get("id") and not any(o["cliente"] == d["cliente"] for o in opciones):
+                titulo = "Outlook" if d["cliente"] == "outlook" else "Thunderbird"
+                opciones.append(dict(d, nombre=f"Todas las cuentas de {titulo}", detalle=titulo))
+        self.l_lista_cuentas.clear()
+        for d in opciones:
+            it = QListWidgetItem(f"✉  {d.get('nombre') or d.get('id')}    —    {d.get('detalle', '')}")
+            it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
+            marcada = self._clave(d) in marcadas or d["cliente"] in todas_de
+            it.setCheckState(Qt.Checked if marcada else Qt.Unchecked)
+            it.setData(Qt.UserRole, d)
+            self.l_lista_cuentas.addItem(it)
+        if not opciones:
+            it = QListWidgetItem("(Pulsa «Buscar cuentas» para detectar Outlook y Thunderbird)")
+            it.setFlags(Qt.NoItemFlags)
+            self.l_lista_cuentas.addItem(it)
 
     def _fila_asunto(self, palabra, peso):
         r = self.t_asuntos.rowCount()
@@ -322,12 +343,11 @@ class FormAjustes(QWidget):
         c.nombre = self.e_nombre.text().strip()
         c.perfil = self._perfil()
         c.carpeta_red = self.e_carpeta.text().strip()
-        sel = self.c_cuenta.currentData() or {"cliente": "ninguno", "id": "", "perfil": "", "nombre": ""}
-        c.cliente_correo = sel["cliente"]
-        c.cuenta_correo = sel["id"]
-        c.cuenta_correo_nombre = sel.get("nombre", "")
-        if sel["cliente"] == "thunderbird":
-            c.thunderbird_perfil = sel.get("perfil", "")
+        elegidas = self._marcadas()
+        c.cuentas_correo = elegidas
+        clientes = {d["cliente"] for d in elegidas}
+        c.cliente_correo = (clientes.pop() if len(clientes) == 1 else "varios") if clientes else "ninguno"
+        c.cuenta_correo, c.cuenta_correo_nombre = "", ""      # reemplazado por cuentas_correo
         c.minutos_revision_correo = self.s_min.value()
         c.google_credenciales = self.e_cred.text().strip() if self.k_avanzado.isChecked() else ""
         asuntos = {}

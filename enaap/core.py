@@ -263,7 +263,8 @@ class Nucleo(QObject):
 
     # ------------------------------------------------------------------ correo
     def revisar_correo(self) -> None:
-        if self.cfg.puede("correo") and self.cfg.cliente_correo != "ninguno":
+        from .mail import cuentas_elegidas
+        if self.cfg.puede("correo") and cuentas_elegidas(self.cfg):
             self._en_fondo(self._revisar_correo, pool=self.pool_correo)
 
     def _revisar_correo(self) -> None:
@@ -272,6 +273,8 @@ class Nucleo(QObject):
         if self.lector is None:
             return
         correos = self.lector.ultimos(60)
+        if getattr(self.lector, "errores", None):      # alguna cuenta fallo; las demas si se leyeron
+            self.error.emit("No pude leer: " + "; ".join(self.lector.errores))
         for c in correos:
             priority.evaluar_correo(c, self.cfg.asuntos)
         self.correos = priority.ordenar_correos(correos)

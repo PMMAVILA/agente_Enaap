@@ -113,8 +113,10 @@ class Config:
     carpeta_red: str = ""                 # p.ej. \\10.10.100.12\Agenda
     cliente_correo: str = "outlook"       # outlook | thunderbird | ninguno
     thunderbird_perfil: str = ""          # ruta a perfil; vacio = autodetectar
-    cuenta_correo: str = ""               # cuenta elegida (StoreID / carpeta); "" = todas
+    cuenta_correo: str = ""               # (version anterior) una sola cuenta elegida
     cuenta_correo_nombre: str = ""
+    # cuentas elegidas, de uno o ambos clientes: [{"cliente","id","nombre","perfil"}]
+    cuentas_correo: list = field(default_factory=list)
     google_credenciales: str = ""         # ruta a credentials.json (OAuth escritorio)
     google_calendario: str = "primary"
     asuntos: dict = field(default_factory=lambda: dict(ASUNTOS_DEFECTO))

@@ -124,9 +124,10 @@ def mensaje_a_correo(crudo: bytes, origen_archivo: str = "") -> Optional[Correo]
 class LectorThunderbird:
     nombre = "Thunderbird"
 
-    def __init__(self, perfil: str = "", cuenta: str = ""):
+    def __init__(self, perfil: str = "", cuenta: str = "", nombre: str = ""):
         self.perfil = Path(perfil) if perfil else None
         self.cuenta = Path(cuenta) if cuenta else None     # carpeta de la cuenta elegida
+        self.nombre_cuenta = nombre
 
     def _perfil(self) -> Optional[Path]:
         if self.perfil and self.perfil.is_dir():
@@ -147,6 +148,7 @@ class LectorThunderbird:
             for crudo in leer_cola_mbox(bandeja)[-n * 2:]:
                 c = mensaje_a_correo(crudo, str(bandeja))
                 if c:
+                    c.cuenta = self.nombre_cuenta or bandeja.parent.name
                     correos.append(c)
         vistos, unicos = set(), []
         for c in sorted(correos, key=lambda c: c.recibido, reverse=True):
