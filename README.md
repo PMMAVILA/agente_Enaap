@@ -56,6 +56,23 @@ Los demás avisos (resumen del día, tareas asignadas, correos) aparecen en el g
 la interfaz solo toca el archivo local. Antes de tocar `\\servidor\...` se comprueba en 1,5 s que
 el servidor responda (puerto 445); si no responde, se reintenta al minuto.
 
+## Mi agenda (todos los perfiles)
+
+Pestaña **📅 Mi agenda**:
+- **Calendario del mes** con los días que tienen actividad resaltados (en rojo si hay algo crítico).
+- **Vista de día o de semana** con reuniones, sesiones y recordatorios ordenados por hora.
+- **Eventos de tu Google Calendar** (perfil Ejecutivo conectado) mezclados con los de Enaap y sin
+  duplicar los que creó Enaap. Se actualizan cada 10 minutos o con **↻ Google**.
+- **+ Nueva reunión / sesión**: título, inicio, fin, lugar o enlace, prioridad, cuándo avisar
+  (al empezar, 5, 10, 15 o 30 min, 1 o 2 h, o 1 día antes) y dónde guardarla.
+
+**Recordatorios de sesiones.**
+- Las convocatorias que llegan por correo (Outlook o un `.ics` en Thunderbird) se agendan solas
+  con su hora de inicio y fin, y Enaap avisa 10 minutos antes.
+- En las sesiones creadas a mano, Enaap avisa con la anticipación que elijas.
+- En el perfil Ejecutivo, la reunión también se crea en Google Calendar con la hora real y ese
+  mismo aviso.
+
 ## Cómo se enlazan los recordatorios
 
 Cada recordatorio tiene un `id` único y se guarda con ese mismo `id` en todos sus destinos:

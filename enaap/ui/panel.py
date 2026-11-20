@@ -105,6 +105,9 @@ class Panel(QWidget):
         self.tabs.clear()
         cfg = self.n.cfg
         self.tabs.addTab(self._tab_hoy(), "✔ Pendientes de hoy")
+        from .agenda import MiAgenda
+        self.agenda_personal = MiAgenda(self.n)
+        self.tabs.addTab(self.agenda_personal, "📅 Mi agenda")
         if cfg.puede("correo"):
             self.tabs.addTab(self._tab_correos(), "✉ Correos")
             self.tabs.addTab(self._tab_resumen(), "☀ Resumen del día")

@@ -62,9 +62,8 @@ def enlace_agregar(titulo: str, inicio: datetime, fin: datetime | None = None,
 
 
 def enlace_de_recordatorio(rec: Recordatorio) -> str:
-    ini = rec.dt or datetime.now()
-    fin = datetime.fromisoformat(rec.fin) if rec.fin else None
-    return enlace_agregar(rec.titulo, ini, fin, rec.detalle)
+    ini = rec.inicio_dt or datetime.now()
+    return enlace_agregar(rec.titulo, ini, rec.fin_dt, rec.detalle, rec.lugar)
 
 
 class GoogleEnlace:
@@ -161,15 +160,17 @@ class GoogleCalendar:
     # --- eventos ------------------------------------------------------------
     @staticmethod
     def _cuerpo(rec: Recordatorio) -> dict:
-        ini = rec.dt or datetime.now()
-        fin = (datetime.fromisoformat(rec.fin) if rec.fin else ini + timedelta(minutes=30))
+        ini = rec.inicio_dt or datetime.now()
+        fin = rec.fin_dt or ini + timedelta(minutes=30)
+        aviso = int((ini - rec.dt).total_seconds() // 60) if rec.dt and rec.dt <= ini else 10
         tz = datetime.now().astimezone().tzinfo
         return {
             "summary": rec.titulo,
             "description": (rec.detalle or "") + f"\n\n[Agente Enaap · prioridad {rec.prioridad}]",
             "start": {"dateTime": ini.replace(tzinfo=tz).isoformat()},
             "end": {"dateTime": fin.replace(tzinfo=tz).isoformat()},
-            "reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": 10}]},
+            "location": rec.lugar or "",
+            "reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": max(0, aviso)}]},
             "extendedProperties": {"private": {"enaap_id": rec.id}},
         }
 
@@ -207,6 +208,39 @@ class GoogleCalendar:
         }
         ev = self.servicio().events().import_(calendarId=self.calendario, body=cuerpo).execute()
         return ev["id"]
+
+    def eventos(self, desde: datetime, hasta: datetime) -> list[dict]:
+        """Eventos del calendario en el rango, simplificados para "Mi agenda"."""
+        tz = datetime.now().astimezone().tzinfo
+        items, token = [], None
+        while True:
+            res = self.servicio().events().list(
+                calendarId=self.calendario, timeMin=desde.replace(tzinfo=tz).isoformat(),
+                timeMax=hasta.replace(tzinfo=tz).isoformat(), singleEvents=True,
+                orderBy="startTime", maxResults=250, pageToken=token).execute()
+            items += res.get("items", [])
+            token = res.get("nextPageToken")
+            if not token or len(items) > 1000:
+                break
+        out = []
+        for ev in items:
+            if ev.get("status") == "cancelled":
+                continue
+            ini, fin = ev.get("start", {}), ev.get("end", {})
+            todo_el_dia = "date" in ini and "dateTime" not in ini
+
+            def _p(x):
+                v = x.get("dateTime") or x.get("date")
+                d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+                return d.astimezone().replace(tzinfo=None) if d.tzinfo else d
+            try:
+                out.append({"id": ev.get("id"), "titulo": ev.get("summary", "(sin título)"),
+                            "inicio": _p(ini), "fin": _p(fin), "todo_el_dia": todo_el_dia,
+                            "lugar": ev.get("location", ""), "enlace": ev.get("htmlLink", ""),
+                            "enaap_id": ev.get("extendedProperties", {}).get("private", {}).get("enaap_id", "")})
+            except (ValueError, AttributeError):
+                continue
+        return out
 
     def proximos(self, dias: int = 7) -> list[dict]:
         ahora = datetime.now().astimezone()

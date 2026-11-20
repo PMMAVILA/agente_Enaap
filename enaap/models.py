@@ -35,7 +35,9 @@ class Recordatorio:
     titulo: str
     detalle: str = ""
     fecha: Optional[str] = None            # ISO local; None = sin hora (solo checklist)
-    fin: Optional[str] = None              # fin de la reunion (convocatorias)
+    fin: Optional[str] = None              # fin de la reunion / sesion
+    inicio: Optional[str] = None           # inicio real de la reunion (fecha = momento del aviso)
+    lugar: str = ""
     prioridad: str = "media"
     estado: str = ESTADO_PENDIENTE
     creado_por: str = ""                   # usuario Windows
@@ -73,6 +75,25 @@ class Recordatorio:
     @property
     def dt(self) -> Optional[datetime]:
         return parse_iso(self.fecha)
+
+    @property
+    def inicio_dt(self) -> Optional[datetime]:
+        """Hora en que ocurre (reunion) o, si es un recordatorio simple, su hora."""
+        d = parse_iso(self.inicio)
+        if d:
+            return d
+        if self.origen == "convocatoria" and self.dt:      # registros antiguos: aviso 10 min antes
+            from datetime import timedelta
+            return self.dt + timedelta(minutes=10)
+        return self.dt
+
+    @property
+    def fin_dt(self) -> Optional[datetime]:
+        return parse_iso(self.fin)
+
+    @property
+    def es_reunion(self) -> bool:
+        return bool(self.fin) or self.origen == "convocatoria"
 
     @property
     def vencido(self) -> bool:

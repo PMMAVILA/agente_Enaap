@@ -263,6 +263,7 @@ class App:
         if hasattr(self.panel, "l_usuarios"):
             self.panel.refrescar_equipo()      # copia en memoria, instantaneo
             self.n.refrescar_equipo()          # y pide una nueva en segundo plano
+        self.n.refrescar_agenda_google()
         if pestaña:
             for i in range(self.panel.tabs.count()):
                 if self.panel.tabs.tabText(i).startswith(pestaña):

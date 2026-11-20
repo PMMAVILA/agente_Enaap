@@ -67,6 +67,11 @@ QLabel#sub {{ color: {C['text_dim']}; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; }}
 QScrollBar::handle:vertical {{ background: {C['border_light']}; border-radius: 5px; min-height: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+QCalendarWidget QWidget#qt_calendar_navigationbar {{ background-color: {C['accent']}; border-radius: 8px; }}
+QCalendarWidget QToolButton {{ color: #FFFFFF; background: transparent; font-weight: 600; padding: 4px 8px; }}
+QCalendarWidget QToolButton:hover {{ background: {C['accent_dim']}; border-radius: 6px; }}
+QCalendarWidget QAbstractItemView:enabled {{ selection-background-color: {C['accent']};
+    selection-color: #FFFFFF; background: {C['card']}; }}
 QMenu {{ background: {C['card']}; border: 1px solid {C['border']}; padding: 4px; }}
 QMenu::item {{ padding: 6px 18px; border-radius: 6px; }}
 QMenu::item:selected {{ background: {C['card_selected']}; color: {C['accent_dim']}; }}

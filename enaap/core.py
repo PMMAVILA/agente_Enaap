@@ -59,6 +59,7 @@ class Nucleo(QObject):
     sugerir_google = Signal(list)          # convocatorias para agregar a Google con un clic
     google_conectado = Signal(bool, str)   # resultado de "Conectar con Google"
     google_url = Signal(str)               # pagina de permisos de Google para abrir
+    agenda_google_cambio = Signal()        # llegaron los eventos de Google para "Mi agenda"
     equipo_cambio = Signal()               # llego una copia nueva de la agenda del equipo
     error = Signal(str)
 
@@ -82,6 +83,8 @@ class Nucleo(QObject):
         self.agendas_equipo: dict[str, list[Recordatorio]] = {}
         self.equipo_actualizado: Optional[datetime] = None
         self.red_ok: Optional[bool] = None
+        self.eventos_google: list[dict] = []          # eventos de Google Calendar (Mi agenda)
+        self.eventos_google_error = ""
         self._equipo_en_curso = False
         self.ultimo_resumen: Optional[dict] = None
         self._ultimo_aviso_correo = datetime.min
@@ -113,6 +116,9 @@ class Nucleo(QObject):
         QTimer.singleShot(800, self.sincronizar)
         if self.cfg.permisos["ver_agenda_de"]:
             QTimer.singleShot(1500, self.refrescar_equipo)
+        QTimer.singleShot(4000, self.refrescar_agenda_google)
+        self.t_agenda = QTimer(self, interval=10 * 60_000, timeout=self.refrescar_agenda_google)
+        self.t_agenda.start()
         QTimer.singleShot(400, self.recalcular_animo)
         QTimer.singleShot(3000, self.revisar_recordatorios)
 
@@ -334,7 +340,8 @@ class Nucleo(QObject):
                 detalle=f"Convocatoria de {conv.get('organizador') or c.remitente}\n"
                         f"Lugar: {conv.get('lugar', '')}",
                 fecha=(conv["inicio"] - timedelta(minutes=10)).isoformat(),
-                fin=conv["fin"].isoformat(), prioridad="alta",
+                fin=conv["fin"].isoformat(), inicio=conv["inicio"].isoformat(),
+                lugar=conv.get("lugar", ""), prioridad="alta",
                 origen="convocatoria", correo_id=c.id, ical_uid=uid)
             if "google" in destinos:
                 try:
@@ -385,6 +392,30 @@ class Nucleo(QObject):
                 self._conectando = False
         threading.Thread(target=tarea, name="enaap-google", daemon=True).start()
         return True
+
+    def refrescar_agenda_google(self) -> None:
+        """Trae (en segundo plano) los eventos de Google Calendar de -7 a +60 dias."""
+        g = self.google
+        if self.google_modo != "api" or not g.conectado():
+            return
+
+        def tarea():
+            try:
+                hoy = datetime.now()
+                self.eventos_google = g.eventos(hoy - timedelta(days=7), hoy + timedelta(days=60))
+                self.eventos_google_error = ""
+            except Exception as e:
+                self.eventos_google_error = str(e)
+            self.agenda_google_cambio.emit()
+        threading.Thread(target=tarea, name="enaap-agenda", daemon=True).start()
+
+    def nueva_reunion(self, titulo: str, inicio: datetime, fin: datetime, aviso_min: int,
+                      destinos, lugar: str = "", detalle: str = "", prioridad: str = "alta") -> Recordatorio:
+        """Reunion / sesion: avisa `aviso_min` antes de `inicio`."""
+        return self.crear(titulo, destinos, detalle=detalle, lugar=lugar, prioridad=prioridad,
+                          fecha=(inicio - timedelta(minutes=aviso_min)).replace(second=0, microsecond=0).isoformat(),
+                          inicio=inicio.replace(second=0, microsecond=0).isoformat(),
+                          fin=fin.replace(second=0, microsecond=0).isoformat())
 
     def abrir_en_google(self, recs: list[Recordatorio]) -> None:
         from .gcal import MARCA_NAVEGADOR, enlace_de_recordatorio
