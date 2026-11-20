@@ -1,1 +1,1 @@
-{"cleanUrls": true}
+{"cleanUrls": false, "rewrites": [{"source": "/privacidad", "destination": "/privacidad.html"}]}
