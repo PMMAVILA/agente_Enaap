@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
@@ -34,6 +35,7 @@ def _boton(texto: str, secundario: bool = True) -> QPushButton:
 class FormAjustes(QWidget):
     guardado = Signal(object)
     conectar_google = Signal()
+    cuentas_listas = Signal(list, list)        # (cuentas, avisos) desde el hilo de busqueda
 
     def __init__(self, cfg: Config, asistente: bool = False):
         super().__init__()
@@ -76,17 +78,17 @@ class FormAjustes(QWidget):
         # --- correo --------------------------------------------------------------
         self.g_correo = QGroupBox("Correo")
         f = QFormLayout(self.g_correo)
-        self.c_correo = QComboBox()
-        for k, t in (("outlook", "Microsoft Outlook"), ("thunderbird", "Mozilla Thunderbird"),
-                     ("ninguno", "No leer correo")):
-            self.c_correo.addItem(t, k)
-        self.c_correo.setCurrentIndex(max(0, self.c_correo.findData(cfg.cliente_correo)))
-        f.addRow("Cliente:", self.c_correo)
-        self.e_tb = QLineEdit(cfg.thunderbird_perfil)
-        self.e_tb.setPlaceholderText("Vacío = detectar automáticamente")
-        self.b_tb = _boton("Examinar…")
-        self.w_tb = _fila(self.e_tb, self.b_tb)
-        f.addRow("Perfil Thunderbird:", self.w_tb)
+        self.c_cuenta = QComboBox()
+        self.c_cuenta.setMinimumWidth(340)
+        self.b_buscar_cuentas = _boton("🔍 Buscar")
+        from PySide6.QtWidgets import QSizePolicy
+        self.c_cuenta.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.b_buscar_cuentas.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        f.addRow("Trabajar con:", _fila(self.c_cuenta, self.b_buscar_cuentas))
+        self.l_cuentas = QLabel("", objectName="sub", wordWrap=True)
+        f.addRow("", self.l_cuentas)
+        self._cuentas: list[dict] = []
+        self._llenar_cuentas()
         self.s_min = QSpinBox(minimum=1, maximum=120, value=cfg.minutos_revision_correo, suffix=" min")
         f.addRow("Revisar cada:", self.s_min)
         lay.addWidget(self.g_correo)
@@ -161,12 +163,12 @@ class FormAjustes(QWidget):
 
         # señales
         self.c_perfil.currentIndexChanged.connect(self._visibilidad)
-        self.c_correo.currentIndexChanged.connect(self._visibilidad)
+        self.b_buscar_cuentas.clicked.connect(self.buscar_cuentas)
+        self.cuentas_listas.connect(self._cuentas_encontradas)
         self.b_buscar.clicked.connect(self._buscar_recursos)
         self.c_recursos.activated.connect(self._elegir_recurso)
         self.b_examinar.clicked.connect(self._examinar_red)
         self.b_probar.clicked.connect(self._probar_red)
-        self.b_tb.clicked.connect(lambda: self._dir_a(self.e_tb))
         self.b_cred.clicked.connect(self._examinar_cred)
         self.b_google.clicked.connect(self.conectar_google.emit)
         self.b_guardar.clicked.connect(self._guardar)
@@ -175,6 +177,74 @@ class FormAjustes(QWidget):
         self._visibilidad()
 
     # ------------------------------------------------------------------
+    # ------------------------------------------------------------------ cuentas
+    def buscar_cuentas(self):
+        """Escanea Outlook y Thunderbird en segundo plano (Outlook puede tardar en abrir)."""
+        if getattr(self, "_buscando", False):
+            return
+        self._buscando = self._buscado = True
+        self.b_buscar_cuentas.setEnabled(False)
+        self.l_cuentas.setText("Buscando cuentas de Outlook y Thunderbird en este equipo…")
+
+        def tarea():
+            from ..mail.descubrir import descubrir
+            try:
+                cuentas, avisos = descubrir()
+            except Exception as e:
+                cuentas, avisos = [], [str(e)]
+            self.cuentas_listas.emit(cuentas, avisos)
+        threading.Thread(target=tarea, name="enaap-cuentas", daemon=True).start()
+
+    def _cuentas_encontradas(self, cuentas, avisos):
+        self._buscando = False
+        self.b_buscar_cuentas.setEnabled(True)
+        self._cuentas = cuentas
+        self._llenar_cuentas()
+        n_o = sum(1 for c in cuentas if c["cliente"] == "outlook")
+        n_t = sum(1 for c in cuentas if c["cliente"] == "thunderbird")
+        if cuentas:
+            partes = [f"{n} {'cuenta' if n == 1 else 'cuentas'} de {k}"
+                      for n, k in ((n_o, "Outlook"), (n_t, "Thunderbird")) if n]
+            txt = f"Encontré {' y '.join(partes)}. Elige con cuál trabajo."
+        else:
+            txt = "No encontré cuentas de correo. ¿Está instalado y configurado Outlook o Thunderbird?"
+        if avisos and not cuentas:
+            txt += " (" + "; ".join(a[:80] for a in avisos) + ")"
+        self.l_cuentas.setText(txt)
+
+    def _llenar_cuentas(self):
+        """Opciones: cada cuenta detectada, 'todas' por cliente y 'no leer correo'."""
+        cfg = self.cfg
+        actual = (cfg.cliente_correo, cfg.cuenta_correo)
+        if self.c_cuenta.currentData():
+            d = self.c_cuenta.currentData()
+            actual = (d["cliente"], d["id"])
+        self.c_cuenta.blockSignals(True)
+        self.c_cuenta.clear()
+        opciones = []
+        for cliente, titulo in (("outlook", "Outlook"), ("thunderbird", "Thunderbird")):
+            propias = [c for c in self._cuentas if c["cliente"] == cliente]
+            for c in propias:
+                opciones.append((f"✉ {c['nombre']}   —   {c['detalle']}", c))
+            if len(propias) > 1 or not self._cuentas:
+                opciones.append((f"✉ {titulo}: todas las cuentas",
+                                 {"cliente": cliente, "id": "", "nombre": "", "perfil": "",
+                                  "detalle": titulo}))
+        # conservar la eleccion guardada aunque esta vez no se haya detectado
+        if cfg.cuenta_correo and not any((d["cliente"], d["id"]) == (cfg.cliente_correo, cfg.cuenta_correo)
+                                         for _, d in opciones):
+            opciones.insert(0, (f"✉ {cfg.cuenta_correo_nombre or cfg.cuenta_correo}   —   (guardada)",
+                                {"cliente": cfg.cliente_correo, "id": cfg.cuenta_correo,
+                                 "nombre": cfg.cuenta_correo_nombre, "perfil": cfg.thunderbird_perfil}))
+        opciones.append(("No leer correo", {"cliente": "ninguno", "id": "", "nombre": "", "perfil": ""}))
+        idx = 0
+        for i, (texto, d) in enumerate(opciones):
+            self.c_cuenta.addItem(texto, d)
+            if (d["cliente"], d["id"]) == actual:
+                idx = i
+        self.c_cuenta.setCurrentIndex(idx)
+        self.c_cuenta.blockSignals(False)
+
     def _fila_asunto(self, palabra, peso):
         r = self.t_asuntos.rowCount()
         self.t_asuntos.insertRow(r)
@@ -189,9 +259,10 @@ class FormAjustes(QWidget):
         from ..config import PERMISOS
         perm = PERMISOS[self._perfil()]
         self.g_correo.setVisible(perm["correo"])
+        if perm["correo"] and not getattr(self, "_buscado", False):
+            self.buscar_cuentas()           # escaneo automatico (al abrir o al elegir un perfil con correo)
         self.g_asuntos.setVisible(perm["correo"])
         self.g_google.setVisible(perm["google"])
-        self.w_tb.setEnabled(self.c_correo.currentData() == "thunderbird")
 
     def _roles_fijados(self):
         try:
@@ -251,8 +322,12 @@ class FormAjustes(QWidget):
         c.nombre = self.e_nombre.text().strip()
         c.perfil = self._perfil()
         c.carpeta_red = self.e_carpeta.text().strip()
-        c.cliente_correo = self.c_correo.currentData()
-        c.thunderbird_perfil = self.e_tb.text().strip()
+        sel = self.c_cuenta.currentData() or {"cliente": "ninguno", "id": "", "perfil": "", "nombre": ""}
+        c.cliente_correo = sel["cliente"]
+        c.cuenta_correo = sel["id"]
+        c.cuenta_correo_nombre = sel.get("nombre", "")
+        if sel["cliente"] == "thunderbird":
+            c.thunderbird_perfil = sel.get("perfil", "")
         c.minutos_revision_correo = self.s_min.value()
         c.google_credenciales = self.e_cred.text().strip() if self.k_avanzado.isChecked() else ""
         asuntos = {}

@@ -27,7 +27,8 @@ def _dt(v) -> datetime:
 class LectorOutlook:
     nombre = "Outlook"
 
-    def __init__(self):
+    def __init__(self, cuenta: str = ""):
+        self.cuenta = cuenta            # StoreID elegido; "" = todas las cuentas
         self._ns = None
 
     def _namespace(self):
@@ -38,22 +39,37 @@ class LectorOutlook:
             self._ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
         return self._ns
 
-    def ultimos(self, n: int = 50) -> list[Correo]:
+    def _bandejas(self):
         ns = self._namespace()
-        bandeja = ns.GetDefaultFolder(OL_FOLDER_INBOX)
-        items = bandeja.Items
-        items.Sort("[ReceivedTime]", True)
-        out: list[Correo] = []
-        it = items.GetFirst()
-        while it is not None and len(out) < n:
+        bandejas = []
+        for i in range(1, ns.Stores.Count + 1):
+            st = ns.Stores.Item(i)
+            if self.cuenta and st.StoreID != self.cuenta:
+                continue
             try:
-                clase = it.Class
-                if clase in (OL_MAIL, OL_MEETING_REQUEST):
-                    out.append(self._convertir(it, clase))
+                bandejas.append(st.GetDefaultFolder(OL_FOLDER_INBOX))
             except Exception:
-                pass
-            it = items.GetNext()
-        return out
+                continue            # archivos .pst sin bandeja, carpetas publicas
+        if not bandejas:            # cuenta elegida ya no existe: usar la predeterminada
+            bandejas.append(ns.GetDefaultFolder(OL_FOLDER_INBOX))
+        return bandejas
+
+    def ultimos(self, n: int = 50) -> list[Correo]:
+        out: list[Correo] = []
+        for bandeja in self._bandejas():
+            items = bandeja.Items
+            items.Sort("[ReceivedTime]", True)
+            it, cuantos = items.GetFirst(), 0
+            while it is not None and cuantos < n:
+                try:
+                    clase = it.Class
+                    if clase in (OL_MAIL, OL_MEETING_REQUEST):
+                        out.append(self._convertir(it, clase))
+                        cuantos += 1
+                except Exception:
+                    pass
+                it = items.GetNext()
+        return sorted(out, key=lambda c: c.recibido, reverse=True)[:n]
 
     def _convertir(self, it, clase) -> Correo:
         conv = None

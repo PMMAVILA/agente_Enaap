@@ -91,6 +91,11 @@ en el servidor, y *Probar* comprueba que haya permiso de escritura.
 
 ## Correo
 
+**Elegir la cuenta.** Al abrir el asistente o Configuración, Enaap busca solo las cuentas de
+correo del equipo: las cuentas y buzones del perfil de Outlook, y cada cuenta de cada perfil de
+Thunderbird (lee `profiles.ini` y `prefs.js`). En **Trabajar con** eliges una cuenta, *todas las
+cuentas* de un cliente o *No leer correo*. El botón **🔍 Buscar** vuelve a escanear.
+
 - **Outlook de escritorio:** se lee por COM (`pywin32`) desde la Bandeja de entrada del perfil por
   defecto. Las convocatorias (MeetingItem) se agendan solas.
 - **Thunderbird:** se leen los archivos mbox del perfil (`%APPDATA%\Thunderbird\Profiles\...`).

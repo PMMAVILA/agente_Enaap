@@ -11,8 +11,8 @@ def crear_lector(cfg: Config):
         return None
     if cfg.cliente_correo == "outlook":
         from .outlook import LectorOutlook
-        return LectorOutlook()
+        return LectorOutlook(cfg.cuenta_correo)
     if cfg.cliente_correo == "thunderbird":
         from .thunderbird import LectorThunderbird
-        return LectorThunderbird(cfg.thunderbird_perfil)
+        return LectorThunderbird(cfg.thunderbird_perfil, cfg.cuenta_correo)
     return None

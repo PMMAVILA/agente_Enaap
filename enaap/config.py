@@ -113,6 +113,8 @@ class Config:
     carpeta_red: str = ""                 # p.ej. \\10.10.100.12\Agenda
     cliente_correo: str = "outlook"       # outlook | thunderbird | ninguno
     thunderbird_perfil: str = ""          # ruta a perfil; vacio = autodetectar
+    cuenta_correo: str = ""               # cuenta elegida (StoreID / carpeta); "" = todas
+    cuenta_correo_nombre: str = ""
     google_credenciales: str = ""         # ruta a credentials.json (OAuth escritorio)
     google_calendario: str = "primary"
     asuntos: dict = field(default_factory=lambda: dict(ASUNTOS_DEFECTO))

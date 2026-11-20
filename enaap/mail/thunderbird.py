@@ -124,8 +124,9 @@ def mensaje_a_correo(crudo: bytes, origen_archivo: str = "") -> Optional[Correo]
 class LectorThunderbird:
     nombre = "Thunderbird"
 
-    def __init__(self, perfil: str = ""):
+    def __init__(self, perfil: str = "", cuenta: str = ""):
         self.perfil = Path(perfil) if perfil else None
+        self.cuenta = Path(cuenta) if cuenta else None     # carpeta de la cuenta elegida
 
     def _perfil(self) -> Optional[Path]:
         if self.perfil and self.perfil.is_dir():
@@ -134,11 +135,15 @@ class LectorThunderbird:
         return ps[0] if ps else None
 
     def ultimos(self, n: int = 50) -> list[Correo]:
-        perfil = self._perfil()
-        if not perfil:
-            raise FileNotFoundError("No se encontró un perfil de Thunderbird")
+        if self.cuenta and self.cuenta.is_dir():
+            lista = [self.cuenta / x for x in ("INBOX", "Inbox") if (self.cuenta / x).is_file()][:1]
+        else:
+            perfil = self._perfil()
+            if not perfil:
+                raise FileNotFoundError("No se encontró un perfil de Thunderbird")
+            lista = bandejas(perfil)
         correos: list[Correo] = []
-        for bandeja in bandejas(perfil):
+        for bandeja in lista:
             for crudo in leer_cola_mbox(bandeja)[-n * 2:]:
                 c = mensaje_a_correo(crudo, str(bandeja))
                 if c:
