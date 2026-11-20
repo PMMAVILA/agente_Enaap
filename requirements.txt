@@ -1,0 +1,8 @@
+PySide6>=6.6
+Pillow>=10.0
+# Outlook (solo Windows)
+pywin32>=306; sys_platform == "win32"
+# Google Calendar (perfil Ejecutivo)
+google-api-python-client>=2.100
+google-auth-oauthlib>=1.1
+google-auth-httplib2>=0.1

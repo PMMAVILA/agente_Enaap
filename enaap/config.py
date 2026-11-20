@@ -1,0 +1,156 @@
+"""
+Configuracion, identidad del usuario y permisos por perfil.
+
+La configuracion personal vive en %APPDATA%\\AgenteEnaap\\config.json (en Linux/Mac,
+~/.agente_enaap). El usuario se identifica por su nombre de usuario de Windows
+(USERNAME) + el nombre visible que escribe en el asistente de inicio.
+"""
+
+from __future__ import annotations
+
+import getpass
+import json
+import os
+import platform
+import socket
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+APP_NAME = "AgenteEnaap"
+SHARE_HOST_DEFAULT = "10.10.100.12"
+
+PERFIL_EJECUTIVO = "ejecutivo"
+PERFIL_SUPERVISOR = "supervisor"
+PERFIL_AGENTE = "agente"
+PERFILES = (PERFIL_EJECUTIVO, PERFIL_SUPERVISOR, PERFIL_AGENTE)
+NOMBRE_PERFIL = {
+    PERFIL_EJECUTIVO: "Ejecutivo",
+    PERFIL_SUPERVISOR: "Supervisor",
+    PERFIL_AGENTE: "Agente",
+}
+
+# Que puede hacer cada perfil.
+PERMISOS = {
+    PERFIL_EJECUTIVO: {
+        "correo": True,
+        "google": True,
+        "destinos": ("local", "red", "google"),
+        "convocatorias_a": "google",
+        "ver_agenda_de": (PERFIL_SUPERVISOR, PERFIL_AGENTE),
+        "reasignar": True,
+    },
+    PERFIL_SUPERVISOR: {
+        "correo": True,
+        "google": False,
+        "destinos": ("local", "red"),
+        "convocatorias_a": "local",
+        "ver_agenda_de": (PERFIL_AGENTE,),
+        "reasignar": True,
+    },
+    PERFIL_AGENTE: {
+        "correo": False,
+        "google": False,
+        "destinos": ("local", "red"),
+        "convocatorias_a": None,
+        "ver_agenda_de": (),
+        "reasignar": False,
+    },
+}
+
+# Asuntos vigilados por defecto: palabra clave -> peso de criticidad (1..5)
+ASUNTOS_DEFECTO = {
+    "urgente": 5,
+    "critico": 5,
+    "crítico": 5,
+    "incidencia": 4,
+    "escalamiento": 4,
+    "reclamo": 4,
+    "aprobacion": 3,
+    "aprobación": 3,
+    "informe": 2,
+    "reporte": 2,
+    "reunion": 2,
+    "reunión": 2,
+}
+
+
+def dir_datos() -> Path:
+    base = os.environ.get("APPDATA")
+    p = Path(base) / APP_NAME if base else Path.home() / ".agente_enaap"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def usuario_windows() -> str:
+    for var in ("USERNAME", "USER", "LOGNAME"):
+        v = os.environ.get(var)
+        if v:
+            return v.strip().lower()
+    try:
+        return getpass.getuser().strip().lower()
+    except Exception:
+        return "desconocido"
+
+
+def equipo() -> str:
+    try:
+        return socket.gethostname()
+    except Exception:
+        return platform.node() or "equipo"
+
+
+@dataclass
+class Config:
+    usuario: str = field(default_factory=usuario_windows)
+    nombre: str = ""
+    perfil: str = PERFIL_AGENTE
+    carpeta_red: str = ""                 # p.ej. \\10.10.100.12\Agenda
+    cliente_correo: str = "outlook"       # outlook | thunderbird | ninguno
+    thunderbird_perfil: str = ""          # ruta a perfil; vacio = autodetectar
+    google_credenciales: str = ""         # ruta a credentials.json (OAuth escritorio)
+    google_calendario: str = "primary"
+    asuntos: dict = field(default_factory=lambda: dict(ASUNTOS_DEFECTO))
+    minutos_revision_correo: int = 5
+    resumen_ultimo_dia: str = ""          # fecha ISO del ultimo resumen mostrado
+    posicion: list = field(default_factory=list)   # [x, y] del avatar
+    tam_avatar: int = 150
+    sonido: bool = True
+    configurado: bool = False
+
+    # --- persistencia ----------------------------------------------------
+    @classmethod
+    def ruta(cls) -> Path:
+        return dir_datos() / "config.json"
+
+    @classmethod
+    def cargar(cls) -> "Config":
+        p = cls.ruta()
+        if p.exists():
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                cfg = cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+                cfg.usuario = usuario_windows()      # siempre el de la sesion actual
+                if cfg.perfil not in PERFILES:
+                    cfg.perfil = PERFIL_AGENTE
+                return cfg
+            except Exception:
+                pass
+        return cls()
+
+    def guardar(self) -> None:
+        p = self.ruta()
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, p)
+
+    # --- permisos ----------------------------------------------------------
+    @property
+    def permisos(self) -> dict:
+        return PERMISOS[self.perfil]
+
+    def puede(self, clave: str) -> bool:
+        return bool(self.permisos.get(clave))
+
+    @property
+    def nombre_visible(self) -> str:
+        return self.nombre or self.usuario

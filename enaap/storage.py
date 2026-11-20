@@ -1,0 +1,335 @@
+"""
+Almacenamiento y enlace de recordatorios.
+
+- AlmacenLocal:   %APPDATA%\\AgenteEnaap\\recordatorios.json  (vista personal)
+- CarpetaCompartida: <carpeta de red>\\AgenteEnaap\\
+      usuarios\\<usuario>.json   -> quien es (nombre, perfil, equipo, ultima conexion)
+      agenda\\<usuario>.json     -> recordatorios visibles por el equipo
+      roles.json (opcional)      -> {"usuario": "perfil"} para fijar perfiles
+- Agenda: fachada que crea/actualiza en todos los destinos usando el mismo `id`,
+  de modo que local, red y Google quedan enlazados entre si.
+
+Las escrituras en red usan un archivo .lock (creacion exclusiva) y reemplazo
+atomico, para que varios equipos puedan escribir la misma agenda sin corromperla.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Iterable, Optional
+
+from .config import Config, dir_datos, equipo
+from .models import (ESTADO_REASIGNADO, Recordatorio, ahora_iso, parse_iso)
+
+CARPETA_APP = "AgenteEnaap"
+
+
+# ---------------------------------------------------------------------------
+# utilidades de archivo
+# ---------------------------------------------------------------------------
+def _leer_json(p: Path, defecto):
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return defecto
+
+
+def _escribir_json(p: Path, data) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+class Bloqueo:
+    """Lock por archivo valido en carpetas SMB (os.O_EXCL)."""
+
+    def __init__(self, destino: Path, espera: float = 8.0, caduca: float = 30.0):
+        self.lock = destino.with_name(destino.name + ".lock")
+        self.espera = espera
+        self.caduca = caduca
+        self.fd = None
+
+    def __enter__(self):
+        self.lock.parent.mkdir(parents=True, exist_ok=True)
+        limite = time.time() + self.espera
+        while True:
+            try:
+                self.fd = os.open(self.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(self.fd, f"{equipo()} {os.getpid()}".encode())
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.lock.stat().st_mtime > self.caduca:
+                        self.lock.unlink(missing_ok=True)   # lock huerfano
+                        continue
+                except FileNotFoundError:
+                    continue
+                if time.time() > limite:
+                    raise TimeoutError(f"Agenda ocupada: {self.lock}")
+                time.sleep(0.15)
+
+    def __exit__(self, *exc):
+        try:
+            if self.fd is not None:
+                os.close(self.fd)
+            self.lock.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _ts(r: Recordatorio) -> datetime:
+    return parse_iso(r.actualizado) or datetime.min
+
+
+def _fusionar(base: list[Recordatorio], nuevos: Iterable[Recordatorio]) -> list[Recordatorio]:
+    """Combina por id; gana el que tenga `actualizado` mas reciente."""
+    por_id = {r.id: r for r in base}
+    for r in nuevos:
+        act = por_id.get(r.id)
+        if act is None or _ts(r) >= _ts(act):
+            por_id[r.id] = r
+    return list(por_id.values())
+
+
+# ---------------------------------------------------------------------------
+class AlmacenLocal:
+    def __init__(self, ruta: Optional[Path] = None):
+        self.ruta = Path(ruta) if ruta else (dir_datos() / "recordatorios.json")
+
+    def todos(self) -> list[Recordatorio]:
+        return [Recordatorio.from_dict(d) for d in _leer_json(self.ruta, [])]
+
+    def guardar_todos(self, items: list[Recordatorio]) -> None:
+        _escribir_json(self.ruta, [r.to_dict() for r in items])
+
+    def upsert(self, rec: Recordatorio) -> None:
+        items = [r for r in self.todos() if r.id != rec.id]
+        items.append(rec)
+        self.guardar_todos(items)
+
+    def eliminar(self, rec_id: str) -> None:
+        self.guardar_todos([r for r in self.todos() if r.id != rec_id])
+
+
+# ---------------------------------------------------------------------------
+class CarpetaCompartida:
+    def __init__(self, raiz: str):
+        self.raiz = Path(raiz) / CARPETA_APP if raiz else None
+
+    @property
+    def disponible(self) -> bool:
+        if not self.raiz:
+            return False
+        try:
+            self.raiz.mkdir(parents=True, exist_ok=True)
+            return self.raiz.is_dir()
+        except OSError:
+            return False
+
+    def _agenda(self, usuario: str) -> Path:
+        return self.raiz / "agenda" / f"{_seguro(usuario)}.json"
+
+    def _perfil(self, usuario: str) -> Path:
+        return self.raiz / "usuarios" / f"{_seguro(usuario)}.json"
+
+    # --- usuarios --------------------------------------------------------
+    def registrar(self, cfg: Config) -> None:
+        _escribir_json(self._perfil(cfg.usuario), {
+            "usuario": cfg.usuario,
+            "nombre": cfg.nombre_visible,
+            "perfil": cfg.perfil,
+            "equipo": equipo(),
+            "ultima_conexion": ahora_iso(),
+        })
+
+    def usuarios(self) -> list[dict]:
+        carpeta = self.raiz / "usuarios"
+        if not carpeta.is_dir():
+            return []
+        out = []
+        for p in sorted(carpeta.glob("*.json")):
+            d = _leer_json(p, None)
+            if isinstance(d, dict) and d.get("usuario"):
+                out.append(d)
+        return out
+
+    def roles_fijados(self) -> dict:
+        """roles.json opcional que un administrador coloca en la carpeta compartida."""
+        d = _leer_json(self.raiz / "roles.json", {}) if self.raiz else {}
+        return {str(k).lower(): v for k, v in d.items()} if isinstance(d, dict) else {}
+
+    # --- agendas ---------------------------------------------------------
+    def agenda(self, usuario: str) -> list[Recordatorio]:
+        return [Recordatorio.from_dict(d) for d in _leer_json(self._agenda(usuario), [])]
+
+    def modificar_agenda(self, usuario: str,
+                         fn: Callable[[list[Recordatorio]], list[Recordatorio]]) -> list[Recordatorio]:
+        p = self._agenda(usuario)
+        with Bloqueo(p):
+            items = fn(self.agenda(usuario))
+            _escribir_json(p, [r.to_dict() for r in items])
+        return items
+
+    def upsert(self, rec: Recordatorio) -> str:
+        self.modificar_agenda(rec.asignado_a, lambda items: _fusionar(items, [rec]))
+        return str(self._agenda(rec.asignado_a))
+
+    def reasignar(self, rec: Recordatorio, a_usuario: str, a_nombre: str, por: str) -> Recordatorio:
+        """Mueve un recordatorio de la agenda de su dueno a la de otro usuario.
+        En la agenda origen queda una marca 'reasignado' para que el dueno anterior
+        lo saque de sus pendientes al sincronizar."""
+        de_usuario = rec.asignado_a
+        marca = Recordatorio.from_dict(rec.to_dict())
+        marca.estado = ESTADO_REASIGNADO
+        marca.tocar(f"reasignado a {a_nombre}", por)
+
+        nuevo = Recordatorio.from_dict(rec.to_dict())
+        nuevo.asignado_a = a_usuario
+        nuevo.asignado_a_nombre = a_nombre
+        nuevo.origen = "reasignacion"
+        nuevo.notificado = False
+        if "red" not in nuevo.destinos:
+            nuevo.destinos.append("red")
+        nuevo.enlaces["red"] = str(self._agenda(a_usuario))
+        nuevo.enlaces.pop("google", None)       # el evento Google era del dueno anterior
+        nuevo.tocar(f"reasignado desde {de_usuario}", por)
+
+        if de_usuario and de_usuario != a_usuario:
+            self.modificar_agenda(de_usuario, lambda items: _fusionar(items, [marca]))
+        self.modificar_agenda(a_usuario, lambda items: _fusionar(items, [nuevo]))
+        return nuevo
+
+
+def _seguro(nombre: str) -> str:
+    return "".join(c for c in nombre.lower() if c.isalnum() or c in "._-") or "usuario"
+
+
+# ---------------------------------------------------------------------------
+class Agenda:
+    """Fachada: crea/actualiza recordatorios en local, red y Google (enlazados por id)."""
+
+    def __init__(self, cfg: Config, local: Optional[AlmacenLocal] = None, google=None):
+        self.cfg = cfg
+        self.local = local or AlmacenLocal()
+        self.red = CarpetaCompartida(cfg.carpeta_red)
+        self.google = google          # objeto con crear_evento/actualizar_evento o None
+        self.errores: list[str] = []
+
+    def reconfigurar(self, cfg: Config) -> None:
+        self.cfg = cfg
+        self.red = CarpetaCompartida(cfg.carpeta_red)
+
+    # --- consultas ---------------------------------------------------------
+    def mis_recordatorios(self) -> list[Recordatorio]:
+        return self.local.todos()
+
+    def pendientes(self) -> list[Recordatorio]:
+        return [r for r in self.local.todos() if r.pendiente]
+
+    # --- escritura -----------------------------------------------------------
+    def nuevo(self, titulo: str, destinos: Iterable[str], **kw) -> Recordatorio:
+        permitidos = set(self.cfg.permisos["destinos"])
+        destinos = [d for d in destinos if d in permitidos] or ["local"]
+        rec = Recordatorio(
+            titulo=titulo,
+            creado_por=self.cfg.usuario, creado_por_nombre=self.cfg.nombre_visible,
+            asignado_a=self.cfg.usuario, asignado_a_nombre=self.cfg.nombre_visible,
+            destinos=list(destinos), **kw)
+        rec.tocar("creado", self.cfg.usuario)
+        self.guardar(rec)
+        return rec
+
+    def guardar(self, rec: Recordatorio) -> Recordatorio:
+        """Escribe el recordatorio en todos sus destinos y actualiza los enlaces."""
+        self.errores.clear()
+        if "google" in rec.destinos and self.google is not None and rec.dt:
+            try:
+                if rec.enlaces.get("google"):
+                    self.google.actualizar_evento(rec)
+                else:
+                    rec.enlaces["google"] = self.google.crear_evento(rec)
+            except Exception as e:      # sin red / sin token: se reintenta luego
+                self.errores.append(f"Google: {e}")
+        if "red" in rec.destinos and self.red.disponible:
+            try:
+                rec.enlaces["red"] = self.red.upsert(rec)
+            except Exception as e:
+                self.errores.append(f"Carpeta de red: {e}")
+        elif "red" in rec.destinos:
+            self.errores.append("Carpeta de red no disponible (se sincronizara luego)")
+        rec.enlaces["local"] = True
+        self.local.upsert(rec)
+        return rec
+
+    def completar(self, rec: Recordatorio, hecho: bool = True) -> None:
+        rec.marcar_hecho(hecho, self.cfg.usuario)
+        self.guardar(rec)
+
+    def eliminar(self, rec: Recordatorio) -> None:
+        if rec.enlaces.get("google") and self.google is not None:
+            try:
+                self.google.eliminar_evento(rec.enlaces["google"])
+            except Exception as e:
+                self.errores.append(f"Google: {e}")
+        if "red" in rec.destinos and self.red.disponible:
+            try:
+                self.red.modificar_agenda(rec.asignado_a,
+                                          lambda items: [r for r in items if r.id != rec.id])
+            except Exception as e:
+                self.errores.append(f"Carpeta de red: {e}")
+        self.local.eliminar(rec.id)
+
+    # --- sincronizacion con la carpeta compartida ---------------------------
+    def sincronizar(self) -> list[Recordatorio]:
+        """Fusiona la agenda local con la propia en red. Devuelve los recordatorios
+        que llegaron nuevos (p. ej. reasignados por un supervisor/ejecutivo)."""
+        if not self.red.disponible:
+            return []
+        try:
+            self.red.registrar(self.cfg)
+            remotos = self.red.agenda(self.cfg.usuario)
+        except OSError:
+            return []
+        locales = self.local.todos()
+        ids_locales = {r.id for r in locales}
+        llegados = [r for r in remotos if r.id not in ids_locales and r.pendiente]
+        fusion = _fusionar(locales, remotos)
+        self.local.guardar_todos(fusion)
+        # empujar a red los locales con destino red que alla no esten o esten viejos
+        ids_remotos = {r.id: r for r in remotos}
+        subir = [r for r in fusion if "red" in r.destinos and r.asignado_a == self.cfg.usuario and
+                 (r.id not in ids_remotos or
+                  _ts(r) > _ts(ids_remotos[r.id]))]
+        if subir:
+            try:
+                self.red.modificar_agenda(self.cfg.usuario, lambda items: _fusionar(items, subir))
+            except (OSError, TimeoutError):
+                pass
+        return llegados
+
+    # --- equipo (ejecutivo / supervisor) ------------------------------------
+    def equipo_visible(self) -> list[dict]:
+        if not self.red.disponible:
+            return []
+        ver = set(self.cfg.permisos["ver_agenda_de"])
+        return [u for u in self.red.usuarios()
+                if u.get("perfil") in ver and u.get("usuario") != self.cfg.usuario]
+
+    def agenda_de(self, usuario: str) -> list[Recordatorio]:
+        return self.red.agenda(usuario) if self.red.disponible else []
+
+    def reasignar(self, rec: Recordatorio, a_usuario: str, a_nombre: str) -> Recordatorio:
+        if not self.cfg.puede("reasignar"):
+            raise PermissionError("Tu perfil no permite reasignar")
+        nuevo = self.red.reasignar(rec, a_usuario, a_nombre, self.cfg.usuario)
+        # si el recordatorio era mio, reflejar la marca en local
+        if rec.asignado_a == self.cfg.usuario:
+            rec.estado = ESTADO_REASIGNADO
+            rec.tocar(f"reasignado a {a_nombre}", self.cfg.usuario)
+            self.local.upsert(rec)
+        return nuevo

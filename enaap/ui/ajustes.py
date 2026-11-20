@@ -1,0 +1,291 @@
+"""Formulario de configuracion (se usa en el asistente inicial y en el panel)."""
+
+from __future__ import annotations
+
+import sys
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
+                               QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout, QWidget)
+
+from .. import netshare
+from ..config import NOMBRE_PERFIL, PERFILES, SHARE_HOST_DEFAULT, Config
+from ..storage import CarpetaCompartida
+
+
+def _fila(*ws) -> QWidget:
+    w = QWidget()
+    h = QHBoxLayout(w)
+    h.setContentsMargins(0, 0, 0, 0)
+    for x in ws:
+        h.addWidget(x)
+    return w
+
+
+def _boton(texto: str, secundario: bool = True) -> QPushButton:
+    b = QPushButton(texto)
+    b.setProperty("secundario", secundario)
+    b.setCursor(Qt.PointingHandCursor)
+    return b
+
+
+class FormAjustes(QWidget):
+    guardado = Signal(object)
+    conectar_google = Signal()
+
+    def __init__(self, cfg: Config, asistente: bool = False):
+        super().__init__()
+        self.cfg = cfg
+        self.asistente = asistente
+        lay = QVBoxLayout(self)
+
+        # --- identidad ----------------------------------------------------------
+        g = QGroupBox("Identidad")
+        f = QFormLayout(g)
+        self.e_nombre = QLineEdit(cfg.nombre or cfg.usuario.title())
+        self.e_nombre.setPlaceholderText("¿Cómo te llamo?")
+        f.addRow("Tu nombre:", self.e_nombre)
+        f.addRow("Usuario de Windows:", QLabel(f"<b>{cfg.usuario}</b>"))
+        self.c_perfil = QComboBox()
+        for p in PERFILES:
+            self.c_perfil.addItem(NOMBRE_PERFIL[p], p)
+        self.c_perfil.setCurrentIndex(PERFILES.index(cfg.perfil))
+        self.l_perfil_fijo = QLabel("", objectName="sub")
+        f.addRow("Perfil:", _fila(self.c_perfil, self.l_perfil_fijo))
+        lay.addWidget(g)
+
+        # --- carpeta de red ----------------------------------------------------
+        g = QGroupBox("Carpeta compartida en red")
+        f = QFormLayout(g)
+        self.e_host = QLineEdit(SHARE_HOST_DEFAULT)
+        self.b_buscar = _boton("Buscar carpetas")
+        self.c_recursos = QComboBox()
+        self.c_recursos.setMinimumWidth(160)
+        self.c_recursos.setPlaceholderText("(recursos del servidor)")
+        f.addRow("Servidor:", _fila(self.e_host, self.b_buscar, self.c_recursos))
+        self.e_carpeta = QLineEdit(cfg.carpeta_red or netshare.ruta_unc(SHARE_HOST_DEFAULT))
+        self.b_examinar = _boton("Examinar…")
+        self.b_probar = _boton("Probar")
+        f.addRow("Carpeta:", _fila(self.e_carpeta, self.b_examinar, self.b_probar))
+        self.l_red = QLabel("", objectName="sub", wordWrap=True)
+        f.addRow("", self.l_red)
+        lay.addWidget(g)
+
+        # --- correo --------------------------------------------------------------
+        self.g_correo = QGroupBox("Correo")
+        f = QFormLayout(self.g_correo)
+        self.c_correo = QComboBox()
+        for k, t in (("outlook", "Microsoft Outlook"), ("thunderbird", "Mozilla Thunderbird"),
+                     ("ninguno", "No leer correo")):
+            self.c_correo.addItem(t, k)
+        self.c_correo.setCurrentIndex(max(0, self.c_correo.findData(cfg.cliente_correo)))
+        f.addRow("Cliente:", self.c_correo)
+        self.e_tb = QLineEdit(cfg.thunderbird_perfil)
+        self.e_tb.setPlaceholderText("Vacío = detectar automáticamente")
+        self.b_tb = _boton("Examinar…")
+        self.w_tb = _fila(self.e_tb, self.b_tb)
+        f.addRow("Perfil Thunderbird:", self.w_tb)
+        self.s_min = QSpinBox(minimum=1, maximum=120, value=cfg.minutos_revision_correo, suffix=" min")
+        f.addRow("Revisar cada:", self.s_min)
+        lay.addWidget(self.g_correo)
+
+        # --- asuntos -------------------------------------------------------------
+        self.g_asuntos = QGroupBox("Asuntos vigilados (palabra → criticidad 1-5)")
+        v = QVBoxLayout(self.g_asuntos)
+        self.t_asuntos = QTableWidget(0, 2)
+        self.t_asuntos.setHorizontalHeaderLabels(["Palabra en el asunto", "Criticidad"])
+        self.t_asuntos.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.t_asuntos.verticalHeader().hide()
+        self.t_asuntos.setMaximumHeight(170)
+        for palabra, peso in cfg.asuntos.items():
+            self._fila_asunto(palabra, peso)
+        b_mas, b_menos = _boton("+ Agregar"), _boton("− Quitar")
+        b_mas.clicked.connect(lambda: self._fila_asunto("", 3))
+        b_menos.clicked.connect(lambda: self.t_asuntos.removeRow(self.t_asuntos.currentRow()))
+        v.addWidget(self.t_asuntos)
+        v.addWidget(_fila(b_mas, b_menos))
+        lay.addWidget(self.g_asuntos)
+
+        # --- google --------------------------------------------------------------
+        self.g_google = QGroupBox("Google Calendar (personal)")
+        f = QFormLayout(self.g_google)
+        self.e_cred = QLineEdit(cfg.google_credenciales)
+        self.e_cred.setPlaceholderText("credentials.json (App de escritorio, Google Cloud)")
+        self.b_cred = _boton("Examinar…")
+        f.addRow("Credenciales:", _fila(self.e_cred, self.b_cred))
+        self.b_google = _boton("Conectar con Google", secundario=False)
+        f.addRow("", self.b_google)
+        lay.addWidget(self.g_google)
+
+        # --- avatar ------------------------------------------------------------------
+        if not asistente:
+            g = QGroupBox("Avatar")
+            f = QFormLayout(g)
+            self.s_tam = QSpinBox(minimum=90, maximum=260, singleStep=10, value=cfg.tam_avatar,
+                                  suffix=" px")
+            f.addRow("Tamaño:", self.s_tam)
+            self.k_inicio = QCheckBox("Iniciar con Windows")
+            self.k_inicio.setChecked(_autoinicio_activo())
+            self.k_inicio.setEnabled(sys.platform == "win32")
+            f.addRow("", self.k_inicio)
+            lay.addWidget(g)
+
+        self.b_guardar = QPushButton("Comenzar" if asistente else "Guardar cambios")
+        self.b_guardar.setCursor(Qt.PointingHandCursor)
+        lay.addWidget(self.b_guardar, alignment=Qt.AlignRight)
+        lay.addStretch(1)
+
+        # señales
+        self.c_perfil.currentIndexChanged.connect(self._visibilidad)
+        self.c_correo.currentIndexChanged.connect(self._visibilidad)
+        self.b_buscar.clicked.connect(self._buscar_recursos)
+        self.c_recursos.activated.connect(self._elegir_recurso)
+        self.b_examinar.clicked.connect(self._examinar_red)
+        self.b_probar.clicked.connect(self._probar_red)
+        self.b_tb.clicked.connect(lambda: self._dir_a(self.e_tb))
+        self.b_cred.clicked.connect(self._examinar_cred)
+        self.b_google.clicked.connect(self.conectar_google.emit)
+        self.b_guardar.clicked.connect(self._guardar)
+        if cfg.carpeta_red:
+            self._roles_fijados()
+        self._visibilidad()
+
+    # ------------------------------------------------------------------
+    def _fila_asunto(self, palabra, peso):
+        r = self.t_asuntos.rowCount()
+        self.t_asuntos.insertRow(r)
+        self.t_asuntos.setItem(r, 0, QTableWidgetItem(palabra))
+        s = QSpinBox(minimum=1, maximum=5, value=int(peso))
+        self.t_asuntos.setCellWidget(r, 1, s)
+
+    def _perfil(self) -> str:
+        return self.c_perfil.currentData()
+
+    def _visibilidad(self):
+        from ..config import PERMISOS
+        perm = PERMISOS[self._perfil()]
+        self.g_correo.setVisible(perm["correo"])
+        self.g_asuntos.setVisible(perm["correo"])
+        self.g_google.setVisible(perm["google"])
+        self.w_tb.setEnabled(self.c_correo.currentData() == "thunderbird")
+
+    def _roles_fijados(self):
+        try:
+            roles = CarpetaCompartida(self.e_carpeta.text()).roles_fijados()
+        except OSError:
+            roles = {}
+        fijo = roles.get(self.cfg.usuario)
+        if fijo in PERFILES:
+            self.c_perfil.setCurrentIndex(PERFILES.index(fijo))
+            self.c_perfil.setEnabled(False)
+            self.l_perfil_fijo.setText("(definido por el administrador en roles.json)")
+
+    def _buscar_recursos(self):
+        host = self.e_host.text().strip() or SHARE_HOST_DEFAULT
+        self.l_red.setText(f"Consultando \\\\{host}…")
+        self.repaint()
+        recursos = netshare.listar_recursos(host)
+        self.c_recursos.clear()
+        for r in recursos:
+            self.c_recursos.addItem(r)
+        self.l_red.setText(f"{len(recursos)} carpeta(s) compartida(s) encontradas en {host}."
+                           if recursos else "No pude listar carpetas; usa «Examinar…».")
+        if recursos:
+            self.c_recursos.showPopup()
+
+    def _elegir_recurso(self, _):
+        self.e_carpeta.setText(netshare.ruta_unc(self.e_host.text() or SHARE_HOST_DEFAULT,
+                                                 self.c_recursos.currentText()))
+        self._probar_red()
+
+    def _examinar_red(self):
+        inicio = self.e_carpeta.text() or netshare.ruta_unc(self.e_host.text() or SHARE_HOST_DEFAULT)
+        d = QFileDialog.getExistingDirectory(self, "Selecciona la carpeta compartida", inicio)
+        if d:
+            self.e_carpeta.setText(d.replace("/", "\\") if sys.platform == "win32" else d)
+            self._probar_red()
+
+    def _probar_red(self):
+        ok, msg = netshare.accesible(self.e_carpeta.text())
+        self.l_red.setText(("✅ " if ok else "⚠️ ") + msg)
+        if ok:
+            self._roles_fijados()
+
+    def _dir_a(self, campo: QLineEdit):
+        d = QFileDialog.getExistingDirectory(self, "Selecciona carpeta", campo.text())
+        if d:
+            campo.setText(d)
+
+    def _examinar_cred(self):
+        f, _ = QFileDialog.getOpenFileName(self, "credentials.json de Google", "", "JSON (*.json)")
+        if f:
+            self.e_cred.setText(f)
+
+    def leer(self) -> Config:
+        c = self.cfg
+        c.nombre = self.e_nombre.text().strip()
+        c.perfil = self._perfil()
+        c.carpeta_red = self.e_carpeta.text().strip()
+        c.cliente_correo = self.c_correo.currentData()
+        c.thunderbird_perfil = self.e_tb.text().strip()
+        c.minutos_revision_correo = self.s_min.value()
+        c.google_credenciales = self.e_cred.text().strip()
+        asuntos = {}
+        for r in range(self.t_asuntos.rowCount()):
+            it = self.t_asuntos.item(r, 0)
+            if it and it.text().strip():
+                asuntos[it.text().strip().lower()] = self.t_asuntos.cellWidget(r, 1).value()
+        c.asuntos = asuntos
+        if not self.asistente:
+            c.tam_avatar = self.s_tam.value()
+            if sys.platform == "win32":
+                _autoinicio(self.k_inicio.isChecked())
+        return c
+
+    def _guardar(self):
+        if not self.e_nombre.text().strip():
+            QMessageBox.warning(self, "Agente Enaap", "Escribe tu nombre para continuar.")
+            return
+        cfg = self.leer()
+        cfg.configurado = True
+        cfg.guardar()
+        self.guardado.emit(cfg)
+
+
+# --- inicio con Windows -------------------------------------------------------
+_RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def _comando() -> str:
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}"'
+    import os
+    raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    pyw = sys.executable.replace("python.exe", "pythonw.exe")
+    return f'"{pyw}" "{os.path.join(raiz, "run.py")}"'
+
+
+def _autoinicio_activo() -> bool:
+    if sys.platform != "win32":
+        return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN) as k:
+            winreg.QueryValueEx(k, "AgenteEnaap")
+            return True
+    except OSError:
+        return False
+
+
+def _autoinicio(activar: bool) -> None:
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN, 0, winreg.KEY_SET_VALUE) as k:
+        if activar:
+            winreg.SetValueEx(k, "AgenteEnaap", 0, winreg.REG_SZ, _comando())
+        else:
+            try:
+                winreg.DeleteValue(k, "AgenteEnaap")
+            except OSError:
+                pass

@@ -1,0 +1,281 @@
+"""Punto de entrada del Agente Enaap."""
+
+from __future__ import annotations
+
+import html
+import random
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QLockFile, Qt, QTimer
+from PySide6.QtGui import QAction, QFontDatabase, QIcon, QPixmap
+from PySide6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel, QMenu, QMessageBox,
+                               QScrollArea, QSystemTrayIcon, QVBoxLayout)
+
+from .config import NOMBRE_PERFIL, PERFILES, Config, dir_datos
+from .core import Nucleo
+from .models import NOMBRE_PRIORIDAD
+from .storage import CarpetaCompartida
+from .ui.ajustes import FormAjustes
+from .ui.estilo import QSS
+from .ui.overlay import Overlay
+from .ui.panel import Panel
+
+
+def ruta_asset(nombre: str) -> str:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    p = base / "enaap" / "assets" / nombre
+    return str(p if p.exists() else Path(__file__).resolve().parent / "assets" / nombre)
+
+
+class Asistente(QDialog):
+    """Primer inicio: nombre, perfil, carpeta de red (\\\\10.10.100.12\\...) y correo."""
+
+    def __init__(self, cfg: Config):
+        super().__init__()
+        self.setWindowTitle("Bienvenido al Agente Enaap")
+        self.setWindowIcon(QIcon(ruta_asset("enaap.ico")))
+        self.setStyleSheet(QSS)
+        self.resize(720, 760)
+        v = QVBoxLayout(self)
+        cab = QHBoxLayout()
+        img = QLabel()
+        img.setPixmap(QPixmap(ruta_asset("enaap_feliz.png")).scaled(96, 96, Qt.KeepAspectRatio,
+                                                                      Qt.SmoothTransformation))
+        cab.addWidget(img)
+        txt = QLabel("<div style='font-size:20px;font-weight:800;color:#0D5A3C'>¡Hola! Soy Enaap</div>"
+                     "<div style='color:#5C8B71'>Te ayudaré con tus correos, recordatorios y la agenda "
+                     "del equipo. Cuéntame quién eres y dónde está la carpeta compartida.</div>",
+                     wordWrap=True)
+        cab.addWidget(txt, 1)
+        v.addLayout(cab)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        self.form = FormAjustes(cfg, asistente=True)
+        self.form.guardado.connect(lambda _: self.accept())
+        sc.setWidget(self.form)
+        v.addWidget(sc)
+
+
+class App:
+    def __init__(self, qapp: QApplication):
+        self.qapp = qapp
+        for f in ("Archivo-Regular.ttf", "Archivo-SemiBold.ttf", "Archivo-ExtraBold.ttf"):
+            QFontDatabase.addApplicationFont(ruta_asset(f))
+        self.icono = QIcon(ruta_asset("enaap.ico"))
+        qapp.setWindowIcon(self.icono)
+        qapp.setQuitOnLastWindowClosed(False)
+
+        self.cfg = Config.cargar()
+        if not self.cfg.configurado:
+            if Asistente(self.cfg).exec() != QDialog.Accepted:
+                sys.exit(0)
+            self.cfg = Config.cargar()
+        self._aplicar_roles_fijados()
+
+        self.n = Nucleo(self.cfg)
+        self.overlay = Overlay(self.cfg.tam_avatar)
+        self.panel = Panel(self.n, self.icono)
+        self.panel.ajustes_cambiados = self._ajustes_cambiados
+        self._ultimo_estado = None
+        self._ultimo_error = ""
+
+        self._bandeja()
+        self._conectar()
+        self.overlay.posicion_inicial(self.cfg.posicion)
+        self.overlay.show()
+        self.n.iniciar()
+
+        self.t_charla = QTimer(timeout=self._charla, interval=15 * 60_000)
+        self.t_charla.start()
+        QTimer.singleShot(1200, self._saludo)
+
+    # ------------------------------------------------------------------
+    def _aplicar_roles_fijados(self):
+        if not self.cfg.carpeta_red:
+            return
+        try:
+            fijo = CarpetaCompartida(self.cfg.carpeta_red).roles_fijados().get(self.cfg.usuario)
+        except OSError:
+            fijo = None
+        if fijo in PERFILES and fijo != self.cfg.perfil:
+            self.cfg.perfil = fijo
+            self.cfg.guardar()
+
+    def _bandeja(self):
+        self.tray = QSystemTrayIcon(self.icono)
+        self.tray.setToolTip("Agente Enaap")
+        self.menu = QMenu()
+        self.menu.setStyleSheet(QSS)
+        acciones = [("Abrir panel", self.abrir_panel),
+                    ("Nuevo recordatorio…", lambda: self.abrir_panel("⏰")),
+                    ("Mostrar / ocultar a Enaap", self._alternar_avatar),
+                    ("Traer a Enaap aquí", self._traer_avatar),
+                    (None, None),
+                    ("Revisar correo ahora", self.n.revisar_correo),
+                    ("Sincronizar carpeta de red", self.n.sincronizar),
+                    (None, None),
+                    ("Salir", self.salir)]
+        for texto, fn in acciones:
+            if texto is None:
+                self.menu.addSeparator()
+                continue
+            a = QAction(texto, self.menu)
+            a.triggered.connect(fn)
+            self.menu.addAction(a)
+        self.tray.setContextMenu(self.menu)
+        self.tray.activated.connect(lambda r: self.abrir_panel() if r == QSystemTrayIcon.DoubleClick else None)
+        self.tray.show()
+
+    def _conectar(self):
+        n, ov = self.n, self.overlay
+        n.recordar.connect(self._recordar)
+        n.decir.connect(lambda t, s: ov.decir(html.escape(t).replace("\n", "<br>"), s))
+        n.animo_cambio.connect(self._animo)
+        n.resumen_listo.connect(self._resumen)
+        n.asignados.connect(self._asignados)
+        n.error.connect(self._error)
+        ov.abrir_panel.connect(self.abrir_panel)
+        ov.pedir_menu.connect(lambda p: self.menu.exec(p))
+        ov.interaccion.connect(self._interaccion)
+        ov.globo.accion.connect(self._accion_globo)
+        self.qapp.aboutToQuit.connect(self._guardar_posicion)
+
+    # ------------------------------------------------------------------ reacciones
+    def _saludo(self):
+        nombre = html.escape(self.cfg.nombre_visible)
+        a = self.n.recalcular_animo()
+        self.overlay.celebrar()
+        self.overlay.decir(f"¡Hola, <b>{nombre}</b>! Perfil {NOMBRE_PERFIL[self.cfg.perfil]}.<br>"
+                           f"{html.escape(a.frase)}<br><small>Doble clic para abrir mi panel.</small>", 8)
+
+    def _recordar(self, rec):
+        self._rec_actual = rec
+        self.overlay.llamar_atencion()
+        urgente = rec.prioridad in ("critica", "alta")
+        cuando = rec.dt.strftime("%H:%M") if rec.dt else ""
+        self.overlay.decir(
+            f"<b>⏰ ¡Recordatorio!</b> <span style='color:#5C8B71'>{cuando} · "
+            f"{NOMBRE_PRIORIDAD[rec.prioridad]}</span><br>{html.escape(rec.titulo)}"
+            + (f"<br><small>{html.escape(rec.detalle[:160])}</small>" if rec.detalle else ""),
+            0, [("hecho", "✔ Hecho"), ("posponer", "⏸ 10 min"), ("abrir", "Abrir")], urgente)
+        self.tray.showMessage("Agente Enaap", rec.titulo, self.icono, 8000)
+
+    def _accion_globo(self, clave):
+        rec = getattr(self, "_rec_actual", None)
+        if clave == "resumen":
+            self.abrir_panel("☀")
+            return
+        if clave == "panel":
+            self.abrir_panel()
+            return
+        if not rec:
+            return
+        if clave == "hecho":
+            self.n.completar(rec, True)
+            self.overlay.celebrar()
+            self.overlay.decir("¡Bien hecho! Tachado de la lista ✔", 3)
+        elif clave == "posponer":
+            self.n.posponer(rec, 10)
+            self.overlay.decir("Ok, te lo recuerdo en 10 minutos.", 3)
+        elif clave == "abrir":
+            self.abrir_panel()
+
+    def _animo(self, a):
+        self.overlay.aplicar_animo(a)
+        if self._ultimo_estado and a.estado != self._ultimo_estado:
+            if a.estado == "feliz":
+                self.overlay.celebrar()
+            if a.estado in ("alerta", "triste", "feliz"):
+                self.overlay.decir(html.escape(a.frase), 5, urgente=a.estado == "alerta")
+        self._ultimo_estado = a.estado
+
+    def _resumen(self, r):
+        self.overlay.llamar_atencion()
+        urg = "".join(f"<br>• {html.escape(u[:60])}" for u in r["urgentes"][:3])
+        self.overlay.decir(f"<b>☀ Buenos días.</b> {html.escape(r['frase'])}{urg}", 0,
+                           [("resumen", "Ver resumen"), ("cerrar", "Luego")])
+
+    def _asignados(self, recs):
+        self.overlay.llamar_atencion()
+        lista = "".join(f"<br>• {html.escape(r.titulo)} <small>({html.escape(r.creado_por_nombre)})</small>"
+                        for r in recs[:4])
+        self.overlay.decir(f"<b>Te asignaron {len(recs)} tarea(s):</b>{lista}", 0,
+                           [("panel", "Ver"), ("cerrar", "Ok")])
+
+    def _error(self, msg):
+        if msg != self._ultimo_error:
+            self._ultimo_error = msg
+            self.tray.showMessage("Agente Enaap", msg[:200], QSystemTrayIcon.Warning, 6000)
+
+    def _interaccion(self, tipo):
+        if tipo in ("soltar", "tam"):
+            self._guardar_posicion()
+
+    def _charla(self):
+        if self.overlay.isVisible() and random.random() < 0.7:
+            a = self.n.recalcular_animo()
+            self.overlay.decir(html.escape(a.frase), 5)
+
+    # ------------------------------------------------------------------ util
+    def abrir_panel(self, pestaña: str = ""):
+        self.panel.refrescar()
+        if hasattr(self.panel, "l_usuarios"):
+            self.panel.refrescar_equipo()
+        if pestaña:
+            for i in range(self.panel.tabs.count()):
+                if self.panel.tabs.tabText(i).startswith(pestaña):
+                    self.panel.tabs.setCurrentIndex(i)
+        self.panel.showNormal()
+        self.panel.raise_()
+        self.panel.activateWindow()
+
+    def _alternar_avatar(self):
+        self.overlay.setVisible(not self.overlay.isVisible())
+
+    def _traer_avatar(self):
+        self.overlay.posicion_inicial(None)
+        self.overlay.show()
+        self.overlay.llamar_atencion()
+
+    def _ajustes_cambiados(self, cfg):
+        self.cfg = cfg
+        self._aplicar_roles_fijados()
+        self.overlay.cambiar_tam(cfg.tam_avatar)
+        self.n.t_correo.stop()
+        if cfg.puede("correo"):
+            self.n.t_correo.start(max(1, cfg.minutos_revision_correo) * 60_000)
+            self.n.revisar_correo()
+        self.n.sincronizar()
+
+    def _guardar_posicion(self):
+        self.cfg.posicion = [self.overlay.x(), self.overlay.y()]
+        self.cfg.tam_avatar = self.overlay.tam
+        self.cfg.guardar()
+
+    def salir(self):
+        self._guardar_posicion()
+        self.n.detener()
+        self.tray.hide()
+        self.qapp.quit()
+
+
+def main():
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MDY.AgenteEnaap")
+        except Exception:
+            pass
+    qapp = QApplication(sys.argv)
+    qapp.setApplicationName("Agente Enaap")
+    lock = QLockFile(str(dir_datos() / "instancia.lock"))
+    if not lock.tryLock(100):
+        QMessageBox.information(None, "Agente Enaap", "Enaap ya está abierto (busca el ícono en la bandeja).")
+        return 0
+    qapp._enaap = App(qapp)     # mantener referencia viva
+    return qapp.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
