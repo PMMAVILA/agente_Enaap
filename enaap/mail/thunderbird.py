@@ -399,9 +399,14 @@ def _carga_texto(parte) -> str:
         return datos.decode("utf-8", "replace")
 
 
+def _fin_cabeceras(crudo: bytes) -> int:
+    """Fin de las cabeceras con saltos LF o CRLF (Thunderbird en Windows usa CRLF)."""
+    candidatos = [i for i in (crudo.find(b"\n\n"), crudo.find(b"\r\n\r\n")) if i >= 0]
+    return min(candidatos) if candidatos else len(crudo)
+
+
 def _analizar(crudo: bytes) -> Optional[Correo]:
-    corte = crudo.find(b"\n\n")
-    corte = len(crudo) if corte < 0 else corte
+    corte = _fin_cabeceras(crudo)
     con_ics = b"text/calendar" in crudo or b".ics" in crudo
     # cabeceras + ~12 KB del cuerpo bastan para asunto, fechas y el extracto
     trozo = crudo if con_ics else crudo[:corte + 12000]

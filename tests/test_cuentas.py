@@ -230,23 +230,26 @@ def test_lectura_incremental_mbox(tmp_path):
     def m(i, estado="0000"):
         return (f"From - x\nX-Mozilla-Status: {estado}\nMessage-ID: <{i}@x>\nSubject: M{i}\n"
                 f"Date: {format_datetime(ahora - timedelta(hours=10 - i))}\n\nhola\n")
-    ruta.write_text("".join(m(i) for i in range(3)))
+    ruta.write_bytes("".join(m(i) for i in range(3)).encode())
     limite = datetime.now() - timedelta(days=30)
     assert [c.asunto for c in tb.leer_mbox_incremental(ruta, 0, limite)] == ["M0", "M1", "M2"]
     llamadas = []
     original = tb._analizar
     tb._analizar = lambda crudo: (llamadas.append(1), original(crudo))[1]
     try:
-        with open(ruta, "a") as f:                       # llega un correo: solo se analiza ese
-            f.write(m(3))
+        with open(ruta, "ab") as f:                      # llega un correo: solo se analiza ese
+            f.write(m(3).encode())
         assert [c.asunto for c in tb.leer_mbox_incremental(ruta, 0, limite)][-1] == "M3"
         assert len(llamadas) == 1
-        datos = ruta.read_text().replace("X-Mozilla-Status: 0000\nMessage-ID: <1@x>",
-                                         "X-Mozilla-Status: 0001\nMessage-ID: <1@x>")
-        ruta.write_text(datos)                           # Thunderbird marca leido (mismo tamano)
+        import os
+        datos = ruta.read_bytes().replace(b"X-Mozilla-Status: 0000\nMessage-ID: <1@x>",
+                                          b"X-Mozilla-Status: 0001\nMessage-ID: <1@x>")
+        ruta.write_bytes(datos)                          # Thunderbird marca leido (mismo tamano)
+        st = ruta.stat()                                 # Windows: el reloj de archivos va a saltos de ~15 ms
+        os.utime(ruta, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
         cs = tb.leer_mbox_incremental(ruta, 0, limite)
         assert [c.leido for c in cs] == [False, True, False, False] and len(llamadas) == 1
-        ruta.write_text(m(0) + m(3))                     # compactado: se relee
+        ruta.write_bytes((m(0) + m(3)).encode())         # compactado: se relee
         assert [c.asunto for c in tb.leer_mbox_incremental(ruta, 0, limite)] == ["M0", "M3"]
     finally:
         tb._analizar = original
@@ -260,3 +263,15 @@ def test_cabeceras_utf8_sin_codificar():
     assert c.asunto == "Reunión de aprobación ñ" and c.remitente.startswith("José")
     c = _analizar("Subject: Migración\nDate: Fri, 20 Nov 2026 10:00:00 -0500\n\nx\n".encode("cp1252"))
     assert c.asunto == "Migración"
+
+
+
+def test_correos_con_saltos_crlf():
+    """Thunderbird en Windows guarda con CRLF: cabeceras, cuerpo y particion deben funcionar."""
+    from enaap.mail.thunderbird import _analizar, _con_offsets
+    msg = ("From - x\r\nX-Mozilla-Status: 0001\r\nMessage-ID: <c@x>\r\nSubject: Migración\r\n"
+           "Date: Fri, 20 Nov 2026 10:00:00 -0500\r\n\r\nTexto del correo de prueba\r\n")
+    pares = _con_offsets((msg + msg.replace("<c@x>", "<d@x>")).encode(), 0)
+    assert len(pares) == 2
+    c = _analizar(pares[0][1])
+    assert c.asunto == "Migración" and c.id == "<c@x>" and c.leido and "Texto del correo" in c.cuerpo
