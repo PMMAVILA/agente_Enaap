@@ -6,3 +6,4 @@ dist/
 credentials.json
 google_token.json
 *.spec.bak
+enaap/assets/google_client.json

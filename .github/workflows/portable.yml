@@ -24,6 +24,21 @@ jobs:
       - name: Pruebas
         run: python -m pytest -q tests
 
+      # Credencial OAuth de Google incluida (opcional). El administrador la guarda UNA vez
+      # en Settings > Secrets and variables > Actions > GOOGLE_OAUTH_CLIENT (contenido
+      # completo del JSON de "App de escritorio"). Asi los usuarios solo pulsan "Conectar".
+      - name: Credencial de Google (si existe el secreto)
+        shell: pwsh
+        env:
+          GOOGLE_OAUTH_CLIENT: ${{ secrets.GOOGLE_OAUTH_CLIENT }}
+        run: |
+          if ($env:GOOGLE_OAUTH_CLIENT) {
+            [IO.File]::WriteAllText("enaap\assets\google_client.json", $env:GOOGLE_OAUTH_CLIENT)
+            Write-Host "Credencial de Google incluida en el portable"
+          } else {
+            Write-Host "Sin secreto GOOGLE_OAUTH_CLIENT: el portable usara el modo navegador"
+          }
+
       - name: Compilar (PyInstaller, carpeta portable)
         run: >
           python -m PyInstaller --noconfirm --onedir --windowed --name AgenteEnaap

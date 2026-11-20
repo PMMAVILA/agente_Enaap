@@ -94,6 +94,7 @@ class Panel(QWidget):
         n.animo_cambio.connect(lambda a: self.l_sub.setText(self._subtitulo(a.frase)))
         n.resumen_listo.connect(lambda _: self.refrescar_resumen())
         n.equipo_cambio.connect(self.refrescar_equipo)
+        n.google_conectado.connect(self._google_resultado)
 
     # ================================================================== tabs
     def _construir_tabs(self):
@@ -388,7 +389,7 @@ class Panel(QWidget):
         for d in self.n.cfg.permisos["destinos"]:
             k = QCheckBox(nombres[d])
             k.setChecked(d == "local" or (d == "red" and bool(self.n.cfg.carpeta_red)) or
-                         (d == "google" and self.n.google is not None))
+                         (d == "google" and self.n.google_modo == "api" and self.n.google.conectado()))
             self.k_destinos[d] = k
             cajas.append(k)
         f.addRow("Guardar en:", _fila(*cajas, "stretch"))
@@ -407,10 +408,13 @@ class Panel(QWidget):
                                           QMessageBox.information(self, "Detalle", self._detalle(self._rec_sel())))
         v.addWidget(self.t_recs)
         b1, b2, b3 = _boton("✔ Hecho / reabrir"), _boton("⏸ Posponer 10 min"), _boton("🗑 Eliminar")
+        b4 = _boton("📅 Agregar a Google")
+        b4.setVisible(self.n.cfg.puede("google"))
+        b4.clicked.connect(lambda: self._rec_sel() and self.n.abrir_en_google([self._rec_sel()]))
         b1.clicked.connect(lambda: self._rec_sel() and self.n.completar(self._rec_sel(), self._rec_sel().pendiente))
         b2.clicked.connect(lambda: self._rec_sel() and self.n.posponer(self._rec_sel(), 10))
         b3.clicked.connect(self._eliminar_rec)
-        v.addWidget(_fila(b1, b2, b3, "stretch"))
+        v.addWidget(_fila(b1, b2, b3, b4, "stretch"))
         return w
 
     def _crear_rec(self):
@@ -612,16 +616,25 @@ class Panel(QWidget):
 
     def _conectar_google(self):
         cfg = self.form.leer()
+        cfg.guardar()
         self.n.aplicar_config(cfg)
-        if not self.n.google:
-            QMessageBox.warning(self, "Google", "Primero selecciona el archivo credentials.json.")
+        if self.n.google_modo != "api":
+            QMessageBox.information(self, "Google", "No hay credencial: Enaap usará el modo navegador "
+                                    "(abre el evento en Google Calendar y solo pulsas Guardar).")
             return
-        try:
-            self.n.google.conectar()
-            cfg.guardar()
+        self.form.b_google.setEnabled(False)
+        self.form.b_google.setText("Esperando inicio de sesión en el navegador…")
+        self.n.conectar_google()
+
+    def _google_resultado(self, ok: bool, error: str):
+        if not hasattr(self, "form"):
+            return
+        self.form.b_google.setEnabled(True)
+        self.form.b_google.setText("Conectar con Google")
+        if ok:
             QMessageBox.information(self, "Google", "Google Calendar conectado ✅")
-        except Exception as e:
-            QMessageBox.warning(self, "Google", f"No se pudo conectar:\n{e}")
+        else:
+            QMessageBox.warning(self, "Google", f"No se pudo conectar:\n{error}")
 
     # ------------------------------------------------------------------ refresco
     def refrescar(self):

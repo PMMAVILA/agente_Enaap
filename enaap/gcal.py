@@ -1,9 +1,13 @@
 """
 Google Calendar (cuenta personal) - solo perfil Ejecutivo.
 
-Requiere un `credentials.json` de tipo "App de escritorio" creado en Google Cloud
-Console (API de Google Calendar habilitada). La primera vez abre el navegador
-para autorizar; el token queda en %APPDATA%\\AgenteEnaap\\google_token.json.
+Dos modos:
+  - API (GoogleCalendar): usa una credencial OAuth de "App de escritorio". Puede venir
+    INCLUIDA en el portable (enaap/assets/google_client.json, la pone el administrador
+    una sola vez al compilar) o elegirse a mano en Configuracion. El usuario solo pulsa
+    "Conectar con Google" y entra con su Gmail; el token queda en la carpeta de datos.
+  - Navegador (GoogleEnlace): sin credencial. Abre Google Calendar con el evento ya
+    escrito y el usuario solo pulsa Guardar. No requiere configurar nada.
 
 Cada evento creado por el agente lleva extendedProperties.private.enaap_id = id del
 recordatorio: asi el evento de Google, el recordatorio local y el de la carpeta de
@@ -12,15 +16,83 @@ red quedan enlazados.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import sys
+import webbrowser
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlencode
 
 from .config import dir_datos
 from .models import Recordatorio
 
 SCOPES = ["https://www.googleapis.com/auth/calendar.events"]
+MARCA_NAVEGADOR = "navegador"       # enlace de un evento agregado a mano desde el navegador
+
+
+def credencial_incluida() -> str:
+    """Credencial OAuth empaquetada en el portable por el administrador ('' si no hay)."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    for p in (base / "enaap" / "assets" / "google_client.json",
+              Path(__file__).resolve().parent / "assets" / "google_client.json"):
+        if p.is_file():
+            return str(p)
+    return ""
+
+
+def resolver_credenciales(ruta_config: str) -> str:
+    if ruta_config and Path(ruta_config).is_file():
+        return ruta_config
+    return credencial_incluida()
+
+
+def _utc(d: datetime) -> str:
+    local = d.replace(tzinfo=datetime.now().astimezone().tzinfo) if d.tzinfo is None else d
+    return local.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def enlace_agregar(titulo: str, inicio: datetime, fin: datetime | None = None,
+                   detalle: str = "", lugar: str = "") -> str:
+    """URL de Google Calendar con el evento prellenado (el usuario solo pulsa Guardar)."""
+    fin = fin or inicio + timedelta(minutes=30)
+    q = {"action": "TEMPLATE", "text": titulo, "dates": f"{_utc(inicio)}/{_utc(fin)}",
+         "details": (detalle + "\n\n[Agente Enaap]").strip()}
+    if lugar:
+        q["location"] = lugar
+    return "https://calendar.google.com/calendar/render?" + urlencode(q)
+
+
+def enlace_de_recordatorio(rec: Recordatorio) -> str:
+    ini = rec.dt or datetime.now()
+    fin = datetime.fromisoformat(rec.fin) if rec.fin else None
+    return enlace_agregar(rec.titulo, ini, fin, rec.detalle)
+
+
+class GoogleEnlace:
+    """Modo sin configuracion: abre el evento prellenado en el navegador."""
+    modo = "navegador"
+
+    def conectado(self) -> bool:
+        return True
+
+    def crear_evento(self, rec: Recordatorio) -> str:
+        webbrowser.open(enlace_de_recordatorio(rec))
+        return MARCA_NAVEGADOR
+
+    def actualizar_evento(self, rec: Recordatorio) -> None:
+        pass            # el evento lo guardo el usuario; no hay API para actualizarlo
+
+    def eliminar_evento(self, event_id: str) -> None:
+        pass
+
+    def importar_convocatoria(self, conv: dict, rec_id: str) -> str:
+        webbrowser.open(enlace_agregar(conv.get("titulo", "(Reunión)"), conv["inicio"], conv["fin"],
+                                       f"Organiza: {conv.get('organizador', '')}", conv.get("lugar", "")))
+        return MARCA_NAVEGADOR
 
 
 class GoogleCalendar:
+    modo = "api"
+
     def __init__(self, credenciales: str, calendario: str = "primary"):
         self.credenciales = credenciales
         self.calendario = calendario or "primary"
@@ -83,6 +155,8 @@ class GoogleCalendar:
         return ev["id"]
 
     def actualizar_evento(self, rec: Recordatorio) -> None:
+        if rec.enlaces.get("google") == MARCA_NAVEGADOR:
+            return
         cuerpo = self._cuerpo(rec)
         if not rec.pendiente:
             cuerpo["summary"] = "✔ " + rec.titulo
@@ -90,6 +164,8 @@ class GoogleCalendar:
                                        eventId=rec.enlaces["google"], body=cuerpo).execute()
 
     def eliminar_evento(self, event_id: str) -> None:
+        if event_id == MARCA_NAVEGADOR:
+            return
         self.servicio().events().delete(calendarId=self.calendario, eventId=event_id).execute()
 
     def importar_convocatoria(self, conv: dict, rec_id: str) -> str:

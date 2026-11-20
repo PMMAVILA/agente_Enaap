@@ -134,6 +134,9 @@ class App:
         n.animo_cambio.connect(self._animo)
         n.resumen_listo.connect(self._resumen)
         n.asignados.connect(self._asignados)
+        n.sugerir_google.connect(self._sugerir_google)
+        n.google_conectado.connect(lambda ok, _: ok and self.overlay.decir(
+            "¡Listo! Tu Google Calendar quedó conectado 📅", 5))
         n.error.connect(self._error)
         ov.abrir_panel.connect(self.abrir_panel)
         ov.pedir_menu.connect(lambda p: self.menu.exec(p))
@@ -148,6 +151,11 @@ class App:
         self.overlay.celebrar()
         self.overlay.decir(f"¡Hola, <b>{nombre}</b>! Perfil {NOMBRE_PERFIL[self.cfg.perfil]}.<br>"
                            f"{html.escape(a.frase)}<br><small>Doble clic para abrir mi panel.</small>", 8)
+        g = self.n.google
+        if self.n.google_modo == "api" and not g.conectado():
+            QTimer.singleShot(9000, lambda: self.overlay.decir(
+                "¿Conecto tu Google Calendar? Solo tienes que entrar con tu Gmail.", 0,
+                [("conectar_google", "Conectar"), ("cerrar", "Luego")]))
 
     def _recordar(self, rec):
         self._rec_actual = rec
@@ -168,6 +176,13 @@ class App:
             return
         if clave == "panel":
             self.abrir_panel()
+            return
+        if clave == "google_conv":
+            self.n.abrir_en_google(getattr(self, "_para_google", []))
+            return
+        if clave == "conectar_google":
+            self.n.conectar_google()
+            self.overlay.decir("Abrí Google en tu navegador: entra con tu Gmail y pulsa Permitir.", 8)
             return
         if not rec:
             return
@@ -195,6 +210,14 @@ class App:
         urg = "".join(f"<br>• {html.escape(u[:60])}" for u in r["urgentes"][:3])
         self.overlay.decir(f"<b>☀ Buenos días.</b> {html.escape(r['frase'])}{urg}", 0,
                            [("resumen", "Ver resumen"), ("cerrar", "Luego")])
+
+    def _sugerir_google(self, recs):
+        self._para_google = recs
+        lista = "".join(f"<br>• {html.escape(r.titulo)} <small>({r.dt:%d/%m %H:%M})</small>"
+                        for r in recs[:4] if r.dt)
+        self.overlay.celebrar()
+        self.overlay.decir(f"<b>📅 Llegaron {len(recs)} convocatoria(s).</b> Ya están en tu agenda local."
+                           f"{lista}", 0, [("google_conv", "Agregar a Google"), ("cerrar", "No")])
 
     def _asignados(self, recs):
         self.overlay.celebrar()

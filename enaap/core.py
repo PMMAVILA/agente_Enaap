@@ -55,6 +55,8 @@ class Nucleo(QObject):
     correos_cambio = Signal()
     resumen_listo = Signal(object)         # dict de summary.resumir
     asignados = Signal(list)               # recordatorios que me reasignaron
+    sugerir_google = Signal(list)          # convocatorias para agregar a Google con un clic
+    google_conectado = Signal(bool, str)   # resultado de "Conectar con Google"
     equipo_cambio = Signal()               # llego una copia nueva de la agenda del equipo
     error = Signal(str)
 
@@ -92,9 +94,10 @@ class Nucleo(QObject):
         self.cfg = cfg
         self.agenda.reconfigurar(cfg)
         self.google = None
-        if cfg.puede("google") and cfg.google_credenciales:
-            from .gcal import GoogleCalendar
-            self.google = GoogleCalendar(cfg.google_credenciales, cfg.google_calendario)
+        if cfg.puede("google"):
+            from .gcal import GoogleCalendar, GoogleEnlace, resolver_credenciales
+            cred = resolver_credenciales(cfg.google_credenciales)
+            self.google = (GoogleCalendar(cred, cfg.google_calendario) if cred else GoogleEnlace())
         self.agenda.google = self.google
         self.lector = None
         self.correos = [] if not cfg.puede("correo") else self.correos
@@ -311,6 +314,7 @@ class Nucleo(QObject):
         if not destino:
             return
         nuevas = 0
+        para_google: list[Recordatorio] = []
         for c in correos:
             conv = c.convocatoria
             if not conv or conv.get("metodo") == "CANCEL":
@@ -318,7 +322,8 @@ class Nucleo(QObject):
             uid = conv.get("uid") or c.id
             if uid in self.convocatorias or conv["fin"] < datetime.now():
                 continue
-            destinos = ["local"] + (["google"] if destino == "google" and self.google else [])
+            api = destino == "google" and getattr(self.google, "modo", "") == "api" and self.google.conectado()
+            destinos = ["local"] + (["google"] if api else [])
             rec = self.agenda.nuevo(
                 conv.get("titulo") or c.asunto, ["local"], publicar=False,
                 detalle=f"Convocatoria de {conv.get('organizador') or c.remitente}\n"
@@ -333,11 +338,43 @@ class Nucleo(QObject):
                     self.agenda.guardar_local(rec)
                 except Exception as e:
                     self.error.emit(f"No pude enlazar la convocatoria a Google: {e}")
+            elif destino == "google" and self.google is not None:
+                para_google.append(rec)
             self.convocatorias.add(uid)
             nuevas += 1
-        if nuevas:
+        if para_google:            # sin conexion a la API: ofrecer agregarlas con un clic
+            self.sugerir_google.emit(para_google)
+        elif nuevas:
             donde = "tu Google Calendar" if destino == "google" and self.google else "tu agenda local"
             self.decir.emit(f"Agendé {nuevas} convocatoria(s) nueva(s) en {donde} 📅", 8)
+
+    # ------------------------------------------------------------------ google
+    @property
+    def google_modo(self) -> str:
+        return getattr(self.google, "modo", "") if self.google is not None else ""
+
+    def conectar_google(self) -> None:
+        """Abre el inicio de sesion de Google en segundo plano (no congela la interfaz)."""
+        def tarea():
+            try:
+                self.google.conectar()
+                self.google_conectado.emit(True, "")
+            except Exception as e:
+                self.google_conectado.emit(False, str(e))
+        if self.google_modo == "api":
+            self._en_fondo(tarea)
+
+    def abrir_en_google(self, recs: list[Recordatorio]) -> None:
+        from .gcal import MARCA_NAVEGADOR, enlace_de_recordatorio
+        import webbrowser
+        for r in recs[:5]:
+            webbrowser.open(enlace_de_recordatorio(r))
+            if not r.enlaces.get("google"):
+                r.enlaces["google"] = MARCA_NAVEGADOR
+                if "google" not in r.destinos:
+                    r.destinos.append("google")
+                self.agenda.guardar_local(r)
+        self.datos_cambio.emit()
 
     # ------------------------------------------------------------------ animo
     def recalcular_animo(self) -> mood.Animo:

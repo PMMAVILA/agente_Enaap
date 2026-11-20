@@ -109,14 +109,32 @@ class FormAjustes(QWidget):
         lay.addWidget(self.g_asuntos)
 
         # --- google --------------------------------------------------------------
+        from ..gcal import credencial_incluida
         self.g_google = QGroupBox("Google Calendar (personal)")
         f = QFormLayout(self.g_google)
+        incluida = bool(credencial_incluida())
+        self.l_google = QLabel(wordWrap=True)
+        self.l_google.setText(
+            "✅ Credencial de la empresa incluida. Solo pulsa <b>Conectar con Google</b> y entra "
+            "con tu Gmail." if incluida else
+            "Sin configurar nada: al crear un recordatorio para Google, Enaap abre tu Google Calendar "
+            "con el evento ya escrito y solo pulsas <b>Guardar</b>.<br>"
+            "<span style='color:#5C8B71'>Para que se agende solo (y las convocatorias pasen "
+            "automáticamente), pide al administrador el portable con credencial incluida.</span>")
+        f.addRow(self.l_google)
+        self.b_google = _boton("Conectar con Google", secundario=False)
+        self.b_google.setVisible(incluida or bool(cfg.google_credenciales))
+        f.addRow("", self.b_google)
+        self.k_avanzado = QCheckBox("Avanzado: usar mi propio credentials.json")
         self.e_cred = QLineEdit(cfg.google_credenciales)
         self.e_cred.setPlaceholderText("credentials.json (App de escritorio, Google Cloud)")
         self.b_cred = _boton("Examinar…")
-        f.addRow("Credenciales:", _fila(self.e_cred, self.b_cred))
-        self.b_google = _boton("Conectar con Google", secundario=False)
-        f.addRow("", self.b_google)
+        self.w_cred = _fila(self.e_cred, self.b_cred)
+        self.k_avanzado.setChecked(bool(cfg.google_credenciales))
+        self.w_cred.setVisible(bool(cfg.google_credenciales))
+        self.k_avanzado.toggled.connect(self.w_cred.setVisible)
+        f.addRow(self.k_avanzado)
+        f.addRow(self.w_cred)
         lay.addWidget(self.g_google)
 
         # --- avatar ------------------------------------------------------------------
@@ -222,6 +240,7 @@ class FormAjustes(QWidget):
         f, _ = QFileDialog.getOpenFileName(self, "credentials.json de Google", "", "JSON (*.json)")
         if f:
             self.e_cred.setText(f)
+            self.b_google.setVisible(True)
 
     def leer(self) -> Config:
         c = self.cfg
@@ -231,7 +250,7 @@ class FormAjustes(QWidget):
         c.cliente_correo = self.c_correo.currentData()
         c.thunderbird_perfil = self.e_tb.text().strip()
         c.minutos_revision_correo = self.s_min.value()
-        c.google_credenciales = self.e_cred.text().strip()
+        c.google_credenciales = self.e_cred.text().strip() if self.k_avanzado.isChecked() else ""
         asuntos = {}
         for r in range(self.t_asuntos.rowCount()):
             it = self.t_asuntos.item(r, 0)

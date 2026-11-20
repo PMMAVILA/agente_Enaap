@@ -107,10 +107,33 @@ Los correos críticos o altos sin atender se recuerdan cada 30 minutos.
 
 ## Google Calendar (perfil Ejecutivo)
 
-1. En [Google Cloud Console](https://console.cloud.google.com/), habilita la *Google Calendar API*.
-2. Crea una credencial OAuth de tipo **App de escritorio** y descarga `credentials.json`.
-3. En Enaap, ve a Configuración → Google Calendar, selecciona el archivo y pulsa **Conectar con Google**.
-   El token queda guardado en `%APPDATA%\AgenteEnaap\google_token.json`.
+Hay dos modos, y el usuario final no tiene que configurar nada en ninguno de ellos:
+
+| Modo | Qué hace el usuario | Qué hace Enaap |
+|---|---|---|
+| **Credencial incluida** (recomendado) | Pulsa **Conectar con Google** una vez y entra con su Gmail | Crea, actualiza y tacha los eventos solo, e importa las convocatorias automáticamente |
+| **Navegador** (sin credencial) | Pulsa **Guardar** en la página que se abre | Abre Google Calendar con el evento ya escrito. En las convocatorias ofrece el botón *Agregar a Google* |
+
+### Incluir la credencial en el portable (lo hace el administrador una sola vez)
+
+1. En [Google Cloud Console](https://console.cloud.google.com/), crea un proyecto y habilita la
+   **Google Calendar API**.
+2. En **Google Auth Platform** (pantalla de consentimiento):
+   - Público: **Externo**.
+   - Pulsa **Publicar app**. Así el acceso no vence cada 7 días.
+3. En **Clientes**, crea un **ID de cliente OAuth** de tipo **App de escritorio** y descarga el JSON.
+4. En GitHub, ve a este repositorio → **Settings → Secrets and variables → Actions → New repository secret**:
+   - Nombre: `GOOGLE_OAUTH_CLIENT`.
+   - Valor: pega el contenido completo del JSON.
+5. Haz un push o ejecuta el workflow *Portable Windows*. El nuevo ZIP ya trae la credencial incluida.
+
+Mientras Google no verifique la app, cada usuario verá una vez el aviso "Google no verificó esta
+app" y tendrá que pulsar *Configuración avanzada → Ir a Agente Enaap*. Sin verificación, el límite
+es de 100 usuarios.
+
+La credencial de una app de escritorio no es un secreto real: Google sabe que se puede extraer del
+`.exe`. Aun así, no publiques el ZIP fuera de la empresa. Las autorizaciones de cada usuario se
+guardan solo en su equipo, en `google_token.json`.
 
 ## Instalación
 
