@@ -208,6 +208,30 @@ las imágenes de Enaap y las fuentes Archivo.
 
 En Configuración puedes activar **Iniciar con Windows**; usa la clave `HKCU\...\Run`.
 
+## Racha y dashboard de avance
+
+**Racha 🔥**
+- Un día está **cumplido** si llegas a la **meta diaria** (3 por defecto, se cambia en
+  Configuración). Suman los recordatorios tachados y los correos atendidos.
+- También es día cumplido si ese día no tenías nada pendiente.
+- Los fines de semana no rompen la racha (opcional).
+- Medallas a los 3, 7, 15, 30, 60 y 100 días.
+- Enaap festeja cuando cumples la meta o ganas una medalla. A partir de las 17:00 avisa cuántos
+  faltan para no perder la racha.
+- El historial se guarda en `datos/historial.json`.
+
+**Pestaña 📊 Avance**
+- Indicadores: racha actual, mejor racha, avance de hoy contra la meta, pendientes, vencidos y
+  porcentaje de días cumplidos en los últimos 7.
+- Gráfico de los últimos 14 días: las barras son lo completado y la línea, los pendientes al
+  cierre de cada día. Ambos van en el mismo eje, la meta se marca con una línea punteada y al
+  pasar el mouse se ve el detalle del día.
+- Pendientes por prioridad y por origen.
+- **Ejecutivo y Supervisor:** tabla con el avance de cada persona del equipo (racha, hoy, logros
+  de 7 días, pendientes, vencidos y cumplimiento). Cada usuario publica su resumen en la carpeta
+  compartida al sincronizar.
+- Exportación a Excel: hoja *Mi avance* con 60 días y hoja *Equipo*.
+
 ## Rendimiento con buzones grandes
 
 - La lectura de Thunderbird y de Outlook corre en un **proceso aparte con prioridad baja**. Por

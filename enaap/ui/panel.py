@@ -117,6 +117,9 @@ class Panel(QWidget):
         from .agenda import MiAgenda
         self.agenda_personal = MiAgenda(self.n)
         self.tabs.addTab(self.agenda_personal, "📅 Mi agenda")
+        from .avance import PanelAvance
+        self.avance = PanelAvance(self.n)
+        self.tabs.addTab(self.avance, "📊 Avance")
         if cfg.puede("correo"):
             self.w_correos = self._tab_correos()
             self.tabs.addTab(self.w_correos, "✉ Correos")
@@ -154,6 +157,9 @@ class Panel(QWidget):
         self.c_orden_hoy = self._combo_orden()
         if self.n.cfg.puede("correo"):
             v.addWidget(_fila(QLabel("Correos pendientes:", objectName="sub"), self.c_orden_hoy, "stretch"))
+        self.l_racha = QLabel()
+        self.l_racha.setStyleSheet("font-size:13px;")
+        v.addWidget(self.l_racha)
         self.l_estado_hoy = QLabel(objectName="sub", wordWrap=True)
         v.addWidget(self.l_estado_hoy)
         self.lista_hoy = QListWidget()
@@ -196,7 +202,15 @@ class Panel(QWidget):
         it.setFont(f)
         it.setForeground(QColor("#8AA898") if hecho else QColor(color))
 
+    def _mostrar_racha(self):
+        h = self.n.historial
+        r, hoy, meta = h.racha(), h.logros(), h.meta
+        estado = "✅ meta de hoy cumplida" if hoy >= meta else f"faltan {meta - hoy} para la meta de hoy"
+        self.l_racha.setText(f"<b>🔥 Racha: {r} día{'s' if r != 1 else ''}</b> &nbsp;·&nbsp; Hoy "
+                             f"<b>{hoy}/{meta}</b> &nbsp;·&nbsp; <span style='color:#5C8B71'>{estado}</span>")
+
     def refrescar_hoy(self):
+        self._mostrar_racha()
         self._construyendo = True
         self.lista_hoy.clear()
         recs = self.n.recordatorios()

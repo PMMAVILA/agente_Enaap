@@ -170,14 +170,17 @@ class CarpetaCompartida:
         return self.raiz / "usuarios" / f"{_seguro(usuario)}.json"
 
     # --- usuarios --------------------------------------------------------
-    def registrar(self, cfg: Config) -> None:
-        _escribir_json(self._perfil(cfg.usuario), {
+    def registrar(self, cfg: Config, avance: dict | None = None) -> None:
+        datos = {
             "usuario": cfg.usuario,
             "nombre": cfg.nombre_visible,
             "perfil": cfg.perfil,
             "equipo": equipo(),
             "ultima_conexion": ahora_iso(),
-        })
+        }
+        if avance:
+            datos["avance"] = avance          # racha y avance para el tablero del equipo
+        _escribir_json(self._perfil(cfg.usuario), datos)
 
     def usuarios(self) -> list[dict]:
         carpeta = self.raiz / "usuarios"
@@ -260,6 +263,7 @@ class Agenda:
         self.google = google          # objeto con crear_evento/actualizar_evento o None
         self.outlook = None           # calendario de Outlook (mismo protocolo), o None
         self.thunderbird = None       # funcion(rec) -> uid: importa el evento en Thunderbird
+        self.avance = None            # funcion() -> dict con la racha (se publica en la red)
         self.errores: list[str] = []
         self.lock = threading.RLock()
 
@@ -373,7 +377,7 @@ class Agenda:
         if not self.red.disponible:
             return []
         try:                                   # 1) leer red, sin candado
-            self.red.registrar(self.cfg)
+            self.red.registrar(self.cfg, self.avance() if self.avance else None)
             remotos = self.red.agenda(self.cfg.usuario)
         except OSError:
             return []

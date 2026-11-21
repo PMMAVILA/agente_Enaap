@@ -61,6 +61,7 @@ class Nucleo(QObject):
     google_url = Signal(str)               # pagina de permisos de Google para abrir
     agenda_google_cambio = Signal()        # llegaron los eventos de Google para "Mi agenda"
     equipo_cambio = Signal()               # llego una copia nueva de la agenda del equipo
+    racha_evento = Signal(str, str)        # (tipo, mensaje): meta cumplida, medalla, aviso
     error = Signal(str)
 
     def __init__(self, cfg: Config):
@@ -71,6 +72,9 @@ class Nucleo(QObject):
         self.lector = None
         self.correos: list[Correo] = []
         self.atendidos = _Persistente("correos_atendidos.json")
+        from .racha import Historial
+        self.historial = Historial(meta=cfg.meta_diaria, fines_libres=cfg.racha_fines_libres)
+        self._aviso_racha = ""
         self.externos_avisados = _Persistente("eventos_externos_avisados.json")
         self.eventos_thunderbird: list[dict] = []
         self.eventos_outlook: list[dict] = []
@@ -120,6 +124,10 @@ class Nucleo(QObject):
             if calendario_outlook.disponible() and (usa_outlook or not cfg.puede("correo")) else None
         self.agenda.outlook = self.outlook_cal
         self.agenda.thunderbird = self._importar_en_thunderbird
+        self.agenda.avance = lambda: self.historial.resumen()
+        if hasattr(self, "historial"):
+            self.historial.meta = max(1, cfg.meta_diaria)
+            self.historial.fines_libres = cfg.racha_fines_libres
         self.lector = None
         self.correos = [] if not cfg.puede("correo") else self.correos
 
@@ -141,6 +149,7 @@ class Nucleo(QObject):
         QTimer.singleShot(3000, self.revisar_recordatorios)
 
     def detener(self) -> None:
+        self.historial.guardar(forzar=True)
         for t in (self.t_recordatorios, self.t_red, self.t_correo):
             t.stop()
         self.pool_correo.shutdown(wait=False, cancel_futures=True)
@@ -180,6 +189,7 @@ class Nucleo(QObject):
 
     def crear(self, titulo: str, destinos, **kw) -> Recordatorio:
         rec = self.agenda.nuevo(titulo, destinos, publicar=False, **kw)
+        self.historial.evento("creados")
         self._publicar(rec)
         self._cambio()
         return rec
@@ -191,6 +201,8 @@ class Nucleo(QObject):
         self._cambio()
 
     def completar(self, rec: Recordatorio, hecho: bool = True) -> None:
+        if rec.pendiente == hecho:            # solo cuenta el cambio real de estado
+            self._logro(+1 if hecho else -1, "completados")
         self.agenda.completar(rec, hecho, publicar=False)
         self._publicar(rec)
         self._cambio()
@@ -221,6 +233,7 @@ class Nucleo(QObject):
                 return          # uno a la vez; el resto en el siguiente ciclo
         if self._avisar_evento_externo(ahora):
             return
+        self.revisar_racha()
         # recordatorio periodico de correos criticos sin atender
         crit = [c for c in self.correos_pendientes() if c.prioridad in ("critica", "alta")]
         if crit and ahora - self._ultimo_aviso_correo > timedelta(minutes=30):
@@ -367,6 +380,8 @@ class Nucleo(QObject):
         return res
 
     def atender_correo(self, c: Correo, atendido: bool = True) -> None:
+        if (c.id in self.atendidos) != atendido:
+            self._logro(+1 if atendido else -1, "correos")
         (self.atendidos.add if atendido else self.atendidos.discard)(c.id)
         if atendido and self.lector is not None:
             self._en_fondo(self.lector.marcar_leido, c.id, pool=self.pool_correo)
@@ -661,7 +676,41 @@ class Nucleo(QObject):
         self.datos_cambio.emit()
 
     # ------------------------------------------------------------------ animo
+    # ------------------------------------------------------------------ racha
+    def _logro(self, delta: int, tipo: str) -> None:
+        h = self.historial
+        antes_hoy, antes_racha = h.logros(), h.racha()
+        h.evento(tipo, delta)
+        if delta > 0 and antes_hoy < h.meta <= h.logros():
+            r = h.racha()
+            self.racha_evento.emit("meta", f"¡Meta del día cumplida! ({h.logros()}/{h.meta}) · "
+                                           f"Racha de {r} día{'s' if r != 1 else ''} 🔥")
+            for n, icono, texto, _ in h.medallas():
+                if antes_racha < n <= r:
+                    self.racha_evento.emit("medalla", f"{icono} ¡Nueva medalla: {texto} seguidos!")
+        self.sincronizar()                     # publica el avance para el tablero del equipo
+
+    def revisar_racha(self) -> None:
+        """Aviso de la tarde: si la meta del dia no esta cumplida, cuanto falta."""
+        ahora = datetime.now()
+        h = self.historial
+        clave = date.today().isoformat()
+        if ahora.hour < 17 or (h.fines_libres and ahora.weekday() >= 5) or self._aviso_racha == clave:
+            return
+        falta = h.meta - h.logros()
+        if falta > 0 and self.recordatorios():
+            self._aviso_racha = clave
+            r = h.racha()
+            txt = (f"Te falta{'n' if falta > 1 else ''} {falta} para cumplir la meta de hoy"
+                   + (f" y mantener tu racha de {r} día{'s' if r != 1 else ''} 🔥" if r else "") + ".")
+            self.racha_evento.emit("aviso", txt)
+
     def recalcular_animo(self) -> mood.Animo:
+        pend = [r for r in self.recordatorios() if r.pendiente]
+        corr = self.correos_pendientes()
+        self.historial.foto(len(pend) + len(corr), sum(1 for r in pend if r.vencido),
+                            sum(1 for r in pend if r.prioridad == "critica") +
+                            sum(1 for c in corr if c.prioridad == "critica"))
         a = mood.calcular(self.recordatorios(), self.correos_pendientes())
         self.animo_cambio.emit(a)
         return a

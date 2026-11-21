@@ -136,6 +136,7 @@ class App:
         n.resumen_listo.connect(self._resumen)
         n.asignados.connect(self._asignados)
         n.sugerir_google.connect(self._sugerir_google)
+        n.racha_evento.connect(self._racha)
         n.google_url.connect(self._google_url)
         n.google_conectado.connect(self._google_resultado)
         n.error.connect(self._error)
@@ -241,6 +242,13 @@ class App:
         else:
             QMessageBox.warning(None, "Google Calendar", f"No se pudo conectar con Google.\n\n{error}\n\n"
                                 f"Detalle técnico en: {dir_datos() / 'enaap.log'}")
+
+    def _racha(self, tipo, mensaje):
+        if tipo in ("meta", "medalla"):
+            self.overlay.celebrar()
+            self.overlay.decir(f"<b>{html.escape(mensaje)}</b>", 7 if tipo == "meta" else 9)
+        else:                                   # aviso de la tarde: sin sacarlo del fondo
+            self.overlay.decir(html.escape(mensaje), 10, [("panel", "Ver pendientes"), ("cerrar", "Ok")])
 
     def _sugerir_google(self, recs):
         self._para_google = recs

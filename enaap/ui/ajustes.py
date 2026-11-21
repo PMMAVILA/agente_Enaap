@@ -174,6 +174,18 @@ class FormAjustes(QWidget):
             f.addRow("", self.k_inicio)
             lay.addWidget(g)
 
+        if not asistente:
+            g = QGroupBox("Racha de pendientes 🔥")
+            f = QFormLayout(g)
+            self.s_meta = QSpinBox(minimum=1, maximum=50, value=cfg.meta_diaria, suffix=" por día")
+            self.s_meta.setToolTip("Recordatorios tachados + correos atendidos que necesitas cada día "
+                                   "para mantener tu racha")
+            f.addRow("Meta diaria:", self.s_meta)
+            self.k_fines = QCheckBox("Sábado y domingo no rompen la racha")
+            self.k_fines.setChecked(cfg.racha_fines_libres)
+            f.addRow("", self.k_fines)
+            lay.addWidget(g)
+
         self.b_guardar = QPushButton("Comenzar" if asistente else "Guardar cambios")
         self.b_guardar.setCursor(Qt.PointingHandCursor)
         lay.addWidget(self.b_guardar, alignment=Qt.AlignRight)
@@ -414,6 +426,8 @@ class FormAjustes(QWidget):
                 asuntos[it.text().strip().lower()] = self.t_asuntos.cellWidget(r, 1).value()
         c.asuntos = asuntos
         if not self.asistente:
+            c.meta_diaria = self.s_meta.value()
+            c.racha_fines_libres = self.k_fines.isChecked()
             c.tam_avatar = self.s_tam.value()
             if sys.platform == "win32":
                 _autoinicio(self.k_inicio.isChecked())
