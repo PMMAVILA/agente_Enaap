@@ -219,7 +219,8 @@ class Panel(QWidget):
         futuros = [r for r in recs if r.pendiente and r not in pend]
         hechos = [r for r in recs if not r.pendiente and (parse_iso(r.hecho_en) or datetime.min).date() == hoy]
         correos = self.n.correos_pendientes()
-        atendidos_hoy = [c for c in self.n.correos if c.id in self.n.atendidos]
+        de_hoy = self.n.atendidos.de_hoy()          # solo los atendidos HOY
+        atendidos_hoy = [c for c in self.n.correos if c.id in de_hoy]
 
         self._seccion(f"Recordatorios y tareas ({len(pend)})")
         for r in pend:

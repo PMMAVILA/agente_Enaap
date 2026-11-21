@@ -43,3 +43,25 @@ def test_resumen_y_guardado(tmp_path):
     r = h2.resumen()
     assert r["hoy"] == 1 and r["pendientes"] == 7 and r["vencidos"] == 1 and r["meta"] == 2
     assert [m[0] for m in h2.medallas()] == [3, 7, 15, 30, 60, 100]
+
+
+def test_correos_atendidos_con_fecha(tmp_path, monkeypatch):
+    """«Completado hoy» solo debe mostrar los correos atendidos hoy, no los de ayer."""
+    import json
+    from datetime import date, timedelta
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    from enaap.config import dir_datos
+    from enaap.core import _Atendidos
+    ruta = dir_datos() / "correos_atendidos.json"
+    ruta.write_text(json.dumps(["viejo1", "viejo2"]))                  # formato antiguo: solo ids
+    a = _Atendidos("correos_atendidos.json")
+    assert "viejo1" in a and a.de_hoy() == set()
+    ayer = (date.today() - timedelta(days=1)).isoformat()
+    a.datos["ayer"] = ayer
+    a.add("hoy1")
+    assert a.de_hoy() == {"hoy1"}
+    v = a.version
+    a.discard("viejo2")
+    assert a.version == v + 1 and "viejo2" not in a
+    b = _Atendidos("correos_atendidos.json")                            # persiste con fechas
+    assert b.datos["ayer"] == ayer and b.de_hoy() == {"hoy1"}

@@ -48,6 +48,50 @@ class _Persistente:
         self.ruta.write_text(json.dumps(sorted(self.datos)), encoding="utf-8")
 
 
+class _Atendidos:
+    """Correos atendidos con la FECHA en que se atendieron: {id: "AAAA-MM-DD"}.
+    (Antes solo se guardaba el id, y «Completado hoy» mostraba los de dias anteriores.)
+    Admite el formato antiguo (lista de ids): esos quedan sin fecha, como atendidos antes."""
+
+    def __init__(self, nombre: str):
+        self.ruta = dir_datos() / nombre
+        try:
+            crudo = json.loads(self.ruta.read_text(encoding="utf-8"))
+        except Exception:
+            crudo = {}
+        self.datos: dict[str, str | None] = (dict(crudo) if isinstance(crudo, dict)
+                                             else {k: None for k in crudo})
+        self.version = 0
+
+    def __contains__(self, k):
+        return k in self.datos
+
+    def __len__(self):
+        return len(self.datos)
+
+    def _guardar(self):
+        self.version += 1
+        if len(self.datos) > 8000:          # conservar los mas recientes
+            orden = sorted(self.datos.items(), key=lambda kv: kv[1] or "")
+            self.datos = dict(orden[-8000:])
+        try:
+            self.ruta.write_text(json.dumps(self.datos), encoding="utf-8")
+        except OSError:
+            pass
+
+    def add(self, k):
+        self.datos[k] = date.today().isoformat()
+        self._guardar()
+
+    def discard(self, k):
+        if self.datos.pop(k, "∅") != "∅":
+            self._guardar()
+
+    def de_hoy(self) -> set:
+        hoy = date.today().isoformat()
+        return {k for k, v in self.datos.items() if v == hoy}
+
+
 class Nucleo(QObject):
     recordar = Signal(object)              # Recordatorio que vence ahora
     decir = Signal(str, int)               # texto para el globo, segundos
@@ -71,7 +115,7 @@ class Nucleo(QObject):
         self.agenda = Agenda(cfg)
         self.lector = None
         self.correos: list[Correo] = []
-        self.atendidos = _Persistente("correos_atendidos.json")
+        self.atendidos = _Atendidos("correos_atendidos.json")
         from .racha import Historial
         self.historial = Historial(meta=cfg.meta_diaria, fines_libres=cfg.racha_fines_libres)
         self._aviso_racha = ""
@@ -372,7 +416,7 @@ class Nucleo(QObject):
 
     def correos_pendientes(self) -> list[Correo]:
         # memoizado: se llama muchas veces por segundo (animo, panel, avisos)
-        clave = (id(self.correos), len(self.correos), len(self.atendidos.datos), id(self.cfg.asuntos))
+        clave = (id(self.correos), len(self.correos), self.atendidos.version, id(self.cfg.asuntos))
         if self._pendientes_cache and self._pendientes_cache[0] == clave:
             return self._pendientes_cache[1]
         res = [c for c in self.correos if priority.es_pendiente(c, self.cfg.asuntos, self.atendidos.datos)]
