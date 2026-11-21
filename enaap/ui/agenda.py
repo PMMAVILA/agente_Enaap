@@ -158,7 +158,13 @@ class MiAgenda(QWidget):
         self.cal.setLocale(QLocale(QLocale.Spanish, QLocale.Peru))
         self.cal.setFirstDayOfWeek(Qt.Monday)          # despues del idioma (que lo cambia a domingo)
         self.cal.setMinimumWidth(320)
-        sp.addWidget(self.cal)
+        self.cal.setFixedHeight(310)
+        col_cal = QWidget()
+        cv = QVBoxLayout(col_cal)
+        cv.setContentsMargins(0, 0, 0, 0)
+        cv.addWidget(self.cal)
+        cv.addStretch(1)            # el calendario no se estira; la lista de la derecha si
+        sp.addWidget(col_cal)
         der = QWidget()
         dv = QVBoxLayout(der)
         dv.setContentsMargins(0, 0, 0, 0)
@@ -181,7 +187,7 @@ class MiAgenda(QWidget):
         dv.addLayout(fila)
         sp.addWidget(der)
         sp.setSizes([340, 560])
-        v.addWidget(sp)
+        v.addWidget(sp, 1)          # el calendario y la lista ocupan el alto disponible
         v.addWidget(QLabel("Las reuniones que llegan por correo (convocatorias) se agendan solas y te aviso antes "
                            "de que empiecen. Los días con actividad aparecen resaltados.", objectName="sub",
                            wordWrap=True))

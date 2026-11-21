@@ -48,7 +48,7 @@ def _fila(*ws):
 
 
 def _fecha_txt(r: Recordatorio) -> str:
-    d = r.dt
+    d = r.inicio_dt          # reuniones: la hora en que ocurren, no la del aviso
     if not d:
         return ""
     if d.date() == date.today():

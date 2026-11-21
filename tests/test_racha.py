@@ -65,3 +65,16 @@ def test_correos_atendidos_con_fecha(tmp_path, monkeypatch):
     assert a.version == v + 1 and "viejo2" not in a
     b = _Atendidos("correos_atendidos.json")                            # persiste con fechas
     assert b.datos["ayer"] == ayer and b.de_hoy() == {"hoy1"}
+
+
+def test_reunion_vence_al_terminar():
+    from datetime import datetime, timedelta
+    from enaap.models import Recordatorio
+    ahora = datetime.now()
+    r = Recordatorio("Sesión", fecha=(ahora - timedelta(minutes=5)).isoformat(),        # aviso ya paso
+                     inicio=(ahora + timedelta(minutes=10)).isoformat(), fin=(ahora + timedelta(hours=1)).isoformat())
+    assert r.es_reunion and not r.vencido and r.inicio_dt > ahora
+    r.fin = (ahora - timedelta(minutes=1)).isoformat()
+    assert r.vencido
+    simple = Recordatorio("Llamar", fecha=(ahora - timedelta(minutes=1)).isoformat())
+    assert simple.vencido

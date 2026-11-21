@@ -97,7 +97,8 @@ class Recordatorio:
 
     @property
     def vencido(self) -> bool:
-        d = self.dt
+        # una reunion vence cuando termina (su `fecha` es solo el momento del aviso)
+        d = (self.fin_dt or self.inicio_dt) if self.es_reunion else self.dt
         return bool(d and self.pendiente and d < datetime.now())
 
     def to_dict(self) -> dict:
