@@ -5,9 +5,9 @@ from __future__ import annotations
 import html
 from datetime import date, datetime, timedelta
 
-from PySide6.QtCore import QDateTime, Qt
-from PySide6.QtGui import QColor, QFont, QIcon
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateTimeEdit,
+from PySide6.QtCore import QDateTime, QPoint, Qt, Signal
+from PySide6.QtGui import QColor, QIcon
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateTimeEdit, QFrame, QMenu,
                                QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTableWidget,
@@ -17,6 +17,10 @@ from ..config import NOMBRE_PERFIL
 from ..models import NOMBRE_PRIORIDAD, PRIORIDADES, Correo, Recordatorio, parse_iso
 from .ajustes import FormAjustes
 from .estilo import COLOR_PRIORIDAD, QSS
+from .iconos import icono as icono_svg
+from .iconos import pixmap
+from .lista_hoy import ListaHoy
+from .modernos import Anillo, Aviso, BarraLateral, Confeti, Mosaico, RachaSemana, entrar, flotar_texto
 
 ROL_REC, ROL_CORREO = Qt.UserRole, Qt.UserRole + 1
 
@@ -32,6 +36,14 @@ def _boton(t, sec=True):
     b = QPushButton(t)
     b.setProperty("secundario", sec)
     b.setCursor(Qt.PointingHandCursor)
+    return b
+
+
+def _boton_ic(texto, ic, sec=True, tip=""):
+    b = _boton(f" {texto}", sec)
+    b.setIcon(icono_svg(ic, "#12704A" if sec else "#FFFFFF", 16))
+    if tip:
+        b.setToolTip(tip)
     return b
 
 
@@ -58,6 +70,22 @@ def _fecha_txt(r: Recordatorio) -> str:
     return d.strftime("%d/%m %H:%M")
 
 
+def _hace(d: datetime) -> str:
+    if not d:
+        return ""
+    s = (datetime.now() - d).total_seconds()
+    if s < 3600:
+        return f"hace {max(1, int(s // 60))} min"
+    if s < 86400:
+        return f"hace {int(s // 3600)} h"
+    return f"hace {int(s // 86400)} d"
+
+
+def _asset(nombre: str) -> str:
+    from ..app import ruta_asset
+    return ruta_asset(nombre)
+
+
 def _enlaces_txt(r: Recordatorio) -> str:
     m = []
     if r.enlaces.get("local"):
@@ -69,7 +97,35 @@ def _enlaces_txt(r: Recordatorio) -> str:
     return " · ".join(m) or "—"
 
 
+# Seccion: (texto de la pestaña, icono, titulo de la barra superior)
+SECCIONES = {
+    "hoy": ("✔ Pendientes de hoy", "hoy", "Hoy"),
+    "agenda": ("📅 Mi agenda", "agenda", "Mi agenda"),
+    "avance": ("📊 Avance", "avance", "Avance"),
+    "correos": ("✉ Correos", "correo", "Correos"),
+    "resumen": ("☀ Resumen del día", "resumen", "Resumen del día"),
+    "recs": ("⏰ Recordatorios", "recordatorio", "Recordatorios"),
+    "equipo": ("👥 Agenda del equipo", "equipo", "Agenda del equipo"),
+    "ajustes": ("⚙ Configuración", "ajustes", "Configuración"),
+}
+
+
+def _fecha_larga() -> str:
+    d = date.today()
+    dias = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+    meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
+             "octubre", "noviembre", "diciembre"]
+    return f"{dias[d.weekday()]} {d.day} de {meses[d.month - 1]}"
+
+
+def _saludo_hora() -> str:
+    h = datetime.now().hour
+    return "Buenos días" if h < 12 else ("Buenas tardes" if h < 19 else "Buenas noches")
+
+
 class Panel(QWidget):
+    pedir_paleta = Signal()            # Ctrl+K o el buscador de la barra superior
+
     def __init__(self, nucleo, icono: QIcon):
         super().__init__(None, Qt.Window)
         self.n = nucleo
@@ -77,23 +133,88 @@ class Panel(QWidget):
         self.setWindowTitle("Agente Enaap")
         self.setWindowIcon(icono)
         self.setStyleSheet(QSS)
-        self.resize(900, 640)
+        self.resize(1120, 740)
+        self.setMinimumSize(900, 600)
         self._construyendo = False
 
-        lay = QVBoxLayout(self)
-        cab = QHBoxLayout()
+        raiz = QHBoxLayout(self)
+        raiz.setContentsMargins(0, 0, 0, 0)
+        raiz.setSpacing(0)
+
+        # --- barra lateral: logo arriba, usuario abajo
+        cab = QWidget()
+        hc = QHBoxLayout(cab)
+        hc.setContentsMargins(4, 0, 0, 6)
+        logo = QLabel()
+        from PySide6.QtGui import QPixmap
+        px = QPixmap(_asset("enaap_128.png"))
+        if not px.isNull():
+            px = px.scaled(36, 36, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            logo.setPixmap(px)
+        marca = QLabel("<b style='font-size:16px'>Agente Enaap</b><br>"
+                       "<span style='color:#6B8A78;font-size:11px'>tu asistente del día</span>")
+        hc.addWidget(logo)
+        hc.addWidget(marca, 1)
+        pie = QFrame(objectName="pieLateral")
+        pie.setStyleSheet("QFrame#pieLateral { background: #F4F8F5; border-radius: 14px; }"
+                          "QLabel { background: transparent; }")
+        vp = QVBoxLayout(pie)
+        vp.setContentsMargins(12, 10, 12, 10)
+        vp.setSpacing(2)
+        self.l_usuario = QLabel()
+        self.l_usuario.setStyleSheet("font-weight: 700;")
+        self.l_sub = QLabel(objectName="sub", wordWrap=True)
+        self.l_sub.setStyleSheet("font-size: 11px;")
+        vp.addWidget(self.l_usuario)
+        vp.addWidget(self.l_sub)
+        self.lateral = BarraLateral(cab, pie)
+        self.lateral.elegido.connect(self._ir_a)
+        raiz.addWidget(self.lateral)
+
+        # --- columna derecha: barra superior + contenido
+        der = QWidget()
+        dv = QVBoxLayout(der)
+        dv.setContentsMargins(28, 20, 28, 20)
+        dv.setSpacing(14)
+        sup = QHBoxLayout()
         self.l_titulo = QLabel(objectName="titulo")
-        self.l_sub = QLabel(objectName="sub")
-        col = QVBoxLayout()
-        col.addWidget(self.l_titulo)
-        col.addWidget(self.l_sub)
-        cab.addLayout(col)
-        cab.addStretch(1)
-        lay.addLayout(cab)
+        sup.addWidget(self.l_titulo)
+        sup.addStretch(1)
+        self.b_buscar = QPushButton("  Buscar o crear…          Ctrl K")
+        self.b_buscar.setIcon(icono_svg("buscar", "#6B8A78", 16))
+        self.b_buscar.setCursor(Qt.PointingHandCursor)
+        self.b_buscar.setStyleSheet("QPushButton { background: #FFFFFF; color: #6B8A78; border: 1px solid #DCE7DE;"
+                                    " border-radius: 12px; padding: 8px 14px; font-weight: 500; text-align: left;"
+                                    " min-width: 230px; } QPushButton:hover { border-color: #188A5C; color: #0D5A3C; }")
+        self.b_buscar.clicked.connect(self.pedir_paleta.emit)
+        sup.addWidget(self.b_buscar)
+        self.b_nuevo = QPushButton("  Nuevo")
+        self.b_nuevo.setIcon(icono_svg("mas", "#FFFFFF", 16))
+        self.b_nuevo.setCursor(Qt.PointingHandCursor)
+        self.b_nuevo.setStyleSheet("QPushButton { border-radius: 12px; padding: 8px 16px; }")
+        menu_nuevo = QMenu(self.b_nuevo)
+        menu_nuevo.addAction(icono_svg("recordatorio"), "Recordatorio", lambda: self.ir_a("recs"))
+        menu_nuevo.addAction(icono_svg("reunion"), "Reunión o sesión", self._nueva_reunion)
+        menu_nuevo.addAction(icono_svg("hoy"), "Pendiente rápido", self._foco_rapido)
+        self.b_nuevo.setMenu(menu_nuevo)
+        sup.addWidget(self.b_nuevo)
+        dv.addLayout(sup)
 
         self.tabs = QTabWidget()
-        self.tabs.currentChanged.connect(lambda _: self._refrescar_pestana(self.tabs.currentWidget()))
-        lay.addWidget(self.tabs)
+        self.tabs.tabBar().hide()
+        self.tabs.setDocumentMode(True)
+        self.tabs.currentChanged.connect(self._pestana_cambio)
+        dv.addWidget(self.tabs, 1)
+        raiz.addWidget(der, 1)
+
+        self.aviso = Aviso(self)
+        self.confeti = Confeti(self)
+        self._meta_avisada = None
+
+        from PySide6.QtGui import QKeySequence, QShortcut
+        QShortcut(QKeySequence("Ctrl+K"), self, activated=self.pedir_paleta.emit)
+        QShortcut(QKeySequence("Ctrl+N"), self, activated=self._foco_rapido)
+
         self._construir_tabs()
 
         n = self.n
@@ -108,30 +229,62 @@ class Panel(QWidget):
         n.equipo_cambio.connect(self.refrescar_equipo)
         n.google_conectado.connect(self._google_resultado)
 
-    # ================================================================== tabs
+    # ================================================================== secciones
     def _construir_tabs(self):
+        self.tabs.blockSignals(True)
         self.tabs.clear()
+        self.lateral.limpiar()
+        self._claves: list[str] = []
         cfg = self.n.cfg
+
+        def agregar(clave, w):
+            texto, ic, _ = SECCIONES[clave]
+            self.tabs.addTab(w, texto)
+            self.lateral.agregar(SECCIONES[clave][2], ic)
+            self._claves.append(clave)
+
         self.w_hoy = self._tab_hoy()
-        self.tabs.addTab(self.w_hoy, "✔ Pendientes de hoy")
+        agregar("hoy", self.w_hoy)
         from .agenda import MiAgenda
         self.agenda_personal = MiAgenda(self.n)
-        self.tabs.addTab(self.agenda_personal, "📅 Mi agenda")
+        agregar("agenda", self.agenda_personal)
         from .avance import PanelAvance
         self.avance = PanelAvance(self.n)
-        self.tabs.addTab(self.avance, "📊 Avance")
+        agregar("avance", self.avance)
         if cfg.puede("correo"):
             self.w_correos = self._tab_correos()
-            self.tabs.addTab(self.w_correos, "✉ Correos")
-            self.tabs.addTab(self._tab_resumen(), "☀ Resumen del día")
+            agregar("correos", self.w_correos)
+            agregar("resumen", self._tab_resumen())
         self.w_recs = self._tab_recordatorios()
-        self.tabs.addTab(self.w_recs, "⏰ Recordatorios")
+        agregar("recs", self.w_recs)
         if cfg.permisos["ver_agenda_de"]:
-            self.tabs.addTab(self._tab_equipo(), "👥 Agenda del equipo")
-        self.tabs.addTab(self._tab_ajustes(), "⚙ Configuración")
-        self.l_titulo.setText(f"Hola, {cfg.nombre_visible}")
+            agregar("equipo", self._tab_equipo())
+        agregar("ajustes", self._tab_ajustes())
+        self.tabs.blockSignals(False)
+        self.lateral.elegir(0, emitir=False)
+        self.l_usuario.setText(cfg.nombre_visible)
         self.l_sub.setText(self._subtitulo(""))
+        self._pestana_cambio(0)
         self.refrescar()
+
+    def _ir_a(self, i: int):
+        if i != self.tabs.currentIndex():
+            self.tabs.setCurrentIndex(i)
+            entrar(self.tabs.currentWidget())
+
+    def ir_a(self, clave: str):
+        """Abre una seccion por su clave (hoy, agenda, avance, correos, resumen, recs, equipo, ajustes)."""
+        if clave in getattr(self, "_claves", []):
+            i = self._claves.index(clave)
+            self.lateral.elegir(i, emitir=False)
+            self._ir_a(i)
+
+    def _pestana_cambio(self, i: int):
+        if 0 <= i < len(getattr(self, "_claves", [])):
+            self.lateral.elegir(i, emitir=False)
+            clave = self._claves[i]
+            self.l_titulo.setText("Hoy · " + _fecha_larga() if clave == "hoy" else SECCIONES[clave][2])
+        self._refrescar_pestana(self.tabs.currentWidget())
 
     def _subtitulo(self, frase: str) -> str:
         cfg = self.n.cfg
@@ -139,128 +292,271 @@ class Panel(QWidget):
             red = "sin carpeta de red"
         else:
             red = {True: "red conectada", False: "red no disponible", None: "conectando a la red…"}[self.n.red_ok]
-        return f"Perfil {NOMBRE_PERFIL[cfg.perfil]} · {cfg.usuario} · {red}" + (f" — {frase}" if frase else "")
+        return f"{NOMBRE_PERFIL[cfg.perfil]} · {cfg.usuario}<br>{red}"
+
+    def _foco_rapido(self):
+        self.ir_a("hoy")
+        self.e_rapido.setFocus()
+
+    def _nueva_reunion(self):
+        self.ir_a("agenda")
+        self.agenda_personal._nueva()
 
     # ------------------------------------------------------------------ hoy
     def _tab_hoy(self):
         w = QWidget()
         v = QVBoxLayout(w)
-        self.e_rapido = QLineEdit(placeholderText="Agregar pendiente rápido y presiona Enter…")
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(14)
+
+        # portada jade: saludo, racha de la semana, anillo de la meta y Enaap
+        self.portada = QFrame(objectName="portada")
+        self.portada.setStyleSheet(
+            "QFrame#portada { border-radius: 22px; background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
+            " stop:0 #1E9A68, stop:1 #0D5A3C); } QLabel { background: transparent; color: #FFFFFF; }")
+        self.portada.setFixedHeight(164)
+        hp = QHBoxLayout(self.portada)
+        hp.setContentsMargins(26, 18, 22, 18)
+        hp.setSpacing(20)
+        col = QVBoxLayout()
+        col.setSpacing(4)
+        self.l_hero = QLabel()
+        self.l_hero.setStyleSheet("font-size: 22px; font-weight: 800;")
+        self.l_hero_msg = QLabel(wordWrap=True)
+        self.l_hero_msg.setStyleSheet("font-size: 13px; color: #D4F0E0;")
+        self.racha_semana = RachaSemana()
+        self.l_racha = QLabel()
+        self.l_racha.setStyleSheet("font-size: 12px; color: #D4F0E0; font-weight: 600;")
+        col.addWidget(self.l_hero)
+        col.addWidget(self.l_hero_msg)
+        col.addSpacing(6)
+        col.addWidget(self.racha_semana)
+        col.addWidget(self.l_racha)
+        col.addStretch(1)
+        hp.addLayout(col, 1)
+        self.anillo = Anillo(124, 12, pista="#38FFFFFF")
+        hp.addWidget(self.anillo, 0, Qt.AlignVCenter)
+        self.l_enaap = QLabel()
+        from PySide6.QtGui import QPixmap
+        px = QPixmap(_asset("enaap_feliz.png"))
+        if not px.isNull():
+            self.l_enaap.setPixmap(px.scaled(128, 140, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        hp.addWidget(self.l_enaap, 0, Qt.AlignBottom)
+        v.addWidget(self.portada)
+
+        # mosaicos
+        fila = QHBoxLayout()
+        fila.setSpacing(14)
+        self.m_racha = Mosaico("llama", "#FDF1E4", "#C6821E", "Racha")
+        self.m_hechos = Mosaico("check", "#E3F1E8", "#188A5C", "Resueltos hoy")
+        self.m_reunion = Mosaico("reunion", "#E6EEF7", "#3E7CB1", "Próxima reunión")
+        self.mos_correos = Mosaico("correo", "#FBE7E5", "#C0433C", "Correos por atender")
+        for m in (self.m_racha, self.m_hechos, self.m_reunion, self.mos_correos):
+            fila.addWidget(m)
+        self.mos_correos.setVisible(self.n.cfg.puede("correo"))
+        v.addLayout(fila)
+
+        # agregar rapido con lenguaje natural
+        caja = QFrame(objectName="rapido")
+        caja.setStyleSheet("QFrame#rapido { background: #FFFFFF; border: 1px solid #DCE7DE; border-radius: 16px; }"
+                           "QLineEdit { border: none; background: transparent; font-size: 14px; padding: 6px 4px; }"
+                           "QLabel { background: transparent; }")
+        hr = QHBoxLayout(caja)
+        hr.setContentsMargins(14, 6, 8, 6)
+        ic = QLabel()
+        ic.setPixmap(pixmap("mas", "#188A5C", 18, 2.4))
+        self.e_rapido = QLineEdit(placeholderText="Agrega algo: «Llamar a Juan mañana 10am», «Reunión con TI jueves 15:30»…")
+        self.e_rapido.returnPressed.connect(self._agregar_rapido)
+        self.e_rapido.textChanged.connect(self._previsualizar_rapido)
+        self.l_interp = QLabel()
+        self.l_interp.setStyleSheet("color: #188A5C; font-weight: 600; font-size: 12px; background: #E3F1E8;"
+                                    " border-radius: 9px; padding: 3px 9px;")
+        self.l_interp.hide()
         self.c_rapido = QComboBox()
         for p in PRIORIDADES:
             self.c_rapido.addItem(NOMBRE_PRIORIDAD[p], p)
         self.c_rapido.setCurrentIndex(2)
+        self.c_rapido.setStyleSheet("QComboBox { border: none; background: #F4F8F5; }")
         b = _boton("Agregar", False)
-        self.e_rapido.returnPressed.connect(self._agregar_rapido)
         b.clicked.connect(self._agregar_rapido)
-        v.addWidget(_fila(self.e_rapido, self.c_rapido, b))
+        hr.addWidget(ic)
+        hr.addWidget(self.e_rapido, 1)
+        hr.addWidget(self.l_interp)
+        hr.addWidget(self.c_rapido)
+        hr.addWidget(b)
+        v.addWidget(caja)
+
         self.c_orden_hoy = self._combo_orden()
-        if self.n.cfg.puede("correo"):
-            v.addWidget(_fila(QLabel("Correos pendientes:", objectName="sub"), self.c_orden_hoy, "stretch"))
-        self.l_racha = QLabel()
-        self.l_racha.setStyleSheet("font-size:13px;")
-        v.addWidget(self.l_racha)
         self.l_estado_hoy = QLabel(objectName="sub", wordWrap=True)
-        v.addWidget(self.l_estado_hoy)
-        self.lista_hoy = QListWidget()
-        self.lista_hoy.itemChanged.connect(self._check_cambio)
-        self.lista_hoy.itemDoubleClicked.connect(self._abrir_item_hoy)
-        v.addWidget(self.lista_hoy)
-        v.addWidget(QLabel("Marca la casilla para tachar lo que ya gestionaste. Doble clic abre el detalle.",
-                           objectName="sub"))
+        if self.n.cfg.puede("correo"):
+            v.addWidget(_fila(self.l_estado_hoy, "stretch", QLabel("Correos:", objectName="sub"), self.c_orden_hoy))
+        self.lista_hoy = ListaHoy()
+        self.lista_hoy.marcado.connect(self._marcado_hoy)
+        self.lista_hoy.abrir.connect(self._abrir_item_hoy)
+        v.addWidget(self.lista_hoy, 1)
         return w
+
+    def _previsualizar_rapido(self, texto: str):
+        from ..lenguaje import interpretar
+        i = interpretar(texto) if texto.strip() else None
+        desc = i.descripcion if i else ""
+        self.l_interp.setText(desc)
+        self.l_interp.setVisible(bool(desc))
 
     def _agregar_rapido(self):
         t = self.e_rapido.text().strip()
         if not t:
             return
+        from ..lenguaje import interpretar
+        i = interpretar(t)
         destinos = ["local"] + (["red"] if self.n.cfg.carpeta_red else [])
-        self.n.crear(t, destinos, prioridad=self.c_rapido.currentData())
+        prioridad = i.prioridad if i.prioridad != "media" else self.c_rapido.currentData()
+        if i.es_reunion and i.fecha and i.con_hora:
+            self.n.nueva_reunion(i.titulo, i.fecha, i.fecha + timedelta(hours=1), 15, destinos, prioridad=prioridad)
+            txt = f"Reunión creada · {i.descripcion}"
+        else:
+            fecha = i.fecha.isoformat() if i.fecha and i.con_hora else (
+                i.fecha.replace(hour=9).isoformat() if i.fecha and i.fecha.date() > date.today() else None)
+            self.n.crear(i.titulo, destinos, prioridad=prioridad, fecha=fecha)
+            txt = "Agregado" + (f" · {i.descripcion}" if i.descripcion else " a tus pendientes de hoy")
         self.e_rapido.clear()
-
-    def _seccion(self, texto):
-        it = QListWidgetItem(texto)
-        it.setFlags(Qt.NoItemFlags)
-        f = QFont()
-        f.setBold(True)
-        it.setFont(f)
-        it.setForeground(QColor("#188A5C"))
-        self.lista_hoy.addItem(it)
-
-    def _item_check(self, texto, color, hecho, datos, rol):
-        it = QListWidgetItem(texto)
-        it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable)
-        it.setCheckState(Qt.Checked if hecho else Qt.Unchecked)
-        it.setData(rol, datos)
-        self._estilo_tachado(it, hecho, color)
-        self.lista_hoy.addItem(it)
-
-    @staticmethod
-    def _estilo_tachado(it, hecho, color):
-        f = it.font()
-        f.setStrikeOut(hecho)
-        it.setFont(f)
-        it.setForeground(QColor("#8AA898") if hecho else QColor(color))
+        self.aviso.mostrar(txt)
 
     def _mostrar_racha(self):
         h = self.n.historial
-        r, hoy, meta = h.racha(), h.logros(), h.meta
-        estado = "✅ meta de hoy cumplida" if hoy >= meta else f"faltan {meta - hoy} para la meta de hoy"
-        self.l_racha.setText(f"<b>🔥 Racha: {r} día{'s' if r != 1 else ''}</b> &nbsp;·&nbsp; Hoy "
-                             f"<b>{hoy}/{meta}</b> &nbsp;·&nbsp; <span style='color:#5C8B71'>{estado}</span>")
+        r, hoy, meta = h.racha(), h.logros(), max(1, h.meta)
+        self.l_racha.setText(f"Racha de {r} día{'s' if r != 1 else ''}" +
+                             (" · ¡meta de hoy cumplida!" if hoy >= meta else f" · faltan {meta - hoy} para la meta"))
+        self.anillo.poner(hoy / meta, f"{hoy}/{meta}", "meta de hoy")
+        letras = "LMMJVSD"
+        lunes = date.today() - timedelta(days=date.today().weekday())
+        dias = []
+        for k in range(7):
+            d = lunes + timedelta(days=k)
+            c = h.cumplido(d) if d <= date.today() else None
+            if d == date.today():
+                estado = "hecho" if hoy >= meta else "hoy"
+            elif d > date.today():
+                estado = "futuro"
+            elif c:
+                estado = "hecho"
+            elif c is None:
+                estado = "libre"
+            else:
+                estado = "falta"
+            dias.append((letras[k], estado))
+        self.racha_semana.poner(dias)
+        self.m_racha.poner(f"{r} día{'s' if r != 1 else ''}")
+        self.m_hechos.poner(str(hoy))
+        # celebrar una vez al dia al llegar a la meta
+        if hoy >= meta and self._meta_avisada not in (None, date.today()) and self.isVisible():
+            self.confeti.lanzar()
+        if hoy >= meta:
+            self._meta_avisada = date.today()
+        elif self._meta_avisada is None or self._meta_avisada != date.today():
+            self._meta_avisada = date.min
+
+    def _proxima_reunion(self) -> str:
+        ahora = datetime.now()
+        cands = [(r.inicio_dt, r.titulo) for r in self.n.recordatorios()
+                 if r.pendiente and r.es_reunion and r.inicio_dt and r.inicio_dt >= ahora]
+        cands += [(ev["inicio"], ev["titulo"]) for ev in self.n.eventos_externos()
+                  if not ev.get("todo_el_dia") and ev["inicio"] >= ahora]
+        if not cands:
+            return "Sin reuniones"
+        ini, titulo = min(cands)
+        cuando = f"{ini:%H:%M}" if ini.date() == ahora.date() else (
+            f"mañana {ini:%H:%M}" if ini.date() == ahora.date() + timedelta(days=1) else f"{ini:%d/%m %H:%M}")
+        self.m_reunion.setToolTip(titulo)
+        return cuando
+
+    def _fila_rec(self, r: Recordatorio, completado=False) -> dict:
+        extra = []
+        if r.vencido and not completado:
+            extra.append("vencido")
+        if r.es_reunion and r.lugar:
+            extra.append(r.lugar)
+        if r.origen == "reasignacion" and r.creado_por != self.n.cfg.usuario:
+            extra.append(f"asignado por {r.creado_por_nombre}")
+        if r.detalle and not extra:
+            extra.append(r.detalle.splitlines()[0][:80])
+        return {"tipo": "rec", "id": r.id, "titulo": r.titulo, "detalle": " · ".join(extra),
+                "prio": r.prioridad, "hecho": completado, "completado": completado,
+                "hora": "" if completado else _fecha_txt(r), "vencido": r.vencido and not completado}
 
     def refrescar_hoy(self):
         self._mostrar_racha()
-        self._construyendo = True
-        self.lista_hoy.clear()
         recs = self.n.recordatorios()
         hoy = date.today()
         pend = [r for r in recs if r.pendiente and (not r.dt or r.dt.date() <= hoy + timedelta(days=1))]
         futuros = [r for r in recs if r.pendiente and r not in pend]
         hechos = [r for r in recs if not r.pendiente and (parse_iso(r.hecho_en) or datetime.min).date() == hoy]
-        correos = self.n.correos_pendientes()
+        correos = self.n.correos_pendientes() if self.n.cfg.puede("correo") else []
         de_hoy = self.n.atendidos.de_hoy()          # solo los atendidos HOY
         atendidos_hoy = [c for c in self.n.correos if c.id in de_hoy]
 
-        self._seccion(f"Recordatorios y tareas ({len(pend)})")
-        for r in pend:
-            extra = []
-            if r.vencido:
-                extra.append("⏰ vencido")
-            if r.origen == "reasignacion" and r.creado_por != self.n.cfg.usuario:
-                extra.append(f"asignado por {r.creado_por_nombre}")
-            txt = f"[{NOMBRE_PRIORIDAD[r.prioridad]}]  {r.titulo}"
-            if _fecha_txt(r):
-                txt += f"   · {_fecha_txt(r)}"
-            if extra:
-                txt += "   · " + " · ".join(extra)
-            self._item_check(txt, COLOR_PRIORIDAD[r.prioridad], False, r.id, ROL_REC)
+        vencidos = sum(1 for r in pend if r.vencido)
+        total = len(pend) + len(correos)
+        nombre = self.n.cfg.nombre_visible.split()[0]
+        self.l_hero.setText(f"{_saludo_hora()}, {nombre}")
+        if total == 0:
+            msg = "Todo al día. ¡Excelente trabajo!"
+        else:
+            msg = f"Tienes {total} pendiente{'s' if total != 1 else ''}"
+            if vencidos:
+                msg += f", {vencidos} vencido{'s' if vencidos != 1 else ''}"
+            criticos = sum(1 for x in pend + correos if x.prioridad == "critica")
+            if criticos:
+                msg += f" y {criticos} crítico{'s' if criticos != 1 else ''}"
+            msg += ". Vamos uno por uno."
+        self.l_hero_msg.setText(msg)
+        self.m_reunion.poner(self._proxima_reunion())
+        self.mos_correos.poner(str(len(correos)))
+
+        secciones = [("Tareas y reuniones", [self._fila_rec(r) for r in pend] or
+                      [{"tipo": "nota", "titulo": "Nada pendiente por ahora. Escribe arriba para agregar algo."}], "")]
         if self.n.cfg.puede("correo"):
-            self._seccion(f"Correos pendientes ({len(correos)})")
             varias = self._varias_cuentas()          # una sola vez (antes: por cada correo)
             ordenados = self._ordenar(correos)
+            filas = []
             for c in ordenados[:TOPE_CHECKLIST]:
-                cuenta = f"   · {c.cuenta}" if c.cuenta and varias else ""
-                self._item_check(f"[{NOMBRE_PRIORIDAD[c.prioridad]}]  ✉ {c.asunto}   · {c.motivo}{cuenta}",
-                                 COLOR_PRIORIDAD[c.prioridad], False, c.id, ROL_CORREO)
+                det = f"{c.remitente} · {c.motivo}" if c.remitente else c.motivo
+                if c.cuenta and varias:
+                    det += f" · {c.cuenta}"
+                filas.append({"tipo": "correo", "id": c.id, "titulo": c.asunto, "detalle": det,
+                              "prio": c.prioridad, "hecho": False, "hora": _hace(c.recibido)})
             if len(ordenados) > TOPE_CHECKLIST:
-                mas = QListWidgetItem(f"   … y {len(ordenados) - TOPE_CHECKLIST} correos pendientes más: "
-                                      "están todos en la pestaña ✉ Correos (Mostrar: solo pendientes).")
-                mas.setFlags(Qt.ItemIsEnabled)
-                mas.setForeground(QColor("#5C8B71"))
-                self.lista_hoy.addItem(mas)
+                filas.append({"tipo": "nota", "titulo": f"… y {len(ordenados) - TOPE_CHECKLIST} más en la sección Correos"})
+            secciones.append(("Correos por atender", filas, "doble clic abre el correo"))
         if futuros:
-            self._seccion(f"Próximos días ({len(futuros)})")
-            for r in futuros[:20]:
-                self._item_check(f"[{NOMBRE_PRIORIDAD[r.prioridad]}]  {r.titulo}   · {_fecha_txt(r)}",
-                                 COLOR_PRIORIDAD[r.prioridad], False, r.id, ROL_REC)
+            secciones.append(("Próximos días", [self._fila_rec(r) for r in futuros[:20]], ""))
         if hechos or atendidos_hoy:
-            self._seccion("Completado hoy")
-            for r in hechos:
-                self._item_check(r.titulo, "#888", True, r.id, ROL_REC)
-            for c in atendidos_hoy[:15]:
-                self._item_check(f"✉ {c.asunto}", "#888", True, c.id, ROL_CORREO)
-        self._construyendo = False
+            filas = [self._fila_rec(r, True) for r in hechos]
+            filas += [{"tipo": "correo", "id": c.id, "titulo": c.asunto, "detalle": c.remitente, "prio": c.prioridad,
+                       "hecho": True, "completado": True} for c in atendidos_hoy[:15]]
+            secciones.append(("Completado hoy", filas, ""))
+        self.lista_hoy.poner(secciones)
+        n_pend = len(pend) + len(correos)
+        if self._claves and "hoy" in self._claves:
+            self.lateral.poner_insignia(self._claves.index("hoy"), str(n_pend) if n_pend else "")
+        if "correos" in self._claves:
+            self.lateral.poner_insignia(self._claves.index("correos"), str(len(correos)) if correos else "")
+
+    def _marcado_hoy(self, d: dict, hecho: bool, punto):
+        objeto = self._rec(d["id"]) if d["tipo"] == "rec" else self._correo(d["id"])
+        if objeto is None:
+            return
+        accion = self.n.completar if d["tipo"] == "rec" else self.n.atender_correo
+        h = self.n.historial
+        antes = h.logros() >= h.meta
+        accion(objeto, hecho)
+        if hecho:
+            pt = punto.toPoint() if hasattr(punto, "toPoint") else punto
+            flotar_texto(self, "+1 a la meta", self.lista_hoy.viewport().mapTo(self, pt) + QPoint(-110, 0))
+            meta = not antes and h.logros() >= h.meta
+            self.aviso.mostrar("¡Meta de hoy cumplida! 🎉" if meta else f"«{d['titulo'][:48]}» listo",
+                               lambda: accion(objeto, False))
+        self.refrescar_hoy()
 
     def _varias_cuentas(self) -> bool:
         return len({c.cuenta for c in self.n.correos if c.cuenta}) > 1
@@ -389,27 +685,13 @@ class Panel(QWidget):
     def _correo(self, cid) -> Correo | None:
         return next((c for c in self.n.correos if c.id == cid), None)
 
-    def _check_cambio(self, it: QListWidgetItem):
-        if self._construyendo:
-            return
-        hecho = it.checkState() == Qt.Checked
-        self._estilo_tachado(it, hecho, "#16301F")
-        if it.data(ROL_REC):
-            r = self._rec(it.data(ROL_REC))
-            if r:
-                self.n.completar(r, hecho)
-        elif it.data(ROL_CORREO):
-            c = self._correo(it.data(ROL_CORREO))
-            if c:
-                self.n.atender_correo(c, hecho)
-
-    def _abrir_item_hoy(self, it):
-        if it.data(ROL_CORREO):
-            c = self._correo(it.data(ROL_CORREO))
+    def _abrir_item_hoy(self, d: dict):
+        if d.get("tipo") == "correo":
+            c = self._correo(d["id"])
             if c:
                 self.n.abrir_correo(c)
-        elif it.data(ROL_REC):
-            r = self._rec(it.data(ROL_REC))
+        elif d.get("tipo") == "rec":
+            r = self._rec(d["id"])
             if r:
                 QMessageBox.information(self, r.titulo, self._detalle(r))
 
@@ -430,7 +712,8 @@ class Panel(QWidget):
         self.c_ver.setCurrentIndex(max(0, self.c_ver.findData(self.n.cfg.ver_correos)))
         self.c_ver.currentIndexChanged.connect(self._cambiar_ver)
         self.c_orden_correos = self._combo_orden()
-        self.e_filtro = QLineEdit(placeholderText="🔎 Filtrar por asunto o remitente…")
+        self.e_filtro = QLineEdit(placeholderText="Filtrar por asunto o remitente…")
+        self.e_filtro.addAction(icono_svg("buscar", "#6B8A78", 16), QLineEdit.LeadingPosition)
         self.e_filtro.setClearButtonEnabled(True)
         from PySide6.QtCore import QTimer
         self._t_filtro = QTimer(self, singleShot=True, interval=220, timeout=self.refrescar_correos)
@@ -448,25 +731,28 @@ class Panel(QWidget):
         self.t_correos.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.t_correos.verticalHeader().hide()
         self.t_correos.setAlternatingRowColors(True)
+        self.t_correos.setShowGrid(False)
+        self.t_correos.verticalHeader().setDefaultSectionSize(34)
         self.t_correos.doubleClicked.connect(lambda *_: self._correo_sel() and
                                              self.n.abrir_correo(self._correo_sel()))
         v.addWidget(self.t_correos)
-        b_act = _boton("↻ Revisar ahora")
-        b_rec = _boton("⏰ Recordármelo en…", False)
-        b_ok = _boton("✔ Marcar atendido")
-        b_abrir = _boton("Abrir")
-        b_excel = _boton("📊 Exportar a Excel")
+        b_act = _boton_ic("Revisar", "refrescar", tip="Volver a leer los buzones ahora")
+        b_rec = _boton_ic("Recordármelo", "recordatorio", False)
+        b_ok = _boton_ic("Atendido", "check")
+        b_abrir = _boton_ic("Abrir", "abrir")
+        b_excel = _boton_ic("Excel", "avance")
         b_excel.setToolTip("Exporta exactamente lo que ves: con el filtro, el «Mostrar» y el orden actuales")
         b_excel.clicked.connect(self._exportar_excel)
-        b_diag = _boton("🩺 ¿Falta un correo?")
+        b_diag = _boton_ic("¿Falta uno?", "buscar")
         b_diag.setToolTip("Muestra qué carpetas leí y desde qué fecha")
         b_diag.clicked.connect(self._diagnostico_correo)
         b_act.clicked.connect(self.n.revisar_correo)
         b_rec.clicked.connect(self._recordar_correo)
         b_ok.clicked.connect(lambda: self._correo_sel() and self.n.atender_correo(self._correo_sel()))
         b_abrir.clicked.connect(lambda: self._correo_sel() and self.n.abrir_correo(self._correo_sel()))
-        self.l_correo_est = QLabel(objectName="sub")
-        v.addWidget(_fila(b_act, b_rec, b_ok, b_abrir, b_excel, b_diag, "stretch", self.l_correo_est))
+        self.l_correo_est = QLabel(objectName="sub", wordWrap=True)
+        v.addWidget(_fila(b_act, b_rec, b_ok, b_abrir, "stretch", b_excel, b_diag))
+        v.addWidget(self.l_correo_est)
         return w
 
     def _correo_sel(self) -> Correo | None:
@@ -514,7 +800,7 @@ class Panel(QWidget):
         v = QVBoxLayout(w)
         self.tb_resumen = QTextBrowser()
         v.addWidget(self.tb_resumen)
-        b = _boton("↻ Generar resumen ahora")
+        b = _boton_ic("Generar resumen ahora", "refrescar")
         b.clicked.connect(self.n.revisar_correo)
         v.addWidget(_fila(b, "stretch"))
         self.refrescar_resumen()
@@ -591,11 +877,13 @@ class Panel(QWidget):
         self.t_recs.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.t_recs.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.t_recs.verticalHeader().hide()
+        self.t_recs.setShowGrid(False)
+        self.t_recs.verticalHeader().setDefaultSectionSize(34)
         self.t_recs.doubleClicked.connect(lambda *_: self._rec_sel() and
                                           QMessageBox.information(self, "Detalle", self._detalle(self._rec_sel())))
         v.addWidget(self.t_recs)
-        b1, b2, b3 = _boton("✔ Hecho / reabrir"), _boton("⏸ Posponer 10 min"), _boton("🗑 Eliminar")
-        b4 = _boton("📅 Agregar a Google")
+        b1, b2, b3 = _boton_ic("Hecho / reabrir", "check"), _boton_ic("Posponer 10 min", "recordatorio"), _boton_ic("Eliminar", "cerrar")
+        b4 = _boton_ic("Agregar a Google", "agenda")
         b4.setVisible(self.n.cfg.puede("google"))
         b4.clicked.connect(lambda: self._rec_sel() and self.n.abrir_en_google([self._rec_sel()]))
         b1.clicked.connect(lambda: self._rec_sel() and self.n.completar(self._rec_sel(), self._rec_sel().pendiente))
@@ -666,10 +954,10 @@ class Panel(QWidget):
         self.t_equipo.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.t_equipo.verticalHeader().hide()
         dv.addWidget(self.t_equipo)
-        b_re = _boton("↪ Reasignar a…", False)
-        b_nuevo = _boton("+ Nueva tarea para este usuario")
-        b_mio = _boton("↪ Reasignar uno mío a este usuario")
-        b_act = _boton("↻")
+        b_re = _boton_ic("Reasignar a…", "abrir", False)
+        b_nuevo = _boton_ic("Nueva tarea para este usuario", "mas")
+        b_mio = _boton_ic("Reasignar uno mío a este usuario", "equipo")
+        b_act = _boton_ic("", "refrescar", tip="Actualizar")
         b_re.clicked.connect(self._reasignar)
         b_nuevo.clicked.connect(self._tarea_para)
         b_mio.clicked.connect(self._reasignar_mio)
@@ -796,7 +1084,7 @@ class Panel(QWidget):
         self.ajustes_cambiados(cfg)
         QMessageBox.information(self, "Agente Enaap", "Configuración guardada.")
         self._construir_tabs()
-        self.tabs.setCurrentIndex(self.tabs.count() - 1)
+        self.ir_a("ajustes")
 
     def ajustes_cambiados(self, cfg):     # lo reemplaza la app
         pass

@@ -81,6 +81,17 @@ class App:
         self._ultimo_error = ""
         self._espera_google = None
 
+        from .atajos import AtajosGlobales
+        from .ui.paleta import Paleta
+        self.paleta = Paleta(self)
+        self.panel.pedir_paleta.connect(self.abrir_paleta)
+        self.barra = None
+        self.atajos = AtajosGlobales()
+        self.atajos.activado.connect(lambda _origen: self.abrir_paleta())
+        self.atajos.iniciar()
+        from PySide6.QtGui import QKeySequence, QShortcut
+        QShortcut(QKeySequence("Ctrl+K"), self.overlay, activated=self.abrir_paleta)
+
         self._bandeja()
         self._conectar()
         self.overlay.posicion_inicial(self.cfg.posicion)
@@ -109,6 +120,7 @@ class App:
         self.menu = QMenu()
         self.menu.setStyleSheet(QSS)
         acciones = [("Abrir panel", self.abrir_panel),
+                    ("Buscar o crear…  (Ctrl+Alt+K)", self.abrir_paleta),
                     ("Nuevo recordatorio…", lambda: self.abrir_panel("⏰")),
                     ("Mostrar / ocultar a Enaap", self._alternar_avatar),
                     ("Traer a Enaap aquí", self._traer_avatar),
@@ -142,6 +154,7 @@ class App:
         n.error.connect(self._error)
         ov.abrir_panel.connect(self.abrir_panel)
         ov.pedir_menu.connect(lambda p: self.menu.exec(p))
+        ov.pedir_barra.connect(self.mostrar_barra)
         ov.interaccion.connect(self._interaccion)
         ov.globo.accion.connect(self._accion_globo)
         self.qapp.aboutToQuit.connect(self._guardar_posicion)
@@ -289,10 +302,35 @@ class App:
         if pestaña:
             for i in range(self.panel.tabs.count()):
                 if self.panel.tabs.tabText(i).startswith(pestaña):
-                    self.panel.tabs.setCurrentIndex(i)
+                    self.panel.lateral.elegir(i)
         self.panel.showNormal()
         self.panel.raise_()
         self.panel.activateWindow()
+
+    def abrir_paleta(self):
+        self.paleta.alternar()
+
+    def nueva_reunion(self):
+        self.abrir_panel("📅")
+        self.panel.agenda_personal._nueva()
+
+    def mostrar_barra(self):
+        if self.barra is None:
+            from .ui.barra_enaap import BarraEnaap
+            acciones = [("Recordatorio", "recordatorio", lambda: self.abrir_panel("⏰"), ""),
+                        ("Reunión", "reunion", self.nueva_reunion, "#3E7CB1"),
+                        ("Buscar", "buscar", self.abrir_paleta, ""),
+                        ("Hoy", "hoy", lambda: self.abrir_panel("✔"), ""),
+                        ("Agenda", "agenda", lambda: self.abrir_panel("📅"), "#3E7CB1"),
+                        ("Avance", "avance", lambda: self.abrir_panel("📊"), "#C6821E")]
+            if self.cfg.puede("correo"):
+                acciones.append(("Correo", "refrescar", self.n.revisar_correo, ""))
+            acciones.append(("Ocultar", "ocultar", self._alternar_avatar, "#6B8A78"))
+            self.barra = BarraEnaap(acciones)
+        if self.barra.isVisible():
+            self.barra.hide()
+        else:
+            self.barra.mostrar_junto_a(self.overlay.frameGeometry())
 
     def _alternar_avatar(self):
         self.overlay.setVisible(not self.overlay.isVisible())
@@ -304,6 +342,7 @@ class App:
 
     def _ajustes_cambiados(self, cfg):
         self.cfg = cfg
+        self.barra = None                       # se rehace con las opciones del nuevo perfil
         self._aplicar_roles_fijados()
         self.overlay.cambiar_tam(cfg.tam_avatar)
         self.n.t_correo.stop()
@@ -319,6 +358,7 @@ class App:
 
     def salir(self):
         self._guardar_posicion()
+        self.atajos.detener()
         self.n.detener()
         self.tray.hide()
         self.qapp.quit()

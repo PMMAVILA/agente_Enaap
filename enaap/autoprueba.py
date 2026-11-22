@@ -72,6 +72,16 @@ def main(argv: list[str]) -> int:
             }
             resultado["ok"] = (len(c1) >= 1000 and len(c2) == len(c1) and resultado["subcarpeta"]
                                and resultado["tildes"] and t2 < 5 and resultado["peor_traba_ms"] < 250)
+        if sys.platform == "win32":          # atajos globales Ctrl+K (escritorio) y Ctrl+Alt+K
+            import time
+            from .atajos import AtajosGlobales
+            a = AtajosGlobales()
+            a.iniciar()
+            time.sleep(0.6)
+            resultado["atajo_escritorio"] = a.ok_gancho
+            resultado["atajo_global"] = a.ok_global
+            a.detener()
+            resultado["ok"] = resultado["ok"] and a.ok_gancho
     except Exception as e:
         resultado = {"ok": False, "error": f"{type(e).__name__}: {e}"}
     finally:

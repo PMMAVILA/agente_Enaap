@@ -44,6 +44,7 @@ FRASES_LANZAR = ["¡Aaaaah!", "¡Vuelooo!", "¡Cuidadoooo!"]
 class Overlay(QWidget):
     abrir_panel = Signal()
     pedir_menu = Signal(QPoint)
+    pedir_barra = Signal()            # Ctrl+clic: barra rapida de opciones
     interaccion = Signal(str)
 
     def __init__(self, tam: int = 150):
@@ -166,6 +167,9 @@ class Overlay(QWidget):
     # ------------------------------------------------------------------ eventos mouse
     def mousePressEvent(self, e):
         self._despertar()
+        if e.button() == Qt.LeftButton and e.modifiers() & Qt.ControlModifier:
+            self.pedir_barra.emit()
+            return
         if e.button() == Qt.LeftButton:
             self._presionado = True
             self._volando = False

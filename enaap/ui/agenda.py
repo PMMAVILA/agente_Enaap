@@ -41,6 +41,13 @@ def _boton(t, sec=True):
     return b
 
 
+def _boton_ic(texto, ic, sec=True):
+    from .iconos import icono
+    b = _boton(f" {texto}", sec)
+    b.setIcon(icono(ic, "#12704A" if sec else "#FFFFFF", 16))
+    return b
+
+
 def _a_date(q: QDate) -> date:
     return date(q.year(), q.month(), q.day())
 
@@ -130,8 +137,8 @@ class MiAgenda(QWidget):
         self.c_vista = QComboBox()
         self.c_vista.addItem("Vista: día", "dia")
         self.c_vista.addItem("Vista: semana", "semana")
-        self.b_nueva = _boton("+ Nueva reunión / sesión", False)
-        self.b_google = _boton("↻ Actualizar calendarios")
+        self.b_nueva = _boton_ic("Nueva reunión / sesión", "mas", False)
+        self.b_google = _boton_ic("Actualizar calendarios", "refrescar")
         self.l_estado = QLabel(objectName="sub")
         for w in (self.b_hoy, self.c_vista, self.b_nueva, self.b_google):
             barra.addWidget(w)
@@ -175,10 +182,10 @@ class MiAgenda(QWidget):
         self.lista.itemDoubleClicked.connect(self._abrir)
         dv.addWidget(self.lista)
         fila = QHBoxLayout()
-        self.b_hecho = _boton("✔ Hecho / reabrir")
+        self.b_hecho = _boton_ic("Hecho / reabrir", "check")
         self.b_abrir = _boton("Ver detalle")
-        self.b_gcal = _boton("📅 Agregar a Google")
-        self.b_tb = _boton("🐦 Enviar a Thunderbird")
+        self.b_gcal = _boton_ic("Agregar a Google", "agenda")
+        self.b_tb = _boton_ic("Enviar a Thunderbird", "correo")
         self.b_tb.setVisible(bool(nucleo.perfiles_thunderbird()))
         self.b_tb.clicked.connect(self._a_thunderbird)
         for b in (self.b_hecho, self.b_abrir, self.b_gcal, self.b_tb):

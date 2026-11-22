@@ -38,7 +38,22 @@ Ctrl + rueda del mouse o desde Configuración.
 | Pasar el mouse de lado a lado sobre él | Caricia: ojos ^ ^ y corazones |
 | Clic derecho | Golpe: se marea. Con 3 golpes seguidos se enoja |
 | Doble clic | Abre el panel |
+| **Ctrl + clic izquierdo** | Barra rápida: recordatorio, reunión, buscar, Hoy, agenda, avance, correo, ocultar |
 | Clic central o Ctrl + clic derecho | Menú |
+
+## Buscar o crear con Ctrl+K
+
+Una ventana flotante para ir a cualquier opción, encontrar un pendiente, una reunión o un
+correo, o **crear algo escribiéndolo como lo dirías**: «Llamar a Juan mañana 10am»,
+«Reunión con TI el jueves 15:30», «Enviar informe en 2 horas urgente».
+
+| Dónde estás | Atajo |
+|---|---|
+| En el escritorio o la barra de tareas | **Ctrl + K** |
+| En cualquier ventana de Enaap | **Ctrl + K** |
+| En cualquier otro programa | **Ctrl + Alt + K** (Ctrl+K se deja a Word, Outlook o el navegador) |
+
+También desde el buscador del panel, la barra rápida del avatar o el menú de la bandeja.
 
 **Ánimo.** Cambia según la cantidad de pendientes, su criticidad y cuántos están vencidos:
 - *feliz*: no hay nada pendiente
