@@ -525,47 +525,71 @@ def _contorno(d, pts, relleno, g, grosor=0.035, suave: int = 3):
 
 
 def capucha_dino(g: G):
-    """Kigurumi de dinosaurio amarillo-naranja: cabeza con ojos verdes, hilera de dientes y garras."""
+    """Kigurumi de dinosaurio amarillo en 3/4: hocico largo hacia la derecha con la boca abierta,
+    dientes blancos, un ojo grande verde de mirada decidida y bracitos con garras."""
     cx, cy, rx, ry, R, top = g.cx, g.cy, g.rx, g.ry, g.R, g.tope
-    amar, sombra = (250, 178, 40), (226, 140, 30)
+    amar, sombra, claro = (250, 186, 40), (226, 140, 28), (255, 214, 110)
+    rosa, rosa2 = (214, 70, 96), (176, 40, 70)
+    d = g.d
+    # bracitos con garras (detras del cuerpo de la capucha)
+    for s in (-1, 1):
+        x, y = cx + s * rx * 1.05, cy + ry * 0.5
+        _contorno(d, [(x - R * 0.24, y - R * 0.18), (x + R * 0.24, y - R * 0.2), (x + R * 0.26, y + R * 0.16),
+                      (x - R * 0.22, y + R * 0.2)], amar, g, 0.03)
+        for k in range(3):
+            bx = x + (k - 1) * R * 0.12
+            _contorno(d, [(bx - R * 0.05, y + R * 0.14), (bx + R * 0.05, y + R * 0.14), (bx + s * R * 0.03, y + R * 0.34)],
+                      (238, 240, 245), g, 0.018, 1)
+    # cabeza (capucha) con hueco para la cara
     c, dc = _capa(g)
-    # cabeza del dino: domo sobre Enaap con hocico ancho
-    caja = [cx - rx * 1.16, top - R * 0.55, cx + rx * 1.16, cy + ry * 0.55]
-    dc.ellipse(caja, fill=amar + (255,), outline=LINEA + (255,), width=g.w(0.04))
-    dc.chord([cx - rx * 0.9, top - R * 0.48, cx + rx * 0.9, top + R * 0.6], 200, 340, fill=(255, 204, 96, 255))  # brillo
-    hueco = [cx - rx * 0.88, cy - ry * 0.55, cx + rx * 0.88, cy + ry * 1.0]
+    cabeza = suavizar([(cx - rx * 1.12, cy + ry * 0.45), (cx - rx * 1.15, top + R * 0.1), (cx - rx * 0.75, top - R * 0.5),
+                       (cx, top - R * 0.62), (cx + rx * 0.7, top - R * 0.5), (cx + rx * 1.12, top + R * 0.1),
+                       (cx + rx * 1.1, cy + ry * 0.45)], 3)
+    dc.polygon(cabeza, fill=amar + (255,))
+    dc.line(cabeza + cabeza[:1], fill=LINEA + (255,), width=g.w(0.04), joint="curve")
+    dc.polygon(suavizar([(cx - rx * 0.75, top - R * 0.35), (cx - rx * 0.1, top - R * 0.5), (cx + rx * 0.3, top - R * 0.38),
+                         (cx - rx * 0.3, top - R * 0.15)], 3), fill=claro + (255,))          # brillo
+    hueco = [cx - rx * 0.86, cy - ry * 0.5, cx + rx * 0.86, cy + ry * 1.0]
     dc.ellipse(hueco, fill=(0, 0, 0, 0))
     _poner(g, c)
     d = g.d
     d.arc(hueco, 180, 360, fill=LINEA, width=g.w(0.035))
-    # boca roja por dentro del borde y dientes blancos
-    d.arc([hueco[0] - R * 0.05, hueco[1] - R * 0.05, hueco[2] + R * 0.05, hueco[3]], 192, 348,
-          fill=(200, 60, 80), width=g.w(0.08))
-    for k in range(9):
-        a = math.pi * (1.08 + 0.84 * k / 8)
-        x, y = cx + math.cos(a) * rx * 0.88, (cy + ry * 0.22) + math.sin(a) * ry * 0.77
-        nx, ny = -math.cos(a), -math.sin(a)
-        _contorno(d, [(x - ny * R * 0.07, y + nx * R * 0.07), (x + ny * R * 0.07, y - nx * R * 0.07),
-                      (x + nx * R * 0.17, y + ny * R * 0.17)], (250, 250, 245), g, 0.02, 1)
-    # ojos del dino arriba (verdes, grandes, con brillo)
-    for s in (-1, 1):
-        x, y = cx + s * rx * 0.42, top - R * 0.12
-        d.ellipse([x - R * 0.2, y - R * 0.17, x + R * 0.2, y + R * 0.17], fill=(255, 255, 255), outline=LINEA,
-                  width=g.w(0.03))
-        _circ(d, x + s * R * 0.03, y + R * 0.02, R * 0.12, fill=(40, 170, 90))
-        _circ(d, x + s * R * 0.03, y + R * 0.02, R * 0.055, fill=LINEA)
-        _circ(d, x - R * 0.02, y - R * 0.04, R * 0.035, fill=(255, 255, 255))
-    # narinas
-    for s in (-1, 1):
-        _circ(d, cx + s * R * 0.13, top - R * 0.4, R * 0.03, fill=sombra)
-    # bracitos con garras plateadas
-    for s in (-1, 1):
-        x, y = cx + s * rx * 1.08, cy + ry * 0.55
-        d.ellipse([x - R * 0.22, y - R * 0.16, x + R * 0.22, y + R * 0.18], fill=amar, outline=LINEA, width=g.w(0.03))
-        for k in range(3):
-            bx = x + s * R * 0.1 + (k - 1) * R * 0.1
-            _contorno(d, [(bx - R * 0.045, y + R * 0.12), (bx + R * 0.045, y + R * 0.12), (bx, y + R * 0.3)],
-                      (225, 228, 236), g, 0.018, 1)
+    # boca abierta: interior rosado bajo el hocico
+    boca = suavizar([(cx + rx * 0.15, top + R * 0.18), (cx + rx * 1.55, top + R * 0.12), (cx + rx * 1.35, top + R * 0.62),
+                     (cx + rx * 0.7, top + R * 0.72), (cx + rx * 0.25, top + R * 0.45)], 3)
+    d.polygon(boca, fill=rosa)
+    d.polygon(suavizar([(cx + rx * 0.45, top + R * 0.45), (cx + rx * 1.2, top + R * 0.4), (cx + rx * 0.9, top + R * 0.62)],
+                       2), fill=rosa2)                                                        # lengua
+    d.line(boca + boca[:1], fill=LINEA, width=g.w(0.035), joint="curve")
+    # mandibula de abajo (labio amarillo) con dientes hacia arriba
+    mand = suavizar([(cx + rx * 0.3, top + R * 0.6), (cx + rx * 0.85, top + R * 0.78), (cx + rx * 1.42, top + R * 0.55),
+                     (cx + rx * 1.38, top + R * 0.7), (cx + rx * 0.85, top + R * 0.95), (cx + rx * 0.25, top + R * 0.72)], 2)
+    _contorno(d, mand, amar, g, 0.03, 0)
+    for k in range(3):
+        x = cx + rx * (0.65 + 0.28 * k)
+        y = top + R * (0.76 - 0.06 * k)
+        _contorno(d, [(x - R * 0.06, y), (x + R * 0.06, y - R * 0.02), (x + R * 0.01, y - R * 0.17)], (250, 250, 248), g,
+                  0.018, 1)
+    # hocico de arriba, largo hacia la derecha, con dientes hacia abajo
+    hocico = suavizar([(cx - rx * 0.15, top - R * 0.48), (cx + rx * 0.8, top - R * 0.42), (cx + rx * 1.5, top - R * 0.2),
+                       (cx + rx * 1.68, top + R * 0.08), (cx + rx * 1.45, top + R * 0.22), (cx + rx * 0.7, top + R * 0.25),
+                       (cx + rx * 0.1, top + R * 0.3)], 3)
+    _contorno(d, hocico, amar, g, 0.04, 0)
+    d.arc([cx + rx * 0.4, top - R * 0.35, cx + rx * 1.5, top + R * 0.2], 300, 350, fill=sombra, width=g.w(0.03))
+    for k in range(4):
+        x = cx + rx * (0.45 + 0.27 * k)
+        y = top + R * (0.25 - 0.02 * k)
+        _contorno(d, [(x - R * 0.065, y - R * 0.02), (x + R * 0.065, y), (x, y + R * 0.18)], (250, 250, 248), g, 0.018, 1)
+    _circ(d, cx + rx * 1.42, top - R * 0.12, R * 0.04, fill=LINEA)                           # narina
+    # ojo grande verde con ceja decidida (y el otro asomando en perspectiva)
+    for x, y, esc in ((cx + rx * 0.25, top - R * 0.12, 1.0), (cx - rx * 0.55, top - R * 0.08, 0.7)):
+        w, h = R * 0.21 * esc, R * 0.25 * esc
+        d.ellipse([x - w, y - h, x + w, y + h], fill=(255, 255, 255), outline=LINEA, width=g.w(0.03))
+        _circ(d, x + w * 0.2, y + h * 0.1, w * 0.78, fill=(36, 168, 84))
+        _circ(d, x + w * 0.2, y + h * 0.1, w * 0.5, fill=(20, 110, 54))
+        _circ(d, x + w * 0.24, y + h * 0.12, w * 0.3, fill=LINEA)
+        _circ(d, x - w * 0.12, y - h * 0.25, w * 0.22, fill=(255, 255, 255))
+        d.line([(x - w * 1.15, y - h * 0.55), (x + w * 1.1, y - h * 1.05)], fill=LINEA, width=g.w(0.06 * esc))  # ceja
 
 
 def capucha_lobo(g: G):
