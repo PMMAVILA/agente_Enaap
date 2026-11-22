@@ -58,7 +58,7 @@ En **Automático** Enaap se viste solo según la fecha:
 | Días de pago y el día siguiente (15 y fin de mes por defecto) | Recién pagado |
 | De 22:00 a 6:00 | Pijamada |
 
-También a mano: Estudioso (anteojos, lápiz y corbatín), estilo anime y el módulo incluido «Mis creaciones» (Agumon, Gabumon, WarGreymon, Aura Dragon Ball, Goku Base y Goku SSJ Blue).
+También a mano: Estudioso (anteojos, lápiz y corbatín), estilo anime y los módulos incluidos con los diseños del equipo: «Digimon y Dragon Ball» (6), «Pokémon» (11) y «One Piece» (10).
 
 ### Módulos de disfraces (sin recompilar)
 
@@ -89,6 +89,9 @@ como PNG transparente y editas `modulo.json`:
 El disfraz sigue a Enaap cuando salta, se aplasta o se mueve. `fechas` (MM-DD) hace que el modo
 automático lo use esos días. Por seguridad un módulo solo trae JSON y PNG: no ejecuta código.
 Usa dibujos propios o con permiso de su autor.
+
+¿Tienes una lámina con varios Enaaps disfrazados (como las del equipo)? `herramientas/extraer_disfraces.py`
+recorta cada disfraz, quita el cuerpo, los ojos y los audífonos, y lo alinea con la plantilla.
 
 ## Buscar o crear con Ctrl+K
 

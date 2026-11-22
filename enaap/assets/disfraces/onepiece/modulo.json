@@ -1,0 +1,68 @@
+{
+  "nombre": "One Piece",
+  "autor": "Equipo Enaap",
+  "disfraces": [
+    {
+      "clave": "monkey_d_luffy",
+      "nombre": "Monkey D. Luffy",
+      "grupo": "One Piece",
+      "delante": "monkey_d_luffy.png"
+    },
+    {
+      "clave": "roronoa_zoro",
+      "nombre": "Roronoa Zoro",
+      "grupo": "One Piece",
+      "delante": "roronoa_zoro.png"
+    },
+    {
+      "clave": "nami",
+      "nombre": "Nami",
+      "grupo": "One Piece",
+      "delante": "nami.png"
+    },
+    {
+      "clave": "sanji",
+      "nombre": "Sanji",
+      "grupo": "One Piece",
+      "delante": "sanji.png"
+    },
+    {
+      "clave": "tony_tony_chopper",
+      "nombre": "Tony Tony Chopper",
+      "grupo": "One Piece",
+      "delante": "tony_tony_chopper.png"
+    },
+    {
+      "clave": "nico_robin",
+      "nombre": "Nico Robin",
+      "grupo": "One Piece",
+      "delante": "nico_robin.png"
+    },
+    {
+      "clave": "franky",
+      "nombre": "Franky",
+      "grupo": "One Piece",
+      "delante": "franky.png"
+    },
+    {
+      "clave": "brook",
+      "nombre": "Brook",
+      "grupo": "One Piece",
+      "delante": "brook.png"
+    },
+    {
+      "clave": "jinbe",
+      "nombre": "Jinbe",
+      "grupo": "One Piece",
+      "delante": "jinbe.png",
+      "color_cuerpo": "#A8CDEE",
+      "mezcla_color": 0.75
+    },
+    {
+      "clave": "portgas_d_ace",
+      "nombre": "Portgas D. Ace",
+      "grupo": "One Piece",
+      "delante": "portgas_d_ace.png"
+    }
+  ]
+}

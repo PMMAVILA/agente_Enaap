@@ -91,3 +91,16 @@ def test_creaciones_incluidas(tmp_path, monkeypatch):
             assert r.frame().size == (150, 150)
     finally:
         M.aplicar({}, {})
+
+
+def test_pokemon_y_one_piece_incluidos(tmp_path, monkeypatch):
+    monkeypatch.setattr(M, "carpeta_local", lambda: tmp_path)
+    M.recargar(_cfg(tmp_path))
+    try:
+        assert len(temas.MODULOS_EXTRA["incluido:pokemon"]["disfraces"]) == 11
+        assert len(temas.MODULOS_EXTRA["incluido:onepiece"]["disfraces"]) == 10
+        assert temas.obtener("incluido:onepiece/jinbe").color is not None      # piel azul
+        cfg = _cfg(tmp_path, modulos_inactivos=["incluido:pokemon"])
+        assert not [t for t in temas.disponibles(cfg) if t.modulo == "incluido:pokemon"]
+    finally:
+        M.aplicar({}, {})
