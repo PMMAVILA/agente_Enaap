@@ -29,7 +29,10 @@ def clase_ventana_activa() -> str:
     if sys.platform != "win32":
         return ""
     import ctypes
+    from ctypes import wintypes
     u = ctypes.windll.user32
+    u.GetForegroundWindow.restype = wintypes.HWND
+    u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     hwnd = u.GetForegroundWindow()
     buf = ctypes.create_unicode_buffer(256)
     u.GetClassNameW(hwnd, buf, 256)
@@ -83,6 +86,8 @@ class AtajosGlobales(QObject):
         u.SetWindowsHookExW.argtypes = [ctypes.c_int, PROC, wintypes.HINSTANCE, wintypes.DWORD]
         u.SetWindowsHookExW.restype = wintypes.HHOOK
         u.GetKeyState.restype = ctypes.c_short
+        k32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        k32.GetModuleHandleW.restype = wintypes.HMODULE         # 64 bits: sin esto el handle se recorta
 
         def pulsada(vk):
             return bool(u.GetKeyState(vk) & 0x8000)
@@ -102,7 +107,11 @@ class AtajosGlobales(QObject):
 
         self._proc = PROC(gancho)                     # referencia viva: si se libera, Windows se cuelga
         h = u.SetWindowsHookExW(13, self._proc, k32.GetModuleHandleW(None), 0)   # WH_KEYBOARD_LL
+        if not h:                                   # algunos Windows piden hMod nulo para ganchos LL
+            h = u.SetWindowsHookExW(13, self._proc, None, 0)
         self.ok_gancho = bool(h)
+        if not h:
+            log.warning("No pude instalar el gancho de teclado (error %s)", k32.GetLastError())
         self.ok_global = bool(u.RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_K))
         if not self.ok_global:
             log.info("Ctrl+Alt+K ya lo usa otro programa")
