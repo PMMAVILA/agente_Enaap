@@ -499,23 +499,42 @@ def gorra_entrenador(g: G):
 LINEA = (34, 30, 40)
 
 
+def _angulo(a, v, b) -> float:
+    ux, uy, wx, wy = a[0] - v[0], a[1] - v[1], b[0] - v[0], b[1] - v[1]
+    n = math.hypot(ux, uy) * math.hypot(wx, wy)
+    if n == 0:
+        return 180.0
+    return math.degrees(math.acos(max(-1.0, min(1.0, (ux * wx + uy * wy) / n))))
+
+
+PUNTA_GRADOS = 75     # esquinas mas cerradas que esto son PUNTAS: se quedan afiladas
+
+
 def suavizar(pts, veces: int = 3, cerrado: bool = True):
-    """Chaikin: redondea las esquinas de un poligono (los disfraces se ven blanditos, no cubicos)."""
+    """Redondea las esquinas abiertas (curvas suaves) y deja afiladas las puntas
+    (picos de cabello, dientes, garras, cuernos, orejas)."""
     pts = [tuple(p) for p in pts]
+    n = len(pts)
+    if n < 3:
+        return pts
+    marcados = []
+    for i, v in enumerate(pts):
+        if not cerrado and i in (0, n - 1):
+            marcados.append((v, True))
+            continue
+        marcados.append((v, _angulo(pts[i - 1], v, pts[(i + 1) % n]) < PUNTA_GRADOS))
     for _ in range(veces):
         nuevo = []
-        n = len(pts)
-        tramos = range(n) if cerrado else range(n - 1)
-        if not cerrado:
-            nuevo.append(pts[0])
-        for i in tramos:
-            a, b = pts[i], pts[(i + 1) % n]
-            nuevo.append((a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25))
-            nuevo.append((a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75))
-        if not cerrado:
-            nuevo.append(pts[-1])
-        pts = nuevo
-    return pts
+        m = len(marcados)
+        for i, (v, afilado) in enumerate(marcados):
+            if afilado:
+                nuevo.append((v, True))
+                continue
+            a, b = marcados[i - 1][0], marcados[(i + 1) % m][0]
+            nuevo.append(((v[0] * 0.75 + a[0] * 0.25, v[1] * 0.75 + a[1] * 0.25), False))
+            nuevo.append(((v[0] * 0.75 + b[0] * 0.25, v[1] * 0.75 + b[1] * 0.25), False))
+        marcados = nuevo
+    return [p for p, _ in marcados]
 
 
 def _contorno(d, pts, relleno, g, grosor=0.035, suave: int = 3):
