@@ -466,10 +466,11 @@ def orejas_electricas(g: G):
         mov = math.sin(g.t * 0.2 + s) * R * 0.05
         b1, b2 = (cx + s * rx * 0.2, top + R * 0.12), (cx + s * rx * 0.7, top + R * 0.3)
         p = (cx + s * rx * 1.05, top - R * 0.85 + mov)
-        d.polygon([b1, (cx + s * rx * 0.45, top - R * 0.3), p, (cx + s * rx * 0.95, top - R * 0.1), b2], fill=amar)
-        q = (p[0] - (p[0] - b1[0]) * 0.3, p[1] + (b1[1] - p[1]) * 0.3)
-        r_ = (p[0] - (p[0] - b2[0]) * 0.3, p[1] + (b2[1] - p[1]) * 0.3)
-        d.polygon([p, q, r_], fill=negro)
+        oreja = suavizar([b1, (cx + s * rx * 0.45, top - R * 0.3), p, (cx + s * rx * 0.95, top - R * 0.1), b2], 2)
+        d.polygon(oreja, fill=amar)
+        q = (p[0] - (p[0] - b1[0]) * 0.32, p[1] + (b1[1] - p[1]) * 0.32)
+        r_ = (p[0] - (p[0] - b2[0]) * 0.32, p[1] + (b2[1] - p[1]) * 0.32)
+        d.polygon(suavizar([p, q, r_], 2), fill=negro)
     # cachetes rojos y chispitas
     for s in (-1, 1):
         _circ(d, cx + s * rx * 0.66, cy + ry * 0.28, R * 0.13, fill=(232, 70, 60))
@@ -498,8 +499,29 @@ def gorra_entrenador(g: G):
 LINEA = (34, 30, 40)
 
 
-def _contorno(d, pts, relleno, g, grosor=0.035):
-    d.polygon(pts, fill=relleno, outline=LINEA, width=g.w(grosor))
+def suavizar(pts, veces: int = 3, cerrado: bool = True):
+    """Chaikin: redondea las esquinas de un poligono (los disfraces se ven blanditos, no cubicos)."""
+    pts = [tuple(p) for p in pts]
+    for _ in range(veces):
+        nuevo = []
+        n = len(pts)
+        tramos = range(n) if cerrado else range(n - 1)
+        if not cerrado:
+            nuevo.append(pts[0])
+        for i in tramos:
+            a, b = pts[i], pts[(i + 1) % n]
+            nuevo.append((a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25))
+            nuevo.append((a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75))
+        if not cerrado:
+            nuevo.append(pts[-1])
+        pts = nuevo
+    return pts
+
+
+def _contorno(d, pts, relleno, g, grosor=0.035, suave: int = 3):
+    pts = suavizar(pts, suave) if suave else pts
+    d.polygon(pts, fill=relleno)
+    d.line(pts + pts[:1], fill=LINEA, width=g.w(grosor), joint="curve")
 
 
 def capucha_dino(g: G):
@@ -524,7 +546,7 @@ def capucha_dino(g: G):
         x, y = cx + math.cos(a) * rx * 0.88, (cy + ry * 0.22) + math.sin(a) * ry * 0.77
         nx, ny = -math.cos(a), -math.sin(a)
         _contorno(d, [(x - ny * R * 0.07, y + nx * R * 0.07), (x + ny * R * 0.07, y - nx * R * 0.07),
-                      (x + nx * R * 0.17, y + ny * R * 0.17)], (250, 250, 245), g, 0.02)
+                      (x + nx * R * 0.17, y + ny * R * 0.17)], (250, 250, 245), g, 0.02, 1)
     # ojos del dino arriba (verdes, grandes, con brillo)
     for s in (-1, 1):
         x, y = cx + s * rx * 0.42, top - R * 0.12
@@ -543,7 +565,7 @@ def capucha_dino(g: G):
         for k in range(3):
             bx = x + s * R * 0.1 + (k - 1) * R * 0.1
             _contorno(d, [(bx - R * 0.045, y + R * 0.12), (bx + R * 0.045, y + R * 0.12), (bx, y + R * 0.3)],
-                      (225, 228, 236), g, 0.018)
+                      (225, 228, 236), g, 0.018, 1)
 
 
 def capucha_lobo(g: G):
@@ -565,8 +587,9 @@ def capucha_lobo(g: G):
         x, y = cx + fx * rx, top + fy * R
         ux, uy = math.cos(ang), math.sin(ang)
         largo = R * 0.32
-        dc.polygon([(x - ux * largo, y - uy * largo), (x + uy * R * 0.06, y - ux * R * 0.06),
-                    (x + ux * largo, y + uy * largo), (x - uy * R * 0.04, y + ux * R * 0.04)], fill=azul + (255,))
+        dc.polygon(suavizar([(x - ux * largo, y - uy * largo), (x + uy * R * 0.07, y - ux * R * 0.07),
+                             (x + ux * largo, y + uy * largo), (x - uy * R * 0.05, y + ux * R * 0.05)], 2),
+                   fill=azul + (255,))
     hueco = [cx - rx * 0.86, cy - ry * 0.55, cx + rx * 0.86, cy + ry * 0.98]
     dc.ellipse(hueco, fill=(0, 0, 0, 0))
     _poner(g, c)
@@ -628,7 +651,7 @@ def armadura_dorada(g: G):
         for k in range(3):
             bx = x + s * R * (0.02 + 0.13 * k)
             _contorno(d, [(bx - R * 0.05, y + R * 0.2), (bx + R * 0.05, y + R * 0.2),
-                          (bx + s * R * 0.05, y + R * 0.5)], plata, g, 0.02)
+                          (bx + s * R * 0.05, y + R * 0.5)], plata, g, 0.02, 1)
 
 
 def aura_ki(g: G, color=(255, 214, 60), centro=(255, 250, 215), borde=(255, 160, 30)):
@@ -685,7 +708,7 @@ def _cabello(g: G, col, luz, puntas, mechones):
     pts += [(cx + rx * 1.02, top + ry * 0.8), (cx + rx * 0.86, top + ry * 0.5),     # patillas
             (cx + rx * 0.7, linea_frente), (cx - rx * 0.7, linea_frente),
             (cx - rx * 0.86, top + ry * 0.5), (cx - rx * 1.02, top + ry * 0.8)]
-    _contorno(d, pts, col, g, 0.04)
+    _contorno(d, pts, col, g, 0.04, 2)
     for (fx, fy) in puntas[1:-1]:                        # brillos en cada pico
         bx, by = cx + fx * rx * 0.55, top + R * 0.1 + fy * R * 0.35
         d.line([(bx, by), (cx + fx * rx * 0.82, top + fy * R * 0.8)], fill=luz, width=g.w(0.045))
@@ -795,8 +818,8 @@ def estudioso(g: G):
     # corbatin a cuadros
     by = cy + ry * 0.78
     for s in (-1, 1):
-        d.polygon([(cx, by), (cx + s * R * 0.34, by - R * 0.17), (cx + s * R * 0.34, by + R * 0.17)],
-                  fill=(200, 40, 60), outline=marco, width=g.w(0.025))
+        _contorno(d, [(cx, by), (cx + s * R * 0.34, by - R * 0.19), (cx + s * R * 0.34, by + R * 0.19)],
+                  (200, 40, 60), g, 0.025, 2)
         d.line([(cx + s * R * 0.12, by - R * 0.08), (cx + s * R * 0.12, by + R * 0.08)], fill=(150, 20, 40),
                width=g.w(0.03))
         d.line([(cx + s * R * 0.24, by - R * 0.12), (cx + s * R * 0.24, by + R * 0.12)], fill=(150, 20, 40),
