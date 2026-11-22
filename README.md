@@ -58,7 +58,7 @@ En **Automático** Enaap se viste solo según la fecha:
 | Días de pago y el día siguiente (15 y fin de mes por defecto) | Recién pagado |
 | De 22:00 a 6:00 | Pijamada |
 
-También a mano: Estudioso (echado leyendo un libro) y los diseños propios de estilo anime.
+También a mano: Estudioso (anteojos, lápiz y corbatín) y los disfraces estilo anime.
 
 ### Módulos de disfraces (sin recompilar)
 

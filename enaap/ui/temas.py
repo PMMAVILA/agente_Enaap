@@ -495,130 +495,223 @@ def gorra_entrenador(g: G):
     _circ(d, cx, top - R * 0.17, R * 0.06, fill=rojo)
 
 
-def _capucha(g: G, col, col2, orejas: str, dientes: bool, rayas=None):
-    cx, cy, rx, ry, R, top = g.cx, g.cy, g.rx, g.ry, g.R, g.tope
-    c, dc = _capa(g)
-    caja = [cx - rx * 1.12, top - R * 0.22, cx + rx * 1.12, cy + ry * 1.0]
-    dc.ellipse(caja, fill=col + (255,))
-    # hueco de la cara (deja ver a Enaap)
-    hueco = [cx - rx * 0.86, cy - ry * 0.6, cx + rx * 0.86, cy + ry * 0.95]
-    dc.ellipse(hueco, fill=(0, 0, 0, 0))
-    if rayas:
-        for k in range(3):
-            y = top + R * (0.05 + 0.14 * k)
-            dc.arc([cx - rx * (0.5 - k * 0.06), y - R * 0.1, cx + rx * (0.5 - k * 0.06), y + R * 0.25], 200, 340,
-                   fill=rayas + (255,), width=g.w(0.07))
-    if dientes:
-        for k in range(7):
-            a = math.pi * (1.1 + 0.8 * k / 6)
-            x, y = cx + math.cos(a) * rx * 0.86, cy + ry * 0.17 + math.sin(a) * ry * 0.78
-            dc.polygon([(x - R * 0.07, y), (x + R * 0.07, y), (x + math.cos(a + math.pi / 2) * 0, y + R * 0.14)],
-                       fill=(250, 250, 245, 255))
-    if orejas == "lobo":
-        for s in (-1, 1):
-            dc.polygon([(cx + s * rx * 0.35, top - R * 0.05), (cx + s * rx * 0.95, top - R * 0.6),
-                        (cx + s * rx * 0.95, top + R * 0.3)], fill=col + (255,))
-            dc.polygon([(cx + s * rx * 0.55, top), (cx + s * rx * 0.88, top - R * 0.38),
-                        (cx + s * rx * 0.86, top + R * 0.2)], fill=col2 + (255,))
-    elif orejas == "dino":
-        for k in range(3):                               # crestitas
-            x = cx + (k - 1) * rx * 0.36
-            dc.polygon([(x - R * 0.12, top - R * 0.1), (x, top - R * (0.45 if k == 1 else 0.35)),
-                        (x + R * 0.12, top - R * 0.1)], fill=col2 + (255,))
-    _poner(g, c)
+LINEA = (34, 30, 40)
+
+
+def _contorno(d, pts, relleno, g, grosor=0.035):
+    d.polygon(pts, fill=relleno, outline=LINEA, width=g.w(grosor))
 
 
 def capucha_dino(g: G):
-    _capucha(g, (246, 140, 40), (226, 100, 30), "dino", True)
+    """Kigurumi de dinosaurio amarillo-naranja: cabeza con ojos verdes, hilera de dientes y garras."""
+    cx, cy, rx, ry, R, top = g.cx, g.cy, g.rx, g.ry, g.R, g.tope
+    amar, sombra = (250, 178, 40), (226, 140, 30)
+    c, dc = _capa(g)
+    # cabeza del dino: domo sobre Enaap con hocico ancho
+    caja = [cx - rx * 1.16, top - R * 0.55, cx + rx * 1.16, cy + ry * 0.55]
+    dc.ellipse(caja, fill=amar + (255,), outline=LINEA + (255,), width=g.w(0.04))
+    dc.chord([cx - rx * 0.9, top - R * 0.48, cx + rx * 0.9, top + R * 0.6], 200, 340, fill=(255, 204, 96, 255))  # brillo
+    hueco = [cx - rx * 0.88, cy - ry * 0.55, cx + rx * 0.88, cy + ry * 1.0]
+    dc.ellipse(hueco, fill=(0, 0, 0, 0))
+    _poner(g, c)
+    d = g.d
+    d.arc(hueco, 180, 360, fill=LINEA, width=g.w(0.035))
+    # boca roja por dentro del borde y dientes blancos
+    d.arc([hueco[0] - R * 0.05, hueco[1] - R * 0.05, hueco[2] + R * 0.05, hueco[3]], 192, 348,
+          fill=(200, 60, 80), width=g.w(0.08))
+    for k in range(9):
+        a = math.pi * (1.08 + 0.84 * k / 8)
+        x, y = cx + math.cos(a) * rx * 0.88, (cy + ry * 0.22) + math.sin(a) * ry * 0.77
+        nx, ny = -math.cos(a), -math.sin(a)
+        _contorno(d, [(x - ny * R * 0.07, y + nx * R * 0.07), (x + ny * R * 0.07, y - nx * R * 0.07),
+                      (x + nx * R * 0.17, y + ny * R * 0.17)], (250, 250, 245), g, 0.02)
+    # ojos del dino arriba (verdes, grandes, con brillo)
+    for s in (-1, 1):
+        x, y = cx + s * rx * 0.42, top - R * 0.12
+        d.ellipse([x - R * 0.2, y - R * 0.17, x + R * 0.2, y + R * 0.17], fill=(255, 255, 255), outline=LINEA,
+                  width=g.w(0.03))
+        _circ(d, x + s * R * 0.03, y + R * 0.02, R * 0.12, fill=(40, 170, 90))
+        _circ(d, x + s * R * 0.03, y + R * 0.02, R * 0.055, fill=LINEA)
+        _circ(d, x - R * 0.02, y - R * 0.04, R * 0.035, fill=(255, 255, 255))
+    # narinas
+    for s in (-1, 1):
+        _circ(d, cx + s * R * 0.13, top - R * 0.4, R * 0.03, fill=sombra)
+    # bracitos con garras plateadas
+    for s in (-1, 1):
+        x, y = cx + s * rx * 1.08, cy + ry * 0.55
+        d.ellipse([x - R * 0.22, y - R * 0.16, x + R * 0.22, y + R * 0.18], fill=amar, outline=LINEA, width=g.w(0.03))
+        for k in range(3):
+            bx = x + s * R * 0.1 + (k - 1) * R * 0.1
+            _contorno(d, [(bx - R * 0.045, y + R * 0.12), (bx + R * 0.045, y + R * 0.12), (bx, y + R * 0.3)],
+                      (225, 228, 236), g, 0.018)
 
 
 def capucha_lobo(g: G):
-    _capucha(g, (90, 140, 220), (240, 240, 250), "lobo", False, rayas=(120, 80, 170))
+    """Piel de lobo blanca con rayas azules, orejas caidas y cuerno amarillo en espiral."""
+    cx, cy, rx, ry, R, top = g.cx, g.cy, g.rx, g.ry, g.R, g.tope
+    blanco, azul = (246, 248, 252), (40, 80, 190)
+    c, dc = _capa(g)
+    caja = [cx - rx * 1.15, top - R * 0.3, cx + rx * 1.15, cy + ry * 1.02]
+    dc.ellipse(caja, fill=blanco + (255,), outline=LINEA + (255,), width=g.w(0.04))
+    # orejas caidas hacia los lados con punta azul
+    for s in (-1, 1):
+        sup = _bez((cx + s * rx * 0.3, top - R * 0.12), (cx + s * rx * 1.0, top - R * 0.62), (cx + s * rx * 1.5, top + R * 0.2))
+        inf = _bez((cx + s * rx * 1.5, top + R * 0.2), (cx + s * rx * 1.05, top + R * 0.05), (cx + s * rx * 0.8, top + R * 0.35))
+        dc.polygon(sup + inf[1:], fill=blanco + (255,), outline=LINEA + (255,), width=g.w(0.035))
+        dc.polygon(sup[-5:] + inf[1:4], fill=azul + (255,))
+    # rayas azules dentadas
+    for fx, fy, ang in ((-0.55, 0.15, 0.4), (0.55, 0.15, -0.4), (-0.9, 0.7, 1.2), (0.9, 0.7, -1.2),
+                        (-0.25, -0.12, 0.1), (0.25, -0.12, -0.1)):
+        x, y = cx + fx * rx, top + fy * R
+        ux, uy = math.cos(ang), math.sin(ang)
+        largo = R * 0.32
+        dc.polygon([(x - ux * largo, y - uy * largo), (x + uy * R * 0.06, y - ux * R * 0.06),
+                    (x + ux * largo, y + uy * largo), (x - uy * R * 0.04, y + ux * R * 0.04)], fill=azul + (255,))
+    hueco = [cx - rx * 0.86, cy - ry * 0.55, cx + rx * 0.86, cy + ry * 0.98]
+    dc.ellipse(hueco, fill=(0, 0, 0, 0))
+    _poner(g, c)
+    d = g.d
+    d.arc(hueco, 180, 360, fill=LINEA, width=g.w(0.035))
+    # cuerno amarillo en espiral
+    base_y, punta = top - R * 0.05, (cx + R * 0.05, top - R * 0.95)
+    _contorno(d, [(cx - R * 0.16, base_y), punta, (cx + R * 0.16, base_y)], (244, 206, 70), g)
+    for k in range(1, 4):
+        u = k / 4.3
+        y = base_y + (punta[1] - base_y) * u
+        a = R * 0.16 * (1 - u)
+        d.line([(cx - a, y + R * 0.03), (cx + a, y - R * 0.04)], fill=(196, 150, 30), width=g.w(0.025))
 
 
 def armadura_dorada(g: G):
-    d = g.d
+    """Armadura de dragon chibi: casco plateado con cuernos, mechon de fuego y guanteletes con garras."""
     cx, cy, rx, ry, R, top = g.cx, g.cy, g.rx, g.ry, g.R, g.tope
-    oro, oro2, rojo = (238, 186, 52), (196, 140, 30), (210, 50, 40)
-    # hombreras pegadas a los costados
+    plata, plata2, oro, rojo = (214, 220, 230), (150, 160, 178), (246, 190, 40), (226, 84, 40)
+    d = g.d
+    # mechon de fuego detras del casco (lado derecho)
+    for k in range(4):
+        x0, y0 = cx + rx * (0.45 + 0.12 * k), top + R * 0.1
+        _contorno(d, [(x0 - R * 0.12, y0), (x0 + R * (0.4 + 0.08 * k), y0 - R * (0.55 - 0.08 * k)),
+                      (x0 + R * 0.14, y0 + R * 0.12)], rojo if k % 2 else (240, 120, 50), g, 0.025)
+    # casco
+    base = top + ry * 0.4
+    casco = [(cx - rx * 1.02, base), (cx - rx * 0.95, top + R * 0.05), (cx - rx * 0.4, top - R * 0.32),
+             (cx + rx * 0.4, top - R * 0.32), (cx + rx * 0.95, top + R * 0.05), (cx + rx * 1.02, base),
+             (cx + rx * 0.55, base + R * 0.12), (cx, base + R * 0.32), (cx - rx * 0.55, base + R * 0.12)]
+    _contorno(d, casco, plata, g, 0.04)
+    d.line([(cx - rx * 0.6, top - R * 0.1), (cx - rx * 0.1, base + R * 0.05)], fill=plata2, width=g.w(0.03))
+    d.line([(cx + rx * 0.6, top - R * 0.1), (cx + rx * 0.1, base + R * 0.05)], fill=plata2, width=g.w(0.03))
+    # cuerno central (cuchilla) y cuernos laterales curvos
+    _contorno(d, [(cx - R * 0.12, top - R * 0.28), (cx, top - R * 1.0), (cx + R * 0.12, top - R * 0.28)], plata, g)
     for s in (-1, 1):
-        x, y = cx + s * rx * 0.9, cy + ry * 0.45
-        d.ellipse([x - R * 0.3, y - R * 0.24, x + R * 0.3, y + R * 0.24], fill=oro, outline=oro2, width=g.w(0.04))
-        d.polygon([(x + s * R * 0.1, y - R * 0.2), (x + s * R * 0.42, y - R * 0.42), (x + s * R * 0.26, y - R * 0.05)],
-                  fill=oro2)
-    # pechera con gema
-    d.chord([cx - rx * 0.7, cy + ry * 0.45, cx + rx * 0.7, cy + ry * 1.35], 180, 360, fill=oro)
-    _circ(d, cx, cy + ry * 0.72, R * 0.11, fill=rojo)
-    _circ(d, cx - R * 0.03, cy + ry * 0.69, R * 0.035, fill=(255, 180, 170))
-    # casco con tres cuernos
-    base = top + ry * 0.3
-    d.chord([cx - rx * 0.98, top - R * 0.14, cx + rx * 0.98, base + (base - top) * 1.1], 180, 360, fill=oro)
-    d.rectangle([cx - rx * 0.98, base - R * 0.1, cx + rx * 0.98, base + R * 0.04], fill=oro2)
-    for k, alto in ((-1, 0.55), (0, 0.85), (1, 0.55)):
-        x = cx + k * rx * 0.45
-        d.polygon([(x - R * 0.13, top + R * 0.02), (x + k * R * 0.12, top - R * alto), (x + R * 0.13, top + R * 0.02)],
-                  fill=oro if k else (250, 214, 90))
-    _circ(d, cx, base - R * 0.03, R * 0.07, fill=rojo)
+        cuerno = _bez((cx + s * rx * 0.7, top - R * 0.05), (cx + s * rx * 1.25, top - R * 0.2),
+                      (cx + s * rx * 1.15, top - R * 0.9), 10)
+        cuerno += list(reversed(_bez((cx + s * rx * 0.88, top + R * 0.15), (cx + s * rx * 1.4, top - R * 0.05),
+                                     (cx + s * rx * 1.15, top - R * 0.9), 10)))
+        _contorno(d, cuerno, plata, g)
+        for k in range(1, 4):                            # anillos del cuerno
+            u = k / 4.5
+            p = _bez((cx + s * rx * 0.79, top + R * 0.05), (cx + s * rx * 1.32, top - R * 0.12),
+                     (cx + s * rx * 1.15, top - R * 0.9), 10)[int(u * 10)]
+            _circ(d, p[0], p[1], R * 0.045, fill=plata2)
+    # pechera plateada con correas rojas
+    _contorno(d, [(cx - rx * 0.55, cy + ry * 0.62), (cx + rx * 0.55, cy + ry * 0.62), (cx + rx * 0.42, cy + ry * 1.02),
+                  (cx - rx * 0.42, cy + ry * 1.02)], plata, g)
+    for k in range(2):
+        y = cy + ry * (0.75 + 0.15 * k)
+        d.line([(cx - R * 0.12, y - R * 0.05), (cx + R * 0.12, y + R * 0.05)], fill=rojo, width=g.w(0.05))
+        d.line([(cx - R * 0.12, y + R * 0.05), (cx + R * 0.12, y - R * 0.05)], fill=rojo, width=g.w(0.05))
+    # guanteletes dorados con tres garras plateadas
+    for s in (-1, 1):
+        x, y = cx + s * rx * 1.05, cy + ry * 0.45
+        _contorno(d, [(x - s * R * 0.2, y - R * 0.3), (x + s * R * 0.32, y - R * 0.22), (x + s * R * 0.3, y + R * 0.2),
+                      (x - s * R * 0.18, y + R * 0.24)], oro, g)
+        for k in range(3):
+            bx = x + s * R * (0.02 + 0.13 * k)
+            _contorno(d, [(bx - R * 0.05, y + R * 0.2), (bx + R * 0.05, y + R * 0.2),
+                          (bx + s * R * 0.05, y + R * 0.5)], plata, g, 0.02)
 
 
-def aura_ki(g: G, color=(255, 206, 60), centro=(255, 246, 190)):
+def aura_ki(g: G, color=(255, 214, 60), centro=(255, 250, 215), borde=(255, 160, 30)):
+    """Aura de energia en forma de llama: base ovalada y lenguas de fuego altas que titilan."""
     cx, cy, rx, ry, R = g.cx, g.cy, g.rx, g.ry, g.R
-    c, dc = _capa(g)
-    for capa, (escala, alfa) in enumerate(((1.0, 160), (0.78, 215))):
-        col = color if capa == 0 else centro
+
+    def llama(escala, fase, alto):
         pts = []
-        n = 30
+        n = 40
         for k in range(n):
             a = 2 * math.pi * k / n
-            arriba = max(0.0, -math.sin(a)) ** 1.4
-            lengua = (1.0 if k % 2 else 0.35) * (0.8 + 0.35 * math.sin(g.t * 0.9 + k * 2.1 + capa))
-            rr = (1.22 + 1.05 * arriba * lengua) * escala
-            pts.append((cx + math.cos(a) * rx * rr * (1 - 0.25 * arriba), cy + ry * 0.12 + math.sin(a) * ry * rr))
-        dc.polygon(pts, fill=col + (alfa,))
-    _poner(g, c, g.WK * 0.012)
+            arriba = max(0.0, -math.sin(a))
+            lenguas = 0.5 + 0.5 * math.sin(a * 9 + g.t * 0.55 + fase)          # puntas que suben y bajan
+            subir = arriba ** 2.2 * (alto + 0.55 * lenguas)
+            ancho = 1.32 - 0.45 * arriba ** 1.5
+            pts.append((cx + math.cos(a) * rx * ancho * escala,
+                        cy + ry * 0.25 + math.sin(a) * ry * (1.15 + subir) * escala))
+        return pts
+
     c, dc = _capa(g)
-    for i in range(7):                                   # chispas que suben
-        u = (g.t * 0.03 + i / 7) % 1.0
-        x = cx + math.sin(i * 2.3) * rx * 1.2
-        y = cy + ry * 0.8 - u * ry * 2.4
-        _circ(dc, x, y, R * 0.045, fill=centro + (int(255 * (1 - u)),))
+    dc.polygon(llama(1.1, 0.0, 1.25), fill=borde + (90,))
+    _poner(g, c, g.WK * 0.02)
+    c, dc = _capa(g)
+    dc.polygon(llama(1.0, 1.0, 1.15), fill=color + (190,))
+    dc.polygon(llama(0.82, 2.0, 0.85), fill=centro + (200,))
+    _poner(g, c, g.WK * 0.006)
+    c, dc = _capa(g)
+    for i in range(8):                                   # chispas que suben
+        u = (g.t * 0.035 + i / 8) % 1.0
+        x = cx + math.sin(i * 2.3) * rx * 1.15
+        y = cy + ry * 0.9 - u * ry * 2.6
+        dc.line([(x, y), (x, y + R * 0.12)], fill=centro + (int(255 * (1 - u)),), width=g.w(0.04))
     _poner(g, c)
 
 
-def _cabello(g: G, col, luz, flequillo: bool):
+def _cabello(g: G, col, luz, puntas, mechones):
+    """Cabello de picos: puntas = [(x en rx, y en R desde el tope)], mechones = flequillo."""
     d = g.d
-    cx, R, top, rx = g.cx, g.R, g.tope, g.rx
-    picos = [(-1.05, 0.15, -0.35), (-0.8, -0.55, -0.3), (-0.4, -0.95, -0.15), (0.05, -1.1, 0.0),
-             (0.45, -0.95, 0.15), (0.85, -0.6, 0.3), (1.08, 0.1, 0.35)]
-    base_y = top + g.ry * 0.38
-    for fx, fy, inc in picos:
-        x_punta, y_punta = cx + fx * rx, top + fy * R
-        ancho = R * 0.32
-        bx = cx + fx * rx * 0.55
-        d.polygon([(bx - ancho, base_y), (x_punta, y_punta), (bx + ancho, base_y)], fill=col)
-    d.chord([cx - rx * 1.0, top - R * 0.1, cx + rx * 1.0, base_y + (base_y - top) * 0.6], 180, 360, fill=col)
-    for fx, fy, _ in picos[2:5]:                          # brillos
-        x_punta, y_punta = cx + fx * rx, top + fy * R
-        d.line([(cx + fx * rx * 0.5, top + R * 0.05), (x_punta * 0.8 + (cx + fx * rx * 0.5) * 0.2,
-                                                       y_punta * 0.8 + (top + R * 0.05) * 0.2)],
-               fill=luz, width=g.w(0.05))
-    if flequillo:
-        for k, (fx, largo) in enumerate(((-0.45, 0.42), (-0.12, 0.55), (0.25, 0.38))):
-            x = cx + fx * rx
-            d.polygon([(x - R * 0.16, base_y - R * 0.05), (x + R * 0.04 * (1 if k % 2 else -1), base_y + R * largo),
-                       (x + R * 0.16, base_y - R * 0.05)], fill=col)
+    cx, R, top, rx, ry = g.cx, g.R, g.tope, g.rx, g.ry
+    centro_y = top + ry * 0.62
+    n = len(puntas)
+    contorno = []
+    for k in range(n + 1):                                # valles por fuera de la cabeza: picos gruesos
+        a = math.pi * (1.0 + k / n)
+        contorno.append((cx + math.cos(a) * rx * 1.12, centro_y + math.sin(a) * ry * 0.95))
+    pts = []
+    for k, (fx, fy) in enumerate(puntas):
+        pts.append(contorno[k])
+        tip = (cx + fx * rx, top + fy * R)
+        pts.append(((contorno[k][0] * 0.55 + tip[0] * 0.45), (contorno[k][1] * 0.55 + tip[1] * 0.45) - R * 0.04))
+        pts.append(tip)
+    pts.append(contorno[-1])
+    linea_frente = top + ry * 0.42
+    pts += [(cx + rx * 1.02, top + ry * 0.8), (cx + rx * 0.86, top + ry * 0.5),     # patillas
+            (cx + rx * 0.7, linea_frente), (cx - rx * 0.7, linea_frente),
+            (cx - rx * 0.86, top + ry * 0.5), (cx - rx * 1.02, top + ry * 0.8)]
+    _contorno(d, pts, col, g, 0.04)
+    for (fx, fy) in puntas[1:-1]:                        # brillos en cada pico
+        bx, by = cx + fx * rx * 0.55, top + R * 0.1 + fy * R * 0.35
+        d.line([(bx, by), (cx + fx * rx * 0.82, top + fy * R * 0.8)], fill=luz, width=g.w(0.045))
+    for fx, largo, giro in mechones:                     # flequillo
+        x = cx + fx * rx
+        _contorno(d, [(x - R * 0.26, linea_frente - R * 0.1), (x + giro * R, linea_frente + R * largo),
+                      (x + R * 0.26, linea_frente - R * 0.1)], col, g, 0.03)
+
+
+PICOS_BASE = [(-1.6, 0.3), (-1.45, -0.55), (-0.75, -1.05), (0.1, -1.15), (0.85, -0.95), (1.5, -0.45),
+              (1.55, 0.35)]
+FLEQUILLO_BASE = [(-0.5, 0.42, -0.15), (-0.08, 0.55, 0.0), (0.38, 0.45, 0.15)]
+PICOS_ARRIBA = [(-1.3, 0.0), (-1.05, -0.95), (-0.4, -1.42), (0.3, -1.45), (0.95, -1.05), (1.35, -0.2)]
+FLEQUILLO_ARRIBA = [(-0.25, 0.48, -0.12)]
 
 
 def cabello_negro(g: G):
-    _cabello(g, (30, 30, 36), (90, 90, 110), True)
+    _cabello(g, (28, 28, 34), (84, 88, 112), PICOS_BASE, FLEQUILLO_BASE)
 
 
 def cabello_azul_aura(g: G):
-    aura_ki(g, (80, 190, 255), (210, 240, 255))
+    aura_ki(g, (90, 200, 255), (225, 248, 255), (40, 120, 230))
 
 
 def cabello_azul(g: G):
-    _cabello(g, (70, 170, 235), (190, 236, 255), False)
+    _cabello(g, (60, 176, 240), (200, 240, 255), PICOS_ARRIBA, FLEQUILLO_ARRIBA)
 
 
 # =============================================================================== San Valentin
@@ -670,60 +763,48 @@ def valentin(g: G):
     _corazon(d, x, y + R * 0.02, R * 0.07, (226, 46, 86))
 
 
-# =============================================================================== Estudioso
-def estudioso_detras(g: G):
-    """Piernitas que patalean en el aire (esta echado boca abajo)."""
-    d = g.d
-    for k, s in enumerate((0.55, 0.85)):
-        fase = math.sin(g.t * 0.22 + k * 1.6)
-        bx, by = g.cx + g.rx * s, g.cy - g.ry * 0.55
-        px, py = bx + g.R * (0.12 + 0.14 * fase), by - g.R * (0.75 + 0.12 * fase)
-        d.line([(bx, by), (px, py)], fill=(214, 150, 168), width=g.w(0.13))
-        d.ellipse([px - g.R * 0.13, py - g.R * 0.09, px + g.R * 0.13, py + g.R * 0.09], fill=(200, 130, 150))
-
-
+# =============================================================================== Estudioso (nerd)
 def estudioso(g: G):
     d = g.d
-    cx, cy, rx, ry, R = g.cx, g.cy, g.rx, g.ry, g.R
-    # lentes redondos
-    marco = (60, 50, 60)
-    ex, ey = rx * 0.4, cy + ry * 0.04 + R * 0.04
-    for s in (-1, 1):
-        x = cx + s * ex
-        d.ellipse([x - R * 0.2, ey - R * 0.2, x + R * 0.2, ey + R * 0.2], outline=marco, width=g.w(0.045))
-    d.arc([cx - ex + R * 0.18, ey - R * 0.12, cx + ex - R * 0.18, ey + R * 0.1], 200, 340, fill=marco,
-          width=g.w(0.04))
+    cx, cy, rx, ry, R, top = g.cx, g.cy, g.rx, g.ry, g.R, g.tope
+    marco = (30, 28, 34)
+    ex, ey = rx * 0.4, cy + ry * 0.04
+    # lapiz detras de la "oreja"
+    x, y = cx + rx * 0.72, top + R * 0.15
+    d.line([(x - R * 0.35, y + R * 0.25), (x + R * 0.32, y - R * 0.3)], fill=(250, 200, 50), width=g.w(0.11))
+    d.polygon([(x + R * 0.28, y - R * 0.34), (x + R * 0.44, y - R * 0.46), (x + R * 0.38, y - R * 0.24)],
+              fill=(240, 210, 170))
+    _circ(d, x - R * 0.36, y + R * 0.27, R * 0.055, fill=(236, 120, 140))
+    # anteojos de marco grueso, cuadrados, con cinta al medio
     c, dc = _capa(g)
     for s in (-1, 1):
         x = cx + s * ex
-        dc.ellipse([x - R * 0.18, ey - R * 0.18, x + R * 0.18, ey + R * 0.18], fill=(210, 235, 255, 50))
-        dc.line([(x - R * 0.1, ey - R * 0.1), (x - R * 0.02, ey - R * 0.16)], fill=(255, 255, 255, 170),
-                width=g.w(0.03))
+        dc.rounded_rectangle([x - R * 0.25, ey - R * 0.22, x + R * 0.25, ey + R * 0.22], radius=R * 0.07,
+                             fill=(220, 236, 255, 70))
     _poner(g, c)
     d = g.d
-    # libro abierto en el piso, delante
-    by = cy + ry * 0.42
-    ancho, alto = rx * 0.72, R * 0.5
-    tapa = (60, 110, 180)
-    d.polygon([(cx - ancho - R * 0.05, by + alto + R * 0.06), (cx, by + alto * 0.85 + R * 0.08),
-               (cx + ancho + R * 0.05, by + alto + R * 0.06), (cx + ancho + R * 0.05, by + alto * 0.9),
-               (cx - ancho - R * 0.05, by + alto * 0.9)], fill=tapa)
-    hoja = (255, 252, 240)
-    pasar = math.sin(g.t * 0.05)
     for s in (-1, 1):
-        d.polygon([(cx, by + alto * 0.12), (cx + s * ancho, by), (cx + s * ancho, by + alto),
-                   (cx, by + alto * 0.95)], fill=hoja, outline=(220, 210, 190))
-        for k in range(4):
-            y = by + alto * (0.25 + 0.17 * k)
-            d.line([(cx + s * ancho * 0.15, y + alto * 0.02), (cx + s * ancho * 0.85, y - alto * 0.04)],
-                   fill=(190, 200, 215), width=g.w(0.02))
-    if pasar > 0.6:                                      # hoja que pasa
-        x = cx + ancho * (1 - (pasar - 0.6) / 0.4 * 2)
-        d.polygon([(cx, by + alto * 0.12), (x, by - R * 0.12), (x, by + alto * 0.88), (cx, by + alto * 0.95)],
-                  fill=(250, 246, 232), outline=(220, 210, 190))
+        x = cx + s * ex
+        d.rounded_rectangle([x - R * 0.25, ey - R * 0.22, x + R * 0.25, ey + R * 0.22], radius=R * 0.07,
+                            outline=marco, width=g.w(0.075))
+        d.line([(x - R * 0.13, ey - R * 0.12), (x - R * 0.04, ey - R * 0.17)], fill=(255, 255, 255), width=g.w(0.03))
+        d.line([(x + s * R * 0.25, ey - R * 0.08), (cx + s * rx * 0.95, ey - R * 0.14)], fill=marco, width=g.w(0.05))
+    d.line([(cx - ex + R * 0.25, ey - R * 0.05), (cx + ex - R * 0.25, ey - R * 0.05)], fill=marco, width=g.w(0.07))
+    d.rectangle([cx - R * 0.08, ey - R * 0.12, cx + R * 0.08, ey + R * 0.02], fill=(245, 245, 240),
+                outline=(200, 200, 195), width=g.w(0.015))
+    # corbatin a cuadros
+    by = cy + ry * 0.78
+    for s in (-1, 1):
+        d.polygon([(cx, by), (cx + s * R * 0.34, by - R * 0.17), (cx + s * R * 0.34, by + R * 0.17)],
+                  fill=(200, 40, 60), outline=marco, width=g.w(0.025))
+        d.line([(cx + s * R * 0.12, by - R * 0.08), (cx + s * R * 0.12, by + R * 0.08)], fill=(150, 20, 40),
+               width=g.w(0.03))
+        d.line([(cx + s * R * 0.24, by - R * 0.12), (cx + s * R * 0.24, by + R * 0.12)], fill=(150, 20, 40),
+               width=g.w(0.03))
+    _circ(d, cx, by, R * 0.08, fill=(170, 26, 46))
     # foquito de idea de vez en cuando
     if (g.t // 30) % 4 == 0:
-        x, y = cx - rx * 0.55, g.tope - R * 0.3
+        x, y = cx - rx * 0.55, top - R * 0.3
         c, dc = _capa(g)
         _circ(dc, x, y, R * 0.24, fill=(255, 230, 120, 110))
         _poner(g, c, g.WK * 0.015)
@@ -768,13 +849,12 @@ TEMAS: dict[str, Tema] = {t.clave: t for t in [
     Tema("anio_nuevo", "Año Nuevo", "Año Nuevo", anio_nuevo),
     Tema("pagado", "Recién pagado", "Día de pago", detras=pagado_lluvia, ojos="dinero", modulo="divertidos"),
     Tema("pijama", "Pijamada", "Noche", pijama, modulo="divertidos"),
-    Tema("estudioso", "Estudioso (leyendo en el piso)", "Divertidos", estudioso, detras=estudioso_detras,
-         pose="acostado", modulo="divertidos"),
+    Tema("estudioso", "Estudioso (nerd)", "Divertidos", estudioso, modulo="divertidos"),
     Tema("orejas_electricas", "Orejas eléctricas", "Anime", orejas_electricas, modulo="anime"),
     Tema("gorra_entrenador", "Gorra de entrenador", "Anime", gorra_entrenador, modulo="anime"),
-    Tema("capucha_dino", "Capucha de dino naranja", "Anime", capucha_dino, sin_diadema=True, modulo="anime"),
-    Tema("capucha_lobo", "Capucha de lobo azul", "Anime", capucha_lobo, sin_diadema=True, modulo="anime"),
-    Tema("armadura", "Armadura dorada de dragón", "Anime", armadura_dorada, modulo="anime"),
+    Tema("capucha_dino", "Capucha de dino amarillo", "Anime", capucha_dino, sin_diadema=True, modulo="anime"),
+    Tema("capucha_lobo", "Piel de lobo con cuerno", "Anime", capucha_lobo, sin_diadema=True, modulo="anime"),
+    Tema("armadura", "Armadura de dragón", "Anime", armadura_dorada, modulo="anime"),
     Tema("aura_ki", "Aura de energía", "Anime", detras=aura_ki, modulo="anime"),
     Tema("cabello_negro", "Cabello de guerrero", "Anime", cabello_negro, modulo="anime"),
     Tema("cabello_azul", "Cabello de guerrero azul + aura", "Anime", cabello_azul, detras=cabello_azul_aura,
