@@ -243,7 +243,7 @@ class Paleta(QWidget):
         return ops
 
     def _disfraces(self) -> list[Opcion]:
-        from .temas import TEMAS
+        from .temas import disponibles
         a = self.app
         actual = self.n.cfg.tema_avatar
         ops = [Opcion("Disfraz automático según la fecha", "disfraz", lambda: a.poner_tema("auto"),
@@ -252,7 +252,7 @@ class Paleta(QWidget):
                Opcion("Sin disfraz", "disfraz", lambda: a.poner_tema("ninguno"), "Enaap normal", "Disfraces",
                       color="#B05CC8", claves="disfraz tema ninguno normal",
                       atajo="actual" if actual == "ninguno" else "")]
-        for t in TEMAS.values():
+        for t in disponibles(self.n.cfg):
             ops.append(Opcion(f"Disfraz: {t.nombre}", "disfraz", lambda k=t.clave: a.poner_tema(k), t.grupo,
                               "Disfraces", color="#B05CC8", claves="disfraz tema traje",
                               atajo="actual" if actual == t.clave else ""))

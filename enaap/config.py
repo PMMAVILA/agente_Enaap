@@ -137,6 +137,7 @@ class Config:
     tema_avatar: str = "auto"          # auto (segun la fecha) | ninguno | clave de ui/temas.py
     cumpleanos: str = ""               # DD/MM, para el disfraz de cumpleaños
     dias_pago: list = field(default_factory=lambda: [15, 30])   # 30 = fin de mes
+    modulos_inactivos: list = field(default_factory=list)      # modulos de disfraces que el usuario apago
     sonido: bool = True
     configurado: bool = False
 

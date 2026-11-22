@@ -100,6 +100,7 @@ class App:
 
         self._tema_actual = None
         self._aplicar_tema(anunciar=False)
+        self._cargar_modulos_disfraz()
         self.t_tema = QTimer(timeout=self._aplicar_tema, interval=10 * 60_000)   # cambia a medianoche, de noche…
         self.t_tema.start()
         self.t_charla = QTimer(timeout=self._charla, interval=15 * 60_000)
@@ -327,6 +328,36 @@ class App:
                 self.overlay.celebrar()
         self.overlay.update()
 
+    def _cargar_modulos_disfraz(self):
+        """Lee los modulos de disfraces (la carpeta de red puede tardar: en segundo plano)."""
+        import threading
+
+        from PySide6.QtCore import QObject, Signal
+
+        from . import modulos_disfraz
+
+        class _Aviso(QObject):
+            listo = Signal(object, object)
+        self._aviso_mod = _Aviso()
+        self._aviso_mod.listo.connect(self._modulos_listos)
+        cfg = self.cfg
+
+        def leer():
+            try:
+                self._aviso_mod.listo.emit(*modulos_disfraz.escanear(cfg))
+            except Exception:
+                pass
+        threading.Thread(target=leer, daemon=True, name="enaap-disfraces").start()
+
+    def _modulos_listos(self, modulos, extra):
+        from . import modulos_disfraz
+        modulos_disfraz.aplicar(modulos, extra)
+        self._aplicar_tema(anunciar=False)
+        form = getattr(self.panel, "form", None)
+        if form is not None and hasattr(form, "l_modulos"):
+            form._llenar_modulos(self.cfg.modulos_inactivos)
+            form._llenar_temas(self.cfg.tema_avatar)
+
     def poner_tema(self, clave: str):
         """clave de temas.py, 'auto' o 'ninguno'."""
         self.cfg.tema_avatar = clave
@@ -371,6 +402,7 @@ class App:
         self.cfg = cfg
         self.barra = None                       # se rehace con las opciones del nuevo perfil
         self._aplicar_tema()
+        self._cargar_modulos_disfraz()
         self._aplicar_roles_fijados()
         self.overlay.cambiar_tam(cfg.tam_avatar)
         self.n.t_correo.stop()

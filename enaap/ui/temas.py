@@ -621,6 +621,117 @@ def cabello_azul(g: G):
     _cabello(g, (70, 170, 235), (190, 236, 255), False)
 
 
+# =============================================================================== San Valentin
+def _corazon(d, x, y, r, col):
+    _circ(d, x - r * 0.5, y - r * 0.2, r * 0.55, fill=col)
+    _circ(d, x + r * 0.5, y - r * 0.2, r * 0.55, fill=col)
+    d.polygon([(x - r * 1.02, y - r * 0.05), (x + r * 1.02, y - r * 0.05), (x, y + r * 1.05)], fill=col)
+
+
+def valentin_detras(g: G):
+    c, dc = _capa(g)
+    for i in range(7):                                    # corazones que suben
+        u = (g.t * 0.012 + i / 7) % 1.0
+        x = ((i * 0.618 + 0.11) % 1.0) * g.WK + math.sin(g.t * 0.07 + i) * g.R * 0.12
+        y = g.WK * (1.02 - u * 1.08)
+        col = ((236, 72, 110), (250, 140, 170), (210, 40, 70))[i % 3]
+        _corazon(dc, x, y, g.R * (0.09 + 0.03 * (i % 3)), col + (int(240 * min(1, (1 - u) * 2.5)),))
+    _poner(g, c)
+
+
+def valentin(g: G):
+    d = g.d
+    cx, cy, rx, ry, R, top = g.cx, g.cy, g.rx, g.ry, g.R, g.tope
+    # cachetes muy sonrojados
+    c, dc = _capa(g)
+    for s in (-1, 1):
+        dc.ellipse([cx + s * rx * 0.6 - R * 0.17, cy + ry * 0.24 - R * 0.11, cx + s * rx * 0.6 + R * 0.17,
+                    cy + ry * 0.24 + R * 0.11], fill=(240, 70, 110, 150))
+    _poner(g, c, g.WK * 0.01)
+    d = g.d
+    # vincha con corazones en resortes que rebotan
+    for s in (-1, 1):
+        rebote = math.sin(g.t * 0.35 + s) * R * 0.07
+        base = (cx + s * rx * 0.35, top + R * 0.08)
+        punta = (cx + s * rx * 0.62, top - R * 0.55 + rebote)
+        pts = [(base[0] + (punta[0] - base[0]) * u + math.sin(u * 18) * R * 0.04,
+                base[1] + (punta[1] - base[1]) * u) for u in [k / 24 for k in range(25)]]
+        d.line(pts, fill=(200, 60, 90), width=g.w(0.035))
+        _corazon(d, punta[0], punta[1], R * 0.17, (226, 46, 86))
+        _circ(d, punta[0] - R * 0.08, punta[1] - R * 0.1, R * 0.04, fill=(255, 200, 215))
+    d.arc([cx - rx * 0.98, top - R * 0.05, cx + rx * 0.98, top + ry * 1.2], 200, 340, fill=(226, 46, 86),
+          width=g.w(0.08))
+    # cartita
+    x, y = cx - rx * 1.0, cy + ry * 0.55
+    d.rounded_rectangle([x - R * 0.28, y - R * 0.19, x + R * 0.28, y + R * 0.19], radius=R * 0.04,
+                        fill=(255, 250, 246), outline=(230, 190, 200), width=g.w(0.02))
+    d.line([(x - R * 0.28, y - R * 0.17), (x, y + R * 0.02), (x + R * 0.28, y - R * 0.17)], fill=(230, 190, 200),
+           width=g.w(0.025))
+    _corazon(d, x, y + R * 0.02, R * 0.07, (226, 46, 86))
+
+
+# =============================================================================== Estudioso
+def estudioso_detras(g: G):
+    """Piernitas que patalean en el aire (esta echado boca abajo)."""
+    d = g.d
+    for k, s in enumerate((0.55, 0.85)):
+        fase = math.sin(g.t * 0.22 + k * 1.6)
+        bx, by = g.cx + g.rx * s, g.cy - g.ry * 0.55
+        px, py = bx + g.R * (0.12 + 0.14 * fase), by - g.R * (0.75 + 0.12 * fase)
+        d.line([(bx, by), (px, py)], fill=(214, 150, 168), width=g.w(0.13))
+        d.ellipse([px - g.R * 0.13, py - g.R * 0.09, px + g.R * 0.13, py + g.R * 0.09], fill=(200, 130, 150))
+
+
+def estudioso(g: G):
+    d = g.d
+    cx, cy, rx, ry, R = g.cx, g.cy, g.rx, g.ry, g.R
+    # lentes redondos
+    marco = (60, 50, 60)
+    ex, ey = rx * 0.4, cy + ry * 0.04 + R * 0.04
+    for s in (-1, 1):
+        x = cx + s * ex
+        d.ellipse([x - R * 0.2, ey - R * 0.2, x + R * 0.2, ey + R * 0.2], outline=marco, width=g.w(0.045))
+    d.arc([cx - ex + R * 0.18, ey - R * 0.12, cx + ex - R * 0.18, ey + R * 0.1], 200, 340, fill=marco,
+          width=g.w(0.04))
+    c, dc = _capa(g)
+    for s in (-1, 1):
+        x = cx + s * ex
+        dc.ellipse([x - R * 0.18, ey - R * 0.18, x + R * 0.18, ey + R * 0.18], fill=(210, 235, 255, 50))
+        dc.line([(x - R * 0.1, ey - R * 0.1), (x - R * 0.02, ey - R * 0.16)], fill=(255, 255, 255, 170),
+                width=g.w(0.03))
+    _poner(g, c)
+    d = g.d
+    # libro abierto en el piso, delante
+    by = cy + ry * 0.42
+    ancho, alto = rx * 0.72, R * 0.5
+    tapa = (60, 110, 180)
+    d.polygon([(cx - ancho - R * 0.05, by + alto + R * 0.06), (cx, by + alto * 0.85 + R * 0.08),
+               (cx + ancho + R * 0.05, by + alto + R * 0.06), (cx + ancho + R * 0.05, by + alto * 0.9),
+               (cx - ancho - R * 0.05, by + alto * 0.9)], fill=tapa)
+    hoja = (255, 252, 240)
+    pasar = math.sin(g.t * 0.05)
+    for s in (-1, 1):
+        d.polygon([(cx, by + alto * 0.12), (cx + s * ancho, by), (cx + s * ancho, by + alto),
+                   (cx, by + alto * 0.95)], fill=hoja, outline=(220, 210, 190))
+        for k in range(4):
+            y = by + alto * (0.25 + 0.17 * k)
+            d.line([(cx + s * ancho * 0.15, y + alto * 0.02), (cx + s * ancho * 0.85, y - alto * 0.04)],
+                   fill=(190, 200, 215), width=g.w(0.02))
+    if pasar > 0.6:                                      # hoja que pasa
+        x = cx + ancho * (1 - (pasar - 0.6) / 0.4 * 2)
+        d.polygon([(cx, by + alto * 0.12), (x, by - R * 0.12), (x, by + alto * 0.88), (cx, by + alto * 0.95)],
+                  fill=(250, 246, 232), outline=(220, 210, 190))
+    # foquito de idea de vez en cuando
+    if (g.t // 30) % 4 == 0:
+        x, y = cx - rx * 0.55, g.tope - R * 0.3
+        c, dc = _capa(g)
+        _circ(dc, x, y, R * 0.24, fill=(255, 230, 120, 110))
+        _poner(g, c, g.WK * 0.015)
+        d = g.d
+        _circ(d, x, y, R * 0.12, fill=(255, 220, 80))
+        d.rectangle([x - R * 0.06, y + R * 0.1, x + R * 0.06, y + R * 0.18], fill=(150, 150, 160))
+
+
 # =============================================================================== catalogo
 @dataclass
 class Tema:
@@ -632,7 +743,17 @@ class Tema:
     color: Callable | None = None
     ojos: str = ""
     sin_diadema: bool = False
+    pose: str = ""                    # "" de pie | "acostado" (boca abajo, mirando al piso)
+    modulo: str = "fechas"
+    fechas: tuple = ()                # modulos externos: (("02-10", "02-14"), ...)
 
+
+# Modulos incluidos (cada usuario elige cuales usar; los externos se agregan sin recompilar)
+MODULOS_BASE = {
+    "fechas": "Fechas especiales (Halloween, Navidad, Fiestas Patrias…)",
+    "divertidos": "Divertidos (recién pagado, pijamada, estudioso)",
+    "anime": "Estilo anime (diseños propios)",
+}
 
 TEMAS: dict[str, Tema] = {t.clave: t for t in [
     Tema("zombi", "Zombi", "Halloween", zombi, color=zombi_color),
@@ -641,24 +762,52 @@ TEMAS: dict[str, Tema] = {t.clave: t for t in [
     Tema("duende", "Duende", "Navidad", duende),
     Tema("reno", "Reno", "Navidad", reno),
     Tema("peruano", "Peruano (chullo y escarapela)", "Fiestas Patrias", peruano, sin_diadema=True),
+    Tema("valentin", "San Valentín", "San Valentín", valentin, detras=valentin_detras),
     Tema("cumple", "Cumpleañero", "Cumpleaños", cumple),
     Tema("carnaval", "Carnavalero", "Carnavales", carnaval),
-    Tema("pagado", "Recién pagado", "Día de pago", detras=pagado_lluvia, ojos="dinero"),
-    Tema("pijama", "Pijamada", "Noche", pijama),
     Tema("anio_nuevo", "Año Nuevo", "Año Nuevo", anio_nuevo),
-    Tema("orejas_electricas", "Orejas eléctricas", "Anime", orejas_electricas),
-    Tema("gorra_entrenador", "Gorra de entrenador", "Anime", gorra_entrenador),
-    Tema("capucha_dino", "Capucha de dino naranja", "Anime", capucha_dino, sin_diadema=True),
-    Tema("capucha_lobo", "Capucha de lobo azul", "Anime", capucha_lobo, sin_diadema=True),
-    Tema("armadura", "Armadura dorada de dragón", "Anime", armadura_dorada),
-    Tema("aura_ki", "Aura de energía", "Anime", detras=aura_ki),
-    Tema("cabello_negro", "Cabello de guerrero", "Anime", cabello_negro),
-    Tema("cabello_azul", "Cabello de guerrero azul + aura", "Anime", cabello_azul, detras=cabello_azul_aura),
+    Tema("pagado", "Recién pagado", "Día de pago", detras=pagado_lluvia, ojos="dinero", modulo="divertidos"),
+    Tema("pijama", "Pijamada", "Noche", pijama, modulo="divertidos"),
+    Tema("estudioso", "Estudioso (leyendo en el piso)", "Divertidos", estudioso, detras=estudioso_detras,
+         pose="acostado", modulo="divertidos"),
+    Tema("orejas_electricas", "Orejas eléctricas", "Anime", orejas_electricas, modulo="anime"),
+    Tema("gorra_entrenador", "Gorra de entrenador", "Anime", gorra_entrenador, modulo="anime"),
+    Tema("capucha_dino", "Capucha de dino naranja", "Anime", capucha_dino, sin_diadema=True, modulo="anime"),
+    Tema("capucha_lobo", "Capucha de lobo azul", "Anime", capucha_lobo, sin_diadema=True, modulo="anime"),
+    Tema("armadura", "Armadura dorada de dragón", "Anime", armadura_dorada, modulo="anime"),
+    Tema("aura_ki", "Aura de energía", "Anime", detras=aura_ki, modulo="anime"),
+    Tema("cabello_negro", "Cabello de guerrero", "Anime", cabello_negro, modulo="anime"),
+    Tema("cabello_azul", "Cabello de guerrero azul + aura", "Anime", cabello_azul, detras=cabello_azul_aura,
+         modulo="anime"),
 ]}
+
+EXTRA: dict[str, Tema] = {}           # cargados desde las carpetas de modulos (ver modulos_disfraz.py)
+MODULOS_EXTRA: dict[str, dict] = {}   # id -> {nombre, autor, ruta, origen, disfraces, error}
 
 
 def obtener(clave: str) -> Tema | None:
-    return TEMAS.get(clave)
+    return TEMAS.get(clave) or EXTRA.get(clave)
+
+
+def todos() -> list[Tema]:
+    return list(TEMAS.values()) + list(EXTRA.values())
+
+
+def modulos_disponibles() -> dict[str, str]:
+    out = dict(MODULOS_BASE)
+    for mid, m in MODULOS_EXTRA.items():
+        out[mid] = m["nombre"] + (f" · {m['autor']}" if m.get("autor") else "")
+    return out
+
+
+def activos(cfg) -> set[str]:
+    inactivos = set(getattr(cfg, "modulos_inactivos", []) or [])
+    return {m for m in modulos_disponibles() if m not in inactivos}
+
+
+def disponibles(cfg) -> list[Tema]:
+    act = activos(cfg)
+    return [t for t in todos() if t.modulo in act]
 
 
 def _ultimo_dia(d: date) -> int:
@@ -682,36 +831,56 @@ def es_dia_pago(d: date, dias_pago) -> bool:
     return False
 
 
-def automatico(ahora: datetime | None = None, cumple: str = "", dias_pago=None) -> str:
-    """Disfraz segun la fecha. cumple = 'DD/MM'. Devuelve '' si no toca ninguno."""
+def _en_rango(d: date, desde: str, hasta: str) -> bool:
+    try:
+        a = tuple(int(x) for x in desde.split("-"))
+        b = tuple(int(x) for x in hasta.split("-"))
+    except (ValueError, AttributeError):
+        return False
+    hoy = (d.month, d.day)
+    return a <= hoy <= b if a <= b else (hoy >= a or hoy <= b)     # rangos que cruzan el año
+
+
+def automatico(ahora: datetime | None = None, cumple: str = "", dias_pago=None, permitidos=None) -> str:
+    """Disfraz segun la fecha. cumple = 'DD/MM'. permitidos = claves usables (None: todas)."""
     ahora = ahora or datetime.now()
     d = ahora.date()
     m, dia = d.month, d.day
+
+    def ok(*claves):
+        libres = [c for c in claves if permitidos is None or c in permitidos]
+        return libres[d.toordinal() % len(libres)] if libres else ""
+
     try:
         cd, cm = (int(x) for x in cumple.split("/")[:2])
-        if (dia, m) == (cd, cm):
+        if (dia, m) == (cd, cm) and ok("cumple"):
             return "cumple"
     except (ValueError, AttributeError):
         pass
-    if (m == 12 and dia >= 30) or (m == 1 and dia <= 2):
-        return "anio_nuevo"
-    if m == 12 and dia <= 26:
-        return ("santa", "duende", "reno")[d.toordinal() % 3]
-    if m == 10 and dia >= 24 or (m == 11 and dia == 1):
-        return ("zombi", "bruja")[d.toordinal() % 2]
-    if m == 7 and 20 <= dia <= 31:
-        return "peruano"
-    if m == 2:
-        return "carnaval"
-    if es_dia_pago(d, dias_pago):
-        return "pagado"
-    if ahora.hour >= 22 or ahora.hour < 6:
-        return "pijama"
+    for t in EXTRA.values():                              # los modulos externos con fecha van primero
+        if (permitidos is None or t.clave in permitidos) and any(_en_rango(d, a, b) for a, b in t.fechas):
+            return t.clave
+    reglas = [
+        ((m == 12 and dia >= 30) or (m == 1 and dia <= 2), ("anio_nuevo",)),
+        (m == 12 and dia <= 26, ("santa", "duende", "reno")),
+        ((m == 10 and dia >= 24) or (m == 11 and dia == 1), ("zombi", "bruja")),
+        (m == 7 and 20 <= dia <= 31, ("peruano",)),
+        (m == 2 and dia in (13, 14), ("valentin",)),
+        (m == 2, ("carnaval",)),
+        (es_dia_pago(d, dias_pago), ("pagado",)),
+        (ahora.hour >= 22 or ahora.hour < 6, ("pijama",)),
+    ]
+    for cumple_regla, claves in reglas:
+        if cumple_regla and ok(*claves):
+            return ok(*claves)
     return ""
 
 
 def elegido(cfg, ahora: datetime | None = None) -> str:
     modo = getattr(cfg, "tema_avatar", "auto") or "auto"
     if modo == "auto":
-        return automatico(ahora, getattr(cfg, "cumpleanos", ""), getattr(cfg, "dias_pago", [15, 30]))
-    return "" if modo == "ninguno" else modo
+        permitidos = {t.clave for t in disponibles(cfg)}
+        return automatico(ahora, getattr(cfg, "cumpleanos", ""), getattr(cfg, "dias_pago", [15, 30]), permitidos)
+    if modo == "ninguno" or not obtener(modo):
+        return ""
+    return modo

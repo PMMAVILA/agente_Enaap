@@ -168,13 +168,8 @@ class FormAjustes(QWidget):
             self.s_tam = QSpinBox(minimum=90, maximum=260, singleStep=10, value=cfg.tam_avatar,
                                   suffix=" px")
             f.addRow("Tamaño:", self.s_tam)
-            from .temas import TEMAS
             self.c_tema = QComboBox()
-            self.c_tema.addItem("Automático según la fecha", "auto")
-            self.c_tema.addItem("Sin disfraz", "ninguno")
-            for t in TEMAS.values():
-                self.c_tema.addItem(f"{t.grupo} · {t.nombre}", t.clave)
-            self.c_tema.setCurrentIndex(max(0, self.c_tema.findData(cfg.tema_avatar)))
+            self._llenar_temas(cfg.tema_avatar)
             self.c_tema.setToolTip("Automático: Halloween, Navidad, Año Nuevo, Fiestas Patrias, Carnavales, "
                                    "tu cumpleaños, días de pago y pijamada de noche")
             f.addRow("Disfraz:", self.c_tema)
@@ -188,6 +183,30 @@ class FormAjustes(QWidget):
             self.k_inicio.setChecked(_autoinicio_activo())
             self.k_inicio.setEnabled(sys.platform == "win32")
             f.addRow("", self.k_inicio)
+            lay.addWidget(g)
+
+            # --- modulos de disfraces: cada usuario elige cuales usar; se agregan sin recompilar
+            g = QGroupBox("Módulos de disfraces")
+            v = QVBoxLayout(g)
+            v.addWidget(QLabel("Marca los módulos que quieres usar. Los nuevos se agregan como carpetas "
+                               "(modulo.json + imágenes PNG) en tu carpeta de disfraces o en "
+                               "<carpeta de red>\\disfraces para todo el equipo.", wordWrap=True, objectName="sub"))
+            from PySide6.QtWidgets import QListWidget
+            self.l_modulos = QListWidget()
+            self.l_modulos.setMaximumHeight(150)
+            v.addWidget(self.l_modulos)
+            self._llenar_modulos(cfg.modulos_inactivos)
+            b_inst, b_carp = _boton("Instalar módulo (.zip)…"), _boton("Abrir carpeta de disfraces")
+            b_ej, b_rel = _boton("Crear plantilla y ejemplo"), _boton("Volver a leer módulos")
+            b_inst.clicked.connect(self._instalar_modulo)
+            b_carp.clicked.connect(self._abrir_carpeta_disfraces)
+            b_ej.clicked.connect(self._crear_ejemplo)
+            b_rel.clicked.connect(self._releer_modulos)
+            fila = QHBoxLayout()
+            for b in (b_inst, b_carp, b_ej, b_rel):
+                fila.addWidget(b)
+            fila.addStretch(1)
+            v.addLayout(fila)
             lay.addWidget(g)
 
         if not asistente:
@@ -420,6 +439,74 @@ class FormAjustes(QWidget):
             self.e_cred.setText(f)
             self.b_google.setVisible(not self.asistente)
 
+    # ------------------------------------------------------------------ disfraces
+    def _llenar_temas(self, actual: str):
+        from .temas import modulos_disponibles, todos
+        nombres = modulos_disponibles()
+        self.c_tema.clear()
+        self.c_tema.addItem("Automático según la fecha", "auto")
+        self.c_tema.addItem("Sin disfraz", "ninguno")
+        for t in todos():
+            extra = "" if t.modulo in ("fechas", "divertidos", "anime") else f"  [{nombres.get(t.modulo, '')}]"
+            self.c_tema.addItem(f"{t.grupo} · {t.nombre}{extra}", t.clave)
+        self.c_tema.setCurrentIndex(max(0, self.c_tema.findData(actual)))
+
+    def _llenar_modulos(self, inactivos):
+        from PySide6.QtWidgets import QListWidgetItem
+        from .temas import MODULOS_EXTRA, modulos_disponibles
+        self.l_modulos.clear()
+        for mid, nombre in modulos_disponibles().items():
+            info = MODULOS_EXTRA.get(mid, {})
+            origen = {"local": " · en este equipo", "red": " · carpeta de red"}.get(info.get("origen"), "")
+            txt = nombre + origen + (f"  ⚠ {info['error']}" if info.get("error") else "")
+            it = QListWidgetItem(txt)
+            it.setData(Qt.UserRole, mid)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Unchecked if mid in (inactivos or []) else Qt.Checked)
+            if info.get("disfraces"):
+                it.setToolTip("Disfraces: " + ", ".join(info["disfraces"]))
+            self.l_modulos.addItem(it)
+
+    def _inactivos_marcados(self):
+        return [self.l_modulos.item(i).data(Qt.UserRole) for i in range(self.l_modulos.count())
+                if self.l_modulos.item(i).checkState() != Qt.Checked]
+
+    def _releer_modulos(self):
+        from .. import modulos_disfraz
+        inactivos = self._inactivos_marcados()
+        modulos_disfraz.recargar(self.cfg)
+        self._llenar_modulos(inactivos)
+        self._llenar_temas(self.c_tema.currentData())
+
+    def _instalar_modulo(self):
+        from .. import modulos_disfraz
+        ruta, _ = QFileDialog.getOpenFileName(self, "Instalar módulo de disfraces", "", "Módulo de Enaap (*.zip)")
+        if not ruta:
+            return
+        try:
+            carpeta = modulos_disfraz.instalar_zip(ruta)
+        except Exception as e:
+            QMessageBox.warning(self, "Disfraces", f"No pude instalar el módulo:\n{e}")
+            return
+        self._releer_modulos()
+        QMessageBox.information(self, "Disfraces", f"Módulo instalado en:\n{carpeta}")
+
+    def _abrir_carpeta_disfraces(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        from .. import modulos_disfraz
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(modulos_disfraz.carpeta_local())))
+
+    def _crear_ejemplo(self):
+        from .. import modulos_disfraz
+        carpeta = modulos_disfraz.crear_ejemplo()
+        self._releer_modulos()
+        QMessageBox.information(self, "Disfraces",
+                                f"Creé un módulo de ejemplo con su plantilla y un LEEME en:\n{carpeta}\n\n"
+                                "Cópialo con otro nombre, dibuja tu disfraz sobre plantilla_disfraz.png "
+                                "y edita modulo.json.")
+        self._abrir_carpeta_disfraces()
+
     def leer(self) -> Config:
         c = self.cfg
         c.nombre = self.e_nombre.text().strip()
@@ -446,6 +533,8 @@ class FormAjustes(QWidget):
             c.racha_fines_libres = self.k_fines.isChecked()
             c.tam_avatar = self.s_tam.value()
             c.tema_avatar = self.c_tema.currentData()
+            c.modulos_inactivos = [self.l_modulos.item(i).data(Qt.UserRole) for i in range(self.l_modulos.count())
+                                   if self.l_modulos.item(i).checkState() != Qt.Checked]
             c.cumpleanos = self.e_cumple.text().strip()
             c.dias_pago = [int(x) for x in self.e_pago.text().replace(";", ",").split(",")
                            if x.strip().isdigit() and 1 <= int(x) <= 31]

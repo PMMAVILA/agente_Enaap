@@ -64,6 +64,7 @@ class EnaapRender:
         self.dormido = False
         self.levantado = False
         self.tema = ""              # disfraz (ver temas.py)
+        self.posicion_disfraz = False   # usa la posicion de disfraz aunque no haya tema (plantilla)
         self.look = [0.0, 0.0]
         self._golpes: list[int] = []
 
@@ -142,8 +143,9 @@ class EnaapRender:
         triste = self.triste and not happy and not mareo and not sorpresa
 
         # con disfraz el cuerpo baja y se achica un poco: deja lugar a sombreros, cuernos y cabello
-        R = WK * (0.255 if tema else 0.30)
-        base_cy = WK * (0.62 if tema else 0.56)
+        disfrazado = tema is not None or self.posicion_disfraz
+        R = WK * (0.255 if disfrazado else 0.30)
+        base_cy = WK * (0.62 if disfrazado else 0.56)
         shake = 0.0
         if angry:
             shake = math.sin(t * 2.0) * R * 0.03
@@ -164,6 +166,11 @@ class EnaapRender:
         rx = R * (1.02 + sq * 0.5 - st * 0.45)
         ry = R * (0.94 * breathe - sq * 0.45 + st)
         cy += sq * R * 0.28                                   # aplastado: baja al suelo
+        if tema and tema.pose == "acostado":            # echado boca abajo, mirando el libro
+            rx *= 1.28
+            ry *= 0.7
+            cy += R * 0.32
+            self.look[1] += (0.75 - self.look[1]) * 0.3
         rad = min(rx, ry) * 0.82
 
         if not self.sin_sombra:

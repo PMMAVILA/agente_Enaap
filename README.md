@@ -41,6 +41,55 @@ Ctrl + rueda del mouse o desde Configuración.
 | **Ctrl + clic izquierdo** | Barra rápida: recordatorio, reunión, buscar, Hoy, agenda, avance, correo, ocultar |
 | Clic central o Ctrl + clic derecho | Menú |
 
+## Disfraces
+
+En **Configuración → Avatar → Disfraz** (o Ctrl+K y escribe «disfraz», o Ctrl+clic → Disfraz).
+En **Automático** Enaap se viste solo según la fecha:
+
+| Cuándo | Disfraz |
+|---|---|
+| 24 oct – 1 nov | Zombi o bruja |
+| 1 – 26 dic | Papá Noel, duende o reno |
+| 30 dic – 2 ene | Año Nuevo |
+| 20 – 31 jul | Peruano (chullo, escarapela y bandera) |
+| 13 – 14 feb | San Valentín |
+| Febrero | Carnavalero |
+| Tu cumpleaños (DD/MM en Configuración) | Cumpleañero |
+| Días de pago y el día siguiente (15 y fin de mes por defecto) | Recién pagado |
+| De 22:00 a 6:00 | Pijamada |
+
+También a mano: Estudioso (echado leyendo un libro) y los diseños propios de estilo anime.
+
+### Módulos de disfraces (sin recompilar)
+
+Cada usuario marca qué módulos usa en **Configuración → Módulos de disfraces**. Un módulo es una
+carpeta con `modulo.json` e imágenes PNG; se pone en la carpeta de disfraces de cada equipo
+(botón «Abrir carpeta de disfraces») o en `<carpeta de red>\disfraces\` para todo el equipo.
+También se instala desde un `.zip`.
+
+El botón **Crear plantilla y ejemplo** genera un módulo funcional con `plantilla_disfraz.png`
+(Enaap en 512×512) y un LEEME: dibujas el disfraz en una capa encima de la plantilla, lo exportas
+como PNG transparente y editas `modulo.json`:
+
+```json
+{
+  "nombre": "Graduación",
+  "autor": "Comunicaciones",
+  "disfraces": [{
+    "clave": "toga", "nombre": "Toga y birrete", "grupo": "Graduación",
+    "delante": "toga_delante.png", "detras": "toga_detras.png",
+    "color_cuerpo": "#F0B9C8", "mezcla_color": 0.6,
+    "sin_diadema": false, "ojos": "", "pose": "",
+    "particulas": {"imagen": "estrella.png", "cantidad": 6, "tamano": 0.2},
+    "fechas": [["12-15", "12-20"]]
+  }]
+}
+```
+
+El disfraz sigue a Enaap cuando salta, se aplasta o se mueve. `fechas` (MM-DD) hace que el modo
+automático lo use esos días. Por seguridad un módulo solo trae JSON y PNG: no ejecuta código.
+Usa dibujos propios o con permiso de su autor.
+
 ## Buscar o crear con Ctrl+K
 
 Una ventana flotante para ir a cualquier opción, encontrar un pendiente, una reunión o un
