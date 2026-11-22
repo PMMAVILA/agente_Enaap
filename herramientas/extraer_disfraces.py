@@ -46,6 +46,12 @@ pastillas.sort(key=lambda p: (round(p[1] / 80), p[0]))
 print("etiquetas", len(pastillas))
 assert len(pastillas) == len(nombres), (len(pastillas), len(nombres))
 filas = sorted({round(p[1] / 80) for p in pastillas})
+# detalles de cara por disfraz: (tipo, centro_u, centro_w, radio_u, radio_w)
+DETALLES = {
+    "Sanji": [("trazo", 0.42, -0.42, 0.3, 0.17)],
+    "Roronoa Zoro": [("parche", 0.4, 0.0, 0.27, 0.42)],
+    "Jinbe": [("tatuaje", 0.0, 0.0, 1.0, 0.9)],
+}
 L = 512
 R0 = 0.255 * L
 RX0, RY0 = R0 * 1.02, R0 * 0.94
@@ -142,7 +148,19 @@ for nombre, (px, ptop, pbot) in zip(nombres, pastillas):
         buenos.append(k_)
     disfraz = np.isin(ld, buenos)
     disfraz = nd.binary_closing(disfraz, iterations=1)
-    alfa = Image.fromarray((disfraz * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.7))
+    # detalles sobre la cara que el filtro quita (u, w relativos al cuerpo: (x-cx)/rx, (y-audifono)/rx)
+    u, w = (xx - cx_t) / rx_t, (yy - cup_y) / rx_t
+    alfa_arr = disfraz.astype(float)
+    for tipo, cu, cw, ru, rw in DETALLES.get(nombre, []):
+        zona = ((u - cu) / ru) ** 2 + ((w - cw) / rw) ** 2 < 1
+        if tipo == "trazo":            # trazos oscuros/no rosados (ceja, cicatriz)
+            alfa_arr[zona & ~rosa_cuerpo & (tv < 0.75)] = 1
+        elif tipo == "parche":         # parche opaco con borde suave (tapa el ojo de Enaap)
+            d_ = np.sqrt(((u - cu) / ru) ** 2 + ((w - cw) / rw) ** 2)
+            alfa_arr = np.maximum(alfa_arr, np.clip((1 - d_) / 0.25, 0, 1))
+        elif tipo == "tatuaje":        # tatuajes amarillos sobre la piel
+            alfa_arr[zona & (th > 25) & (th < 70) & (ts > 0.18) & (tv > 0.55)] = 1
+    alfa = Image.fromarray((np.clip(alfa_arr, 0, 1) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.7))
     rec = Image.fromarray(t.astype(np.uint8)).convert("RGBA")
     rec.putalpha(alfa)
     k = RX0 / rx_t
