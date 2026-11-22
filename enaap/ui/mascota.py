@@ -63,6 +63,7 @@ class EnaapRender:
         self.triste = False
         self.dormido = False
         self.levantado = False
+        self.tema = ""              # disfraz (ver temas.py)
         self.look = [0.0, 0.0]
         self._golpes: list[int] = []
 
@@ -126,7 +127,11 @@ class EnaapRender:
         img = Image.new("RGBA", (WK, WK), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
         t = self.t
+        from . import temas
+        tema = temas.obtener(self.tema)
         col = self.color_cuerpo()
+        if tema and tema.color:
+            col = tema.color(col)
         agit = self.agit
         angry = self.enojado
         worry = 1.0 if angry else max(0.0, min(1.0, (agit - 0.35) / 0.6))
@@ -136,7 +141,9 @@ class EnaapRender:
         dormido = self.dormido and not (happy or mareo or sorpresa)
         triste = self.triste and not happy and not mareo and not sorpresa
 
-        R = WK * 0.30
+        # con disfraz el cuerpo baja y se achica un poco: deja lugar a sombreros, cuernos y cabello
+        R = WK * (0.255 if tema else 0.30)
+        base_cy = WK * (0.62 if tema else 0.56)
         shake = 0.0
         if angry:
             shake = math.sin(t * 2.0) * R * 0.03
@@ -153,7 +160,7 @@ class EnaapRender:
         st = self.stretch * 0.16
 
         cx = WK / 2 + shake + sway + self.tilt_x * R * 0.15
-        cy = WK * 0.56 - up
+        cy = base_cy - up
         rx = R * (1.02 + sq * 0.5 - st * 0.45)
         ry = R * (0.94 * breathe - sq * 0.45 + st)
         cy += sq * R * 0.28                                   # aplastado: baja al suelo
@@ -163,12 +170,16 @@ class EnaapRender:
             sh = Image.new("RGBA", (WK, WK), (0, 0, 0, 0))
             lejos = 1 - min(1.0, up / (R * 0.4) + self.stretch * 0.6)
             sw = rx * (0.55 + 0.37 * lejos)
-            base_y = WK * 0.56 + R * 0.94
+            base_y = base_cy + R * 0.94
             ImageDraw.Draw(sh).ellipse([WK / 2 - sw, base_y, WK / 2 + sw, base_y + R * 0.26],
                                        fill=(20, 20, 30, int(30 + 50 * lejos)))
             img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(WK * 0.02)))
 
-        if self.con_diadema:
+        geo = temas.G(img, cx, cy, rx, ry, R, t, WK)
+        if tema and tema.detras:
+            tema.detras(geo)
+        diadema = self.con_diadema and not (tema and tema.sin_diadema)
+        if diadema:
             bw = max(1, int(R * 0.13))
             d.arc([cx - rx * 1.04, cy - ry * 1.04, cx + rx * 1.04, cy + ry * 1.04],
                   186, 354, fill=DIADEMA, width=bw)
@@ -182,7 +193,7 @@ class EnaapRender:
         img.alpha_composite(gl.filter(ImageFilter.GaussianBlur(WK * 0.015)))
         d = ImageDraw.Draw(img)
 
-        if self.con_diadema:
+        if diadema:
             self._diadema(d, cx, cy, rx, ry, R)
 
         if agit < 0.42 or happy or dormido:
@@ -196,7 +207,12 @@ class EnaapRender:
             img.alpha_composite(ch.filter(ImageFilter.GaussianBlur(WK * 0.012)))
             d = ImageDraw.Draw(img)
 
-        self._ojos(d, cx, cy, rx, ry, R, agit, worry, angry, happy, mareo, triste, sorpresa, dormido)
+        if tema and tema.ojos == "dinero" and not (mareo or dormido or triste):
+            blinkF = 1.0 if self.blink == 0 else 0.3
+            temas.ojos_dinero(geo, blinkF)
+            d = ImageDraw.Draw(img)
+        else:
+            self._ojos(d, cx, cy, rx, ry, R, agit, worry, angry, happy, mareo, triste, sorpresa, dormido)
 
         if angry:
             self._marca_enojo(d, cx, cy, rx, ry, R, t)
@@ -204,6 +220,8 @@ class EnaapRender:
             self._lagrimas(d, cx, rx * 0.4, cy + ry * 0.04, R * 0.45, R, t)
         if self.levantado:
             self._piecitos(d, cx, cy, rx, ry, R, t, col)
+        if tema and tema.delante:
+            tema.delante(geo)
 
         return img.resize((self.tam, self.tam), Image.LANCZOS)
 

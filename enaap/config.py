@@ -134,6 +134,9 @@ class Config:
     resumen_ultimo_dia: str = ""          # fecha ISO del ultimo resumen mostrado
     posicion: list = field(default_factory=list)   # [x, y] del avatar
     tam_avatar: int = 150
+    tema_avatar: str = "auto"          # auto (segun la fecha) | ninguno | clave de ui/temas.py
+    cumpleanos: str = ""               # DD/MM, para el disfraz de cumpleaños
+    dias_pago: list = field(default_factory=lambda: [15, 30])   # 30 = fin de mes
     sonido: bool = True
     configurado: bool = False
 

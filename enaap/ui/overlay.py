@@ -96,7 +96,7 @@ class Overlay(QWidget):
         tam = max(90, min(260, tam))
         viejo = self.render_
         self.render_ = EnaapRender(tam)
-        for k in ("agit", "enojado", "triste", "dormido"):
+        for k in ("agit", "enojado", "triste", "dormido", "tema"):
             setattr(self.render_, k, getattr(viejo, k))
         self.tam = tam
         self.margen_sup = int(tam * 0.3)

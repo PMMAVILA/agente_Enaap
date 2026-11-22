@@ -168,6 +168,22 @@ class FormAjustes(QWidget):
             self.s_tam = QSpinBox(minimum=90, maximum=260, singleStep=10, value=cfg.tam_avatar,
                                   suffix=" px")
             f.addRow("Tamaño:", self.s_tam)
+            from .temas import TEMAS
+            self.c_tema = QComboBox()
+            self.c_tema.addItem("Automático según la fecha", "auto")
+            self.c_tema.addItem("Sin disfraz", "ninguno")
+            for t in TEMAS.values():
+                self.c_tema.addItem(f"{t.grupo} · {t.nombre}", t.clave)
+            self.c_tema.setCurrentIndex(max(0, self.c_tema.findData(cfg.tema_avatar)))
+            self.c_tema.setToolTip("Automático: Halloween, Navidad, Año Nuevo, Fiestas Patrias, Carnavales, "
+                                   "tu cumpleaños, días de pago y pijamada de noche")
+            f.addRow("Disfraz:", self.c_tema)
+            self.e_cumple = QLineEdit(cfg.cumpleanos, placeholderText="DD/MM, p. ej. 14/03")
+            self.e_cumple.setMaxLength(5)
+            f.addRow("Tu cumpleaños:", self.e_cumple)
+            self.e_pago = QLineEdit(", ".join(str(x) for x in cfg.dias_pago), placeholderText="15, 30")
+            self.e_pago.setToolTip("Días del mes en que te pagan (30 = fin de mes). Enaap se pone «recién pagado».")
+            f.addRow("Días de pago:", self.e_pago)
             self.k_inicio = QCheckBox("Iniciar con Windows")
             self.k_inicio.setChecked(_autoinicio_activo())
             self.k_inicio.setEnabled(sys.platform == "win32")
@@ -429,6 +445,10 @@ class FormAjustes(QWidget):
             c.meta_diaria = self.s_meta.value()
             c.racha_fines_libres = self.k_fines.isChecked()
             c.tam_avatar = self.s_tam.value()
+            c.tema_avatar = self.c_tema.currentData()
+            c.cumpleanos = self.e_cumple.text().strip()
+            c.dias_pago = [int(x) for x in self.e_pago.text().replace(";", ",").split(",")
+                           if x.strip().isdigit() and 1 <= int(x) <= 31]
             if sys.platform == "win32":
                 _autoinicio(self.k_inicio.isChecked())
         return c

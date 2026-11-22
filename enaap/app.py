@@ -98,6 +98,10 @@ class App:
         self.overlay.show()
         self.n.iniciar()
 
+        self._tema_actual = None
+        self._aplicar_tema(anunciar=False)
+        self.t_tema = QTimer(timeout=self._aplicar_tema, interval=10 * 60_000)   # cambia a medianoche, de noche…
+        self.t_tema.start()
         self.t_charla = QTimer(timeout=self._charla, interval=15 * 60_000)
         self.t_charla.start()
         QTimer.singleShot(1200, self._saludo)
@@ -307,6 +311,28 @@ class App:
         self.panel.raise_()
         self.panel.activateWindow()
 
+    # ------------------------------------------------------------------ disfraces
+    def _aplicar_tema(self, anunciar: bool = True):
+        from .ui import temas
+        clave = temas.elegido(self.cfg)
+        self.overlay.render_.tema = clave
+        if clave != self._tema_actual:
+            previo, self._tema_actual = self._tema_actual, clave
+            if anunciar and previo is not None and clave:
+                frases = {"cumple": "¡Feliz cumpleaños! 🎂 Hoy me puse mi gorrito de fiesta.",
+                          "pagado": "¡Llegó la quincena! 💸",
+                          "pijama": "Ya es de noche… me puse mi gorro de dormir 😴",
+                          "anio_nuevo": "¡Feliz Año Nuevo! 🎉"}
+                self.overlay.decir(frases.get(clave, f"¡Mira mi disfraz: {temas.TEMAS[clave].nombre}!"), 6)
+                self.overlay.celebrar()
+        self.overlay.update()
+
+    def poner_tema(self, clave: str):
+        """clave de temas.py, 'auto' o 'ninguno'."""
+        self.cfg.tema_avatar = clave
+        self.cfg.guardar()
+        self._aplicar_tema()
+
     def abrir_paleta(self):
         self.paleta.alternar()
 
@@ -325,6 +351,7 @@ class App:
                         ("Avance", "avance", lambda: self.abrir_panel("📊"), "#C6821E")]
             if self.cfg.puede("correo"):
                 acciones.append(("Correo", "refrescar", self.n.revisar_correo, ""))
+            acciones.append(("Disfraz", "disfraz", lambda: self.paleta.mostrar("disfraz "), "#B05CC8"))
             acciones.append(("Ocultar", "ocultar", self._alternar_avatar, "#6B8A78"))
             self.barra = BarraEnaap(acciones)
         if self.barra.isVisible():
@@ -343,6 +370,7 @@ class App:
     def _ajustes_cambiados(self, cfg):
         self.cfg = cfg
         self.barra = None                       # se rehace con las opciones del nuevo perfil
+        self._aplicar_tema()
         self._aplicar_roles_fijados()
         self.overlay.cambiar_tam(cfg.tam_avatar)
         self.n.t_correo.stop()

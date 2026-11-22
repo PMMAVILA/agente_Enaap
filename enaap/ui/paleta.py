@@ -194,6 +194,9 @@ class Paleta(QWidget):
                    "Crear", claves="crear tarea alarma"),
             Opcion("Nueva reunión o sesión", "reunion", a.nueva_reunion, "Se sincroniza con tu agenda", "Crear",
                    claves="crear evento sesion convocatoria"),
+            Opcion("Cambiar el disfraz de Enaap", "disfraz", lambda: QTimer.singleShot(0, lambda: self.mostrar("disfraz ")),
+                   "Halloween, Navidad, cumpleaños, anime…", "Enaap", color="#B05CC8",
+                   claves="tema traje halloween navidad avatar"),
             Opcion("Mostrar u ocultar a Enaap", "ocultar", a._alternar_avatar, "El avatar del escritorio", "Enaap",
                    claves="avatar mascota esconder"),
             Opcion("Traer a Enaap al frente", "panel", a._traer_avatar, "", "Enaap", claves="avatar mascota"),
@@ -237,6 +240,22 @@ class Paleta(QWidget):
                 ops.append(Opcion(c.asunto or "(sin asunto)", "correo", lambda c=c: self.n.abrir_correo(c),
                                   f"{c.remitente} · Enter abre el correo", "Correos",
                                   color=COLOR_PRIORIDAD.get(c.prioridad, COLORS["accent"]), claves=c.remitente))
+        return ops
+
+    def _disfraces(self) -> list[Opcion]:
+        from .temas import TEMAS
+        a = self.app
+        actual = self.n.cfg.tema_avatar
+        ops = [Opcion("Disfraz automático según la fecha", "disfraz", lambda: a.poner_tema("auto"),
+                      "Halloween, Navidad, cumpleaños, quincena, noche…", "Disfraces", color="#B05CC8",
+                      claves="disfraz tema auto", atajo="actual" if actual == "auto" else ""),
+               Opcion("Sin disfraz", "disfraz", lambda: a.poner_tema("ninguno"), "Enaap normal", "Disfraces",
+                      color="#B05CC8", claves="disfraz tema ninguno normal",
+                      atajo="actual" if actual == "ninguno" else "")]
+        for t in TEMAS.values():
+            ops.append(Opcion(f"Disfraz: {t.nombre}", "disfraz", lambda k=t.clave: a.poner_tema(k), t.grupo,
+                              "Disfraces", color="#B05CC8", claves="disfraz tema traje",
+                              atajo="actual" if actual == t.clave else ""))
         return ops
 
     def _completar(self, r):
@@ -285,7 +304,7 @@ class Paleta(QWidget):
                 grupos["Pendientes"] = [(0, o) for o in pend]
         else:
             palabras = q.split()
-            for o in self._acciones() + self._datos():
+            for o in self._acciones() + self._datos() + self._disfraces():
                 heno = normalizar(f"{o.titulo} {o.detalle} {o.claves}")
                 if all(p in heno for p in palabras):
                     tit = normalizar(o.titulo)
@@ -298,7 +317,7 @@ class Paleta(QWidget):
                     grupos["Crear"] = [(9, o) for o in crear]
                 else:
                     grupos = {"Crear": [(0, o) for o in crear]}
-        orden = ["Crear", "Ir a", "Pendientes", "Agenda", "Correos", "Acciones", "Enaap"]
+        orden = ["Crear", "Disfraces", "Ir a", "Pendientes", "Agenda", "Correos", "Acciones", "Enaap"]
         if q and "Crear" in grupos and len(grupos) > 1:
             orden = orden[1:] + ["Crear"]
         self.lista.setUpdatesEnabled(False)
@@ -308,7 +327,7 @@ class Paleta(QWidget):
             cab.setData(ROL, g)
             cab.setFlags(Qt.NoItemFlags)
             self.lista.addItem(cab)
-            limite = 8 if q else 20
+            limite = 30 if g == "Disfraces" else (8 if q else 20)
             for _, o in sorted(grupos[g], key=lambda x: x[0])[:limite]:
                 it = QListWidgetItem()
                 it.setData(ROL, o)
