@@ -1,0 +1,12 @@
+{
+  "nombre": "Mis creaciones",
+  "autor": "Equipo Enaap",
+  "disfraces": [
+    {"clave": "agumon", "nombre": "Agumon", "grupo": "Digimon", "delante": "agumon.png"},
+    {"clave": "gabumon", "nombre": "Gabumon", "grupo": "Digimon", "delante": "gabumon.png"},
+    {"clave": "wargreymon", "nombre": "WarGreymon", "grupo": "Digimon", "delante": "wargreymon.png"},
+    {"clave": "aura", "nombre": "Aura Dragon Ball", "grupo": "Dragon Ball", "delante": "aura.png"},
+    {"clave": "goku", "nombre": "Goku Base", "grupo": "Dragon Ball", "delante": "goku.png"},
+    {"clave": "ssj", "nombre": "Goku SSJ Blue", "grupo": "Dragon Ball", "delante": "ssj.png"}
+  ]
+}

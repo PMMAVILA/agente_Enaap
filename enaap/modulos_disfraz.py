@@ -62,8 +62,14 @@ def carpeta_local() -> Path:
     return p
 
 
+def carpeta_incluida() -> Path:
+    """Modulos que vienen con la app (p. ej. «Mis creaciones»)."""
+    from .app import ruta_asset
+    return Path(ruta_asset("disfraces"))
+
+
 def carpetas(cfg) -> list[tuple[str, Path]]:
-    out = [("local", carpeta_local())]
+    out = [("incluido", carpeta_incluida()), ("local", carpeta_local())]
     if getattr(cfg, "carpeta_red", ""):
         out.append(("red", Path(cfg.carpeta_red) / "disfraces"))
     return out

@@ -58,7 +58,7 @@ En **Automático** Enaap se viste solo según la fecha:
 | Días de pago y el día siguiente (15 y fin de mes por defecto) | Recién pagado |
 | De 22:00 a 6:00 | Pijamada |
 
-También a mano: Estudioso (anteojos, lápiz y corbatín) y los disfraces estilo anime.
+También a mano: Estudioso (anteojos, lápiz y corbatín), estilo anime y el módulo incluido «Mis creaciones» (Agumon, Gabumon, WarGreymon, Aura Dragon Ball, Goku Base y Goku SSJ Blue).
 
 ### Módulos de disfraces (sin recompilar)
 

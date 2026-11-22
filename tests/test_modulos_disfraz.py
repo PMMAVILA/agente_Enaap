@@ -72,6 +72,22 @@ def test_imagen_fuera_del_modulo_se_rechaza(tmp_path, monkeypatch):
     M.recargar(_cfg(tmp_path))
     try:
         assert "imagen no válida" in temas.MODULOS_EXTRA["local:m"]["error"]
-        assert not temas.EXTRA
+        assert not [k for k in temas.EXTRA if k.startswith("local:m/")]
+    finally:
+        M.aplicar({}, {})
+
+
+def test_creaciones_incluidas(tmp_path, monkeypatch):
+    monkeypatch.setattr(M, "carpeta_local", lambda: tmp_path)
+    M.recargar(_cfg(tmp_path))
+    try:
+        info = temas.MODULOS_EXTRA["incluido:creaciones"]
+        assert not info["error"]
+        assert info["disfraces"] == ["Agumon", "Gabumon", "WarGreymon", "Aura Dragon Ball", "Goku Base", "Goku SSJ Blue"]
+        for k in [k for k in temas.EXTRA if k.startswith("incluido:creaciones/")]:
+            r = EnaapRender(150)
+            r.tema = k
+            r.avanzar()
+            assert r.frame().size == (150, 150)
     finally:
         M.aplicar({}, {})

@@ -457,7 +457,8 @@ class FormAjustes(QWidget):
         self.l_modulos.clear()
         for mid, nombre in modulos_disponibles().items():
             info = MODULOS_EXTRA.get(mid, {})
-            origen = {"local": " · en este equipo", "red": " · carpeta de red"}.get(info.get("origen"), "")
+            origen = {"local": " · en este equipo", "red": " · carpeta de red",
+                      "incluido": " · incluido"}.get(info.get("origen"), "")
             txt = nombre + origen + (f"  ⚠ {info['error']}" if info.get("error") else "")
             it = QListWidgetItem(txt)
             it.setData(Qt.UserRole, mid)
