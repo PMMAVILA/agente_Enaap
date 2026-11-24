@@ -26,6 +26,7 @@ class Interpretacion:
     es_reunion: bool
     prioridad: str
     descripcion: str            # texto para mostrar: «mañana 10:00 · reunión de 1 h»
+    repetir: str = ""           # regla de repeticion (repetir.py) si dice «todos los lunes», «cada mes»…
 
 
 def _sin_tildes(t: str) -> str:
@@ -52,6 +53,44 @@ def interpretar(texto: str, ahora: datetime | None = None) -> Interpretacion:
         if m:
             prioridad = "alta"
             marcar(m)
+
+    # repeticion: «todos los lunes y jueves», «cada día», «de lunes a viernes», «cada mes el 5», «fin de mes»
+    repetir = ""
+    nombres_dia = "lunes|martes|miercoles|jueves|viernes|sabado|domingo"
+    m = re.search(r"\b(de lunes a viernes|dias (?:laborables|habiles)|cada dia (?:laborable|habil))\b", t)
+    if m:
+        repetir = "laborables"
+        marcar(m)
+    if not repetir:
+        m = re.search(r"\b(todos los dias|cada dia|diariamente|a diario)\b", t)
+        if m:
+            repetir = "diario"
+            marcar(m)
+    if not repetir:
+        m = re.search(rf"\b(?:todos los|cada)\s+((?:{nombres_dia})(?:\s*(?:,|y)\s*(?:{nombres_dia}))*)\b", t)
+        if m:
+            dias = sorted({DIAS[x] for x in re.findall(nombres_dia, m.group(1))})
+            repetir = "semanal:" + ",".join(str(x) for x in dias)
+            marcar(m)
+    if not repetir:
+        m = re.search(r"\b(?:cada|todos los|el ultimo dia de cada|a)\s*fin(?:es)? de mes\b|\bultimo dia de cada mes\b", t)
+        if m:
+            repetir = "fin_de_mes"
+            marcar(m)
+    if not repetir:
+        m = (re.search(r"\b(?:el|los)\s+(\d{1,2})\s+de cada mes\b", t)
+             or re.search(r"\b(?:cada mes|todos los meses|mensualmente)(?:\s+el\s+(\d{1,2}))?\b", t))
+        if m:
+            repetir = f"mensual:{int(m.group(1))}" if m.group(1) else "mensual"
+            marcar(m)
+    if not repetir:
+        m = re.search(r"\b(cada año|todos los años|anualmente)\b", t)
+        if m:
+            repetir = "anual"
+            marcar(m)
+
+    for a, b in quitar:                          # lo ya interpretado no se vuelve a leer como dia u hora
+        t = t[:a] + " " * (b - a) + t[b:]
 
     # dia
     dia = None
@@ -108,6 +147,13 @@ def interpretar(texto: str, ahora: datetime | None = None) -> Interpretacion:
                 hora = (hora[0] + 12, hora[1])
             marcar(m)
 
+    if repetir and dia is None:                  # primera ocurrencia de la regla
+        from .repetir import normalizar as _norm_rep, primera
+        h = hora or (9, 0)
+        regla = repetir if repetir != "mensual" else f"mensual:{ahora.day}"
+        prim = primera(_norm_rep(regla, ahora), h, ahora)
+        dia, hora = prim.date(), (prim.hour, prim.minute)
+        repetir = regla
     if hora is not None and dia is None:
         dia = ahora.date()
         if (hora[0], hora[1]) <= (ahora.hour, ahora.minute):
@@ -139,4 +185,7 @@ def interpretar(texto: str, ahora: datetime | None = None) -> Interpretacion:
         partes.append("reunión de 1 h")
     if prioridad != "media":
         partes.append({"critica": "prioridad crítica", "alta": "prioridad alta"}[prioridad])
-    return Interpretacion(titulo, fecha, hora is not None, es_reunion, prioridad, " · ".join(partes))
+    if repetir:
+        from .repetir import describir
+        partes.append(f"↻ {describir(repetir)}")
+    return Interpretacion(titulo, fecha, hora is not None, es_reunion, prioridad, " · ".join(partes), repetir)

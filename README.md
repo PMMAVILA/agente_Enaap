@@ -148,6 +148,26 @@ o Ctrl+K «acta». Escribes asistentes, acuerdos y tareas con responsable, plazo
 las tuyas se crean en tu agenda y las de otra persona quedan asignadas en la suya. El acta se
 guarda como texto en `datos/actas` (y en la carpeta compartida) y se puede copiar o enviar por correo.
 
+## Recordatorios que se repiten
+
+Escribe como lo dirías: «Enviar reporte todos los lunes 9am», «Revisar bandeja de lunes a
+viernes 8:30», «Pagar alquiler el 5 de cada mes», «Cierre contable cada fin de mes».
+O en Recordatorios → **Repetir** (diario, de lunes a viernes, semanal, mensual, fin de mes,
+anual). Al marcarlo como hecho, Enaap programa solo el siguiente.
+
+## Seguimiento de las actas
+
+Cada acta recuerda qué tareas creó. En la siguiente reunión con el mismo nombre, el aviso de
+«Preparar reunión» muestra las que siguen abiertas (y si están vencidas), y la nueva acta
+empieza con «Tareas del acta anterior: 2 de 3 cumplidas».
+
+## Reporte semanal (Excel)
+
+Ctrl+K «reporte», **Tablero del equipo → Reporte semanal**, o el viernes desde las 16:00
+Enaap lo ofrece solo. Hojas: **Mi semana** (logros por día con gráfico, meta, racha,
+concentración), y para supervisor/ejecutivo **Equipo** (carga, vencidos, correos, sin respuesta),
+**Actas** (acuerdos y tareas cumplidas/pendientes) y **Avisos** (quién los leyó).
+
 ## Buscar o crear con Ctrl+K
 
 Una ventana flotante para ir a cualquier opción, encontrar un pendiente, una reunión o un

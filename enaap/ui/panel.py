@@ -126,6 +126,7 @@ def _saludo_hora() -> str:
 
 class Panel(QWidget):
     pedir_paleta = Signal()            # Ctrl+K o el buscador de la barra superior
+    pedir_reporte = Signal()           # «Reporte semanal» (lo genera la app)
 
     def __init__(self, nucleo, icono: QIcon):
         super().__init__(None, Qt.Window)
@@ -266,6 +267,7 @@ class Panel(QWidget):
             from .tablero import TableroEquipo
             self.tablero = TableroEquipo(self.n)
             self.tablero.ver_agenda.connect(self._agenda_de)
+            self.tablero.pedir_reporte.connect(self.pedir_reporte.emit)
             agregar("tablero", self.tablero)
             agregar("equipo", self._tab_equipo())
         agregar("ajustes", self._tab_ajustes())
@@ -421,12 +423,13 @@ class Panel(QWidget):
         destinos = ["local"] + (["red"] if self.n.cfg.carpeta_red else [])
         prioridad = i.prioridad if i.prioridad != "media" else self.c_rapido.currentData()
         if i.es_reunion and i.fecha and i.con_hora:
-            self.n.nueva_reunion(i.titulo, i.fecha, i.fecha + timedelta(hours=1), 15, destinos, prioridad=prioridad)
+            self.n.nueva_reunion(i.titulo, i.fecha, i.fecha + timedelta(hours=1), 15, destinos, prioridad=prioridad,
+                                 repetir=i.repetir)
             txt = f"Reunión creada · {i.descripcion}"
         else:
             fecha = i.fecha.isoformat() if i.fecha and i.con_hora else (
                 i.fecha.replace(hour=9).isoformat() if i.fecha and i.fecha.date() > date.today() else None)
-            self.n.crear(i.titulo, destinos, prioridad=prioridad, fecha=fecha)
+            self.n.crear(i.titulo, destinos, prioridad=prioridad, fecha=fecha, repetir=i.repetir)
             txt = "Agregado" + (f" · {i.descripcion}" if i.descripcion else " a tus pendientes de hoy")
         self.e_rapido.clear()
         self.aviso.mostrar(txt)
@@ -489,6 +492,9 @@ class Panel(QWidget):
             extra.append(r.lugar)
         if r.origen == "reasignacion" and r.creado_por != self.n.cfg.usuario:
             extra.append(f"asignado por {r.creado_por_nombre}")
+        if r.repetir:
+            from ..repetir import describir
+            extra.append(f"↻ {describir(r.repetir)}")
         if r.detalle and not extra:
             extra.append(r.detalle.splitlines()[0][:80])
         return {"tipo": "rec", "id": r.id, "titulo": r.titulo, "detalle": " · ".join(extra),
@@ -916,6 +922,12 @@ class Panel(QWidget):
         f.addRow("Detalle:", self.e_detalle)
         f.addRow(self.k_hora, self.e_fecha)
         f.addRow("Prioridad:", self.c_prio)
+        from ..repetir import REGLAS
+        self.c_repetir = QComboBox()
+        for k, t in REGLAS:
+            self.c_repetir.addItem(t, k)
+        self.c_repetir.setToolTip("Al marcarlo como hecho, se programa solo el siguiente")
+        f.addRow("Repetir:", self.c_repetir)
         self.k_destinos = {}
         from .agenda import NOMBRES_DESTINO, destino_por_defecto
         cajas = []
@@ -962,8 +974,15 @@ class Panel(QWidget):
         if "google" in destinos and not fecha:
             QMessageBox.information(self, "Google Calendar", "Para Google Calendar el recordatorio necesita fecha y hora.")
             return
+        from ..repetir import normalizar as regla_de
+        repetir = self.c_repetir.currentData() or ""
+        if repetir and not fecha:
+            QMessageBox.information(self, "Repetir", "Un recordatorio que se repite necesita fecha y hora.")
+            return
+        repetir = regla_de(repetir, self.e_fecha.dateTime().toPython()) if repetir else ""
         self.n.crear(t, destinos, detalle=self.e_detalle.toPlainText().strip(), fecha=fecha,
-                     prioridad=self.c_prio.currentData())
+                     prioridad=self.c_prio.currentData(), repetir=repetir)
+        self.c_repetir.setCurrentIndex(0)
         self.e_titulo.clear()
         self.e_detalle.clear()
 
@@ -982,7 +1001,12 @@ class Panel(QWidget):
         recs = self.n.recordatorios()
         self.t_recs.setRowCount(len(recs))
         for i, r in enumerate(recs):
-            vals = [r.titulo, _fecha_txt(r) or "—", NOMBRE_PRIORIDAD[r.prioridad],
+            if r.repetir:
+                from ..repetir import describir
+                cuando_txt = f"{_fecha_txt(r) or '—'} · ↻ {describir(r.repetir)}"
+            else:
+                cuando_txt = _fecha_txt(r) or "—"
+            vals = [r.titulo, cuando_txt, NOMBRE_PRIORIDAD[r.prioridad],
                     ("vencido" if r.vencido else r.estado), _enlaces_txt(r), r.origen]
             for j, val in enumerate(vals):
                 it = QTableWidgetItem(val)

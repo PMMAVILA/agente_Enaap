@@ -197,6 +197,9 @@ class Paleta(QWidget):
             Opcion("Cambiar el disfraz de Enaap", "disfraz", lambda: QTimer.singleShot(0, lambda: self.mostrar("disfraz ")),
                    "Halloween, Navidad, cumpleaños, anime…", "Enaap", color="#B05CC8",
                    claves="tema traje halloween navidad avatar"),
+            Opcion("Reporte semanal (Excel)", "avance", lambda: a.reporte_semanal(), "Tu semana" +
+                   (", el equipo, actas y avisos" if cfg.permisos["ver_agenda_de"] else ", actas y concentración"),
+                   "Crear", claves="reporte informe semana excel gerencia resumen"),
             Opcion("Anotar acta de reunión", "resumen", a.abrir_acta, "Acuerdos y tareas de la última reunión",
                    "Crear", claves="acta acuerdos minuta reunion tareas"),
             Opcion("Mostrar u ocultar a Enaap", "ocultar", a._alternar_avatar, "El avatar del escritorio", "Enaap",
@@ -308,13 +311,13 @@ class Paleta(QWidget):
 
         def crear_rec():
             fecha = i.fecha.isoformat() if i.fecha and i.con_hora else None
-            self.n.crear(i.titulo, destinos, prioridad=i.prioridad, fecha=fecha)
+            self.n.crear(i.titulo, destinos, prioridad=i.prioridad, fecha=fecha, repetir=i.repetir)
             self.app.overlay.decir(f"Anotado: <b>{i.titulo}</b>" + (f" · {i.descripcion}" if i.descripcion else ""), 4)
 
         def crear_reunion():
             ini = i.fecha if i.fecha and i.con_hora else (datetime.now() + timedelta(hours=1)).replace(minute=0)
             self.n.nueva_reunion(i.titulo, ini, ini + timedelta(hours=1), 15, destinos,
-                                 prioridad=i.prioridad if i.prioridad != "media" else "alta")
+                                 prioridad=i.prioridad if i.prioridad != "media" else "alta", repetir=i.repetir)
             self.app.overlay.decir(f"Reunión creada: <b>{i.titulo}</b> · {ini:%d/%m %H:%M}", 4)
 
         desc = i.descripcion or "pendiente de hoy"

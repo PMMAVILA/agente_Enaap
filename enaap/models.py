@@ -56,6 +56,8 @@ class Recordatorio:
     creado: str = field(default_factory=ahora_iso)
     actualizado: str = field(default_factory=ahora_iso)
     hecho_en: Optional[str] = None
+    repetir: str = ""                      # regla de repeticion (ver repetir.py); "" = una vez
+    acta: str = ""                         # id del acta de la que salio la tarea
 
     # ---------------------------------------------------------------------
     def tocar(self, accion: str = "", por: str = "") -> None:

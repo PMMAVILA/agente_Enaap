@@ -88,12 +88,18 @@ def _ts(r: Recordatorio) -> datetime:
     return parse_iso(r.actualizado) or datetime.min
 
 
+def _version(r: Recordatorio) -> tuple:
+    # `actualizado` tiene resolucion de segundos: si dos cambios caen en el mismo segundo
+    # (crear y marcar hecho enseguida), gana el que tiene mas acciones en su historial.
+    return (_ts(r), len(r.historial))
+
+
 def _fusionar(base: list[Recordatorio], nuevos: Iterable[Recordatorio]) -> list[Recordatorio]:
-    """Combina por id; gana el que tenga `actualizado` mas reciente."""
+    """Combina por id; gana la version mas reciente (en empate total, la de `nuevos`)."""
     por_id = {r.id: r for r in base}
     for r in nuevos:
         act = por_id.get(r.id)
-        if act is None or _ts(r) >= _ts(act):
+        if act is None or _version(r) >= _version(act):
             por_id[r.id] = r
     return list(por_id.values())
 
@@ -425,7 +431,7 @@ class Agenda:
             self.local.guardar_todos(fusion)
         ids_remotos = {r.id: r for r in remotos}
         subir = [r for r in fusion if "red" in r.destinos and r.asignado_a == self.cfg.usuario and
-                 (r.id not in ids_remotos or _ts(r) > _ts(ids_remotos[r.id]))]
+                 (r.id not in ids_remotos or _version(r) > _version(ids_remotos[r.id]))]
         if subir:                              # 3) empujar a red, sin candado
             try:
                 self.red.modificar_agenda(self.cfg.usuario, lambda items: _fusionar(items, subir))

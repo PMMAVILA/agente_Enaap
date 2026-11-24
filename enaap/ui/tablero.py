@@ -62,6 +62,7 @@ class _BarraCarga(QStyledItemDelegate):
 
 class TableroEquipo(QWidget):
     ver_agenda = Signal(str)            # usuario: abrir su agenda en «Agenda del equipo»
+    pedir_reporte = Signal()
 
     def __init__(self, nucleo):
         super().__init__()
@@ -115,6 +116,9 @@ class TableroEquipo(QWidget):
         b_bal = _boton("Sugerir balanceo", "equipo", False)
         b_aviso = _boton("Enviar aviso", "enviado")
         b_aviso.clicked.connect(self._aviso)
+        b_rep = _boton("Reporte semanal", "avance")
+        b_rep.setToolTip("Excel con el equipo, las actas y los avisos de la semana")
+        b_rep.clicked.connect(self.pedir_reporte.emit)
         b_act = _boton("", "refrescar")
         b_act.setToolTip("Actualizar")
         b_agenda.clicked.connect(self._ver_agenda)
@@ -122,7 +126,7 @@ class TableroEquipo(QWidget):
         b_bal.clicked.connect(self._balancear)
         b_act.clicked.connect(self.n.refrescar_equipo)
         self.l_est = QLabel(objectName="sub")
-        for w in (b_agenda, b_tarea, b_aviso, b_bal):
+        for w in (b_agenda, b_tarea, b_aviso, b_rep, b_bal):
             fila.addWidget(w)
         fila.addStretch(1)
         fila.addWidget(self.l_est)

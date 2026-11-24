@@ -157,6 +157,20 @@ class DialogoActa(QDialog):
         f.addRow("Fecha:", QLabel(f"{self.inicio:%d/%m/%Y %H:%M}" + (f" · {reunion['lugar']}" if reunion.get("lugar") else "")))
         f.addRow("Asistentes:", self.e_asist)
         v.addLayout(f)
+        previa, tareas = nucleo.pendientes_acta_anterior(reunion.get("titulo", ""), self.inicio) \
+            if reunion.get("titulo") else (None, [])
+        if previa and tareas:
+            marcas = {"hecha": "✔", "pendiente": "○", "?": "·"}
+            filas = "".join(
+                f"<br>{marcas[t['estado']]} {html.escape(t['titulo'])} <span style='color:#4A7560'>— "
+                f"{html.escape(t.get('responsable_nombre', ''))}"
+                + (" · <b style='color:#C0433C'>vencida</b>" if t.get("vencida") else "")
+                + (" · sin datos" if t["estado"] == "?" else "") + "</span>" for t in tareas)
+            hechas = sum(1 for t in tareas if t["estado"] == "hecha")
+            caja = QLabel(f"<b>Tareas del acta anterior ({previa['inicio'][8:10]}/{previa['inicio'][5:7]}):</b> "
+                          f"{hechas} de {len(tareas)} cumplidas{filas}", wordWrap=True)
+            caja.setStyleSheet("background: #F4F8F5; border: 1px solid #DCE7DE; border-radius: 12px; padding: 10px 12px;")
+            v.addWidget(caja)
         v.addWidget(QLabel("<b>Acuerdos</b> <span style='color:#4A7560'>(uno por línea)</span>"))
         self.e_acuerdos = QPlainTextEdit(placeholderText="Se aprueba el cronograma…\nSe enviará el informe el viernes…")
         self.e_acuerdos.setMinimumHeight(120)

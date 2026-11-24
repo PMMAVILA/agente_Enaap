@@ -263,11 +263,38 @@ class Nucleo(QObject):
         self._cambio()
 
     def completar(self, rec: Recordatorio, hecho: bool = True) -> None:
-        if rec.pendiente == hecho:            # solo cuenta el cambio real de estado
+        era_pendiente = rec.pendiente
+        self.agenda.completar(rec, hecho, publicar=False)     # primero en local: la sincronizacion
+        self._publicar(rec)                                  # que dispara el logro ya ve el cambio
+        if era_pendiente == hecho:            # solo cuenta el cambio real de estado
             self._logro(+1 if hecho else -1, "completados")
-        self.agenda.completar(rec, hecho, publicar=False)
-        self._publicar(rec)
+        if hecho and era_pendiente and rec.repetir:
+            self._repetir(rec)
         self._cambio()
+
+    def _repetir(self, rec: Recordatorio) -> Optional[Recordatorio]:
+        """Crea la siguiente ocurrencia de un recordatorio repetitivo (una sola vez por ocurrencia)."""
+        from . import repetir
+        base = rec.inicio_dt or rec.dt
+        if not base:
+            return None
+        sig = repetir.siguiente(rec.repetir, base, datetime.now() - timedelta(minutes=1))
+        if not sig:
+            return None
+        if any(r.titulo == rec.titulo and r.repetir == rec.repetir and r.pendiente and r.inicio_dt == sig
+               for r in self.agenda.mis_recordatorios()):
+            return None
+        delta = sig - base
+        kw = {"detalle": rec.detalle, "prioridad": rec.prioridad, "lugar": rec.lugar, "repetir": rec.repetir,
+              "fecha": (rec.dt + delta).isoformat() if rec.dt else None}
+        if rec.inicio:
+            kw["inicio"] = (rec.inicio_dt + delta).isoformat()
+        if rec.fin:
+            kw["fin"] = (rec.fin_dt + delta).isoformat()
+        destinos = [d for d in ("local", "red", "google", "outlook") if rec.enlaces.get(d)] or ["local"]
+        nuevo = self.crear(rec.titulo, destinos, **kw)
+        self.decir.emit(f"↻ Programé el siguiente: {rec.titulo} — {sig:%d/%m %H:%M}", 5)
+        return nuevo
 
     def eliminar(self, rec: Recordatorio) -> None:
         self.agenda.eliminar_local(rec)
@@ -568,19 +595,28 @@ class Nucleo(QObject):
         return relacionados(titulo, self.correos, uid, tope=20)
 
     def _preparar_proxima(self, ahora: datetime) -> bool:
-        if not (self.cfg.preparar_activo and self.cfg.puede("correo") and self.correos):
+        if not self.cfg.preparar_activo:
             return False
-        from .preparar import proximas
-        reuniones = self.reuniones_proximas()
-        clave = {r["id"]: f"{r['id']}|{r['inicio']:%Y%m%d%H%M}" for r in reuniones}
-        ya = {i for i, k in clave.items() if k in self.preparadas}
-        lista = proximas(reuniones, self.correos, ahora, max(1, self.cfg.preparar_minutos), ya)
-        if not lista:
-            return False
-        p = lista[0]
-        self.preparadas.add(clave[p.id])
-        self.preparar_reunion.emit(p)
-        return True
+        from .preparar import Preparacion, relacionados
+        minutos = max(1, self.cfg.preparar_minutos)
+        for r in self.reuniones_proximas():
+            clave = f"{r['id']}|{r['inicio']:%Y%m%d%H%M}"
+            falta = (r["inicio"] - ahora).total_seconds() / 60
+            if not (0 < falta <= minutos) or clave in self.preparadas:
+                continue
+            correos, claves = relacionados(r["titulo"], self.correos, r.get("uid", "")) \
+                if self.cfg.puede("correo") else ([], [])
+            previa, tareas = self.pendientes_acta_anterior(r["titulo"], r["inicio"])
+            abiertas = [t for t in tareas if t["estado"] != "hecha"]
+            if not correos and not abiertas:
+                continue
+            self.preparadas.add(clave)
+            p = Preparacion(r["id"], r["titulo"], r["inicio"], r.get("lugar", ""), r.get("fuente", ""), correos, claves)
+            p.acta_anterior = previa
+            p.tareas_abiertas = abiertas
+            self.preparar_reunion.emit(p)
+            return True
+        return False
 
     # ------------------------------------------------------------------ acta de reunion
     def _ofrecer_acta(self, ahora: datetime) -> bool:
@@ -596,6 +632,19 @@ class Nucleo(QObject):
         self.ofrecer_acta.emit(r)
         return True
 
+    def indice_actas(self):
+        from .acta import IndiceActas
+        from .config import dir_datos
+        return IndiceActas(dir_datos() / "actas" / "indice.json")
+
+    def pendientes_acta_anterior(self, titulo: str, antes_de: datetime) -> tuple[dict | None, list[dict]]:
+        """(acta anterior de la misma reunion, sus tareas con estado)."""
+        from .acta import estado_tareas
+        previa = self.indice_actas().anterior(titulo, antes_de)
+        if not previa:
+            return None, []
+        return previa, estado_tareas(previa, self.agenda.mis_recordatorios(), self.agendas_equipo)
+
     def guardar_acta(self, acta) -> str:
         """Guarda el acta (local y red) y crea sus tareas. Devuelve la ruta local."""
         from .config import dir_datos
@@ -605,14 +654,18 @@ class Nucleo(QObject):
         ruta = carpeta / acta.nombre_archivo()
         ruta.write_text(acta.texto(), encoding="utf-8")
         destinos = ["local"] + (["red"] if self.cfg.carpeta_red else [])
+        creadas = []
         for t in acta.tareas:
             detalle = f"Tarea del acta «{acta.titulo}» ({acta.inicio:%d/%m})"
             fecha = t.fecha.isoformat() if t.fecha else None
             if not t.responsable or t.responsable == self.cfg.usuario:
-                self.crear(t.titulo, destinos, detalle=detalle, fecha=fecha, prioridad=t.prioridad)
+                r = self.crear(t.titulo, destinos, detalle=detalle, fecha=fecha, prioridad=t.prioridad, acta=acta.id)
             else:
-                self.asignar_nuevo(t.responsable, t.responsable_nombre, t.titulo, detalle=detalle, fecha=fecha,
-                                   prioridad=t.prioridad)
+                r = self.asignar_nuevo(t.responsable, t.responsable_nombre, t.titulo, detalle=detalle, fecha=fecha,
+                                       prioridad=t.prioridad, acta=acta.id)
+            creadas.append({"id": r.id, "titulo": t.titulo, "responsable": t.responsable or self.cfg.usuario,
+                            "responsable_nombre": t.responsable_nombre or self.cfg.nombre_visible})
+        self.indice_actas().agregar(acta, str(ruta), creadas)
         if self.cfg.carpeta_red:
             texto, nombre = acta.texto(), acta.nombre_archivo()
             self._en_fondo(lambda: self.agenda.red.disponible and self.agenda.red.guardar_acta(nombre, texto))
@@ -963,14 +1016,15 @@ class Nucleo(QObject):
         return False
 
     def nueva_reunion(self, titulo: str, inicio: datetime, fin: datetime, aviso_min: int,
-                      destinos, lugar: str = "", detalle: str = "", prioridad: str = "alta") -> Recordatorio:
+                      destinos, lugar: str = "", detalle: str = "", prioridad: str = "alta",
+                      repetir: str = "") -> Recordatorio:
         """Reunion / sesion: avisa `aviso_min` antes de `inicio`. Destinos: local, red,
         google y/o thunderbird (este ultimo se importa con un clic en Thunderbird)."""
         return self.crear(titulo, list(destinos) or ["local"], detalle=detalle, lugar=lugar,
                           prioridad=prioridad,
                           fecha=(inicio - timedelta(minutes=aviso_min)).replace(second=0, microsecond=0).isoformat(),
                           inicio=inicio.replace(second=0, microsecond=0).isoformat(),
-                          fin=fin.replace(second=0, microsecond=0).isoformat())
+                          fin=fin.replace(second=0, microsecond=0).isoformat(), repetir=repetir)
 
     def abrir_en_google(self, recs: list[Recordatorio]) -> None:
         from .gcal import MARCA_NAVEGADOR, enlace_de_recordatorio

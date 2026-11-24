@@ -146,6 +146,8 @@ class Config:
     preparar_activo: bool = True       # juntar correos relacionados antes de cada reunion
     preparar_minutos: int = 15         # cuanto antes de la reunion
     acta_ofrecer: bool = True          # al terminar una reunion, ofrecer anotar el acta
+    reporte_viernes: bool = True       # el viernes por la tarde, ofrecer el reporte semanal
+    reporte_ultima: str = ""           # semana ISO del ultimo ofrecimiento (AAAA-Snn)
     sonido: bool = True
     configurado: bool = False
 

@@ -42,6 +42,8 @@ class Preparacion:
     fuente: str = ""
     correos: list = field(default_factory=list)    # Correo, del mas relevante al menos
     claves: list = field(default_factory=list)
+    acta_anterior: dict | None = None               # ultima acta de esta misma reunion
+    tareas_abiertas: list = field(default_factory=list)   # sus tareas aun sin cumplir
 
     @property
     def filtro(self) -> str:

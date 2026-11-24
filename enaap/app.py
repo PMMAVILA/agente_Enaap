@@ -89,6 +89,7 @@ class App:
         from .ui.paleta import Paleta
         self.paleta = Paleta(self)
         self.panel.pedir_paleta.connect(self.abrir_paleta)
+        self.panel.pedir_reporte.connect(lambda: self.reporte_semanal(self.panel))
         self.barra = None
         self.atajos = AtajosGlobales()
         self.atajos.activado.connect(lambda _origen: self.abrir_paleta())
@@ -107,6 +108,8 @@ class App:
         self._cargar_modulos_disfraz()
         self.t_tema = QTimer(timeout=self._aplicar_tema, interval=10 * 60_000)   # cambia a medianoche, de noche…
         self.t_tema.start()
+        self.t_reporte = QTimer(timeout=self._ofrecer_reporte, interval=15 * 60_000)
+        self.t_reporte.start()
         self.t_charla = QTimer(timeout=self._charla, interval=15 * 60_000)
         self.t_charla.start()
         QTimer.singleShot(1200, self._saludo)
@@ -265,18 +268,67 @@ class App:
             return
         DialogoAviso(self.n).exec()
 
+    # ------------------------------------------------------------------ reporte semanal
+    def _ofrecer_reporte(self):
+        hoy = datetime.now()
+        anio, semana, _ = hoy.isocalendar()
+        clave = f"{anio}-S{semana:02d}"
+        if not self.cfg.reporte_viernes or hoy.weekday() != 4 or hoy.hour < 16 or self.cfg.reporte_ultima == clave \
+                or self.n.foco:
+            return
+        self.cfg.reporte_ultima = clave
+        self.cfg.guardar()
+        self.overlay.decir("<b>📊 ¡Es viernes!</b><br>¿Genero tu reporte semanal en Excel"
+                           + (" con el avance del equipo?" if self.cfg.permisos["ver_agenda_de"] else "?"), 0,
+                           [("reporte_si", "Generar"), ("cerrar", "Luego")])
+
+    def reporte_semanal(self, parent=None):
+        from pathlib import Path as _P
+        from PySide6.QtWidgets import QFileDialog
+        from . import reporte
+        docs = _P.home() / "Documents"
+        sugerido = (docs if docs.is_dir() else _P.home()) / reporte.nombre_archivo()
+        ruta, _ = QFileDialog.getSaveFileName(parent, "Reporte semanal", str(sugerido), "Libro de Excel (*.xlsx)")
+        if not ruta:
+            return
+        try:
+            final = reporte.generar(self.n, ruta)
+        except PermissionError:
+            QMessageBox.warning(parent, "Reporte", "No pude guardar: ¿el archivo está abierto en Excel?")
+            return
+        except Exception as e:
+            QMessageBox.warning(parent, "Reporte", f"No pude generar el reporte:\n{e}")
+            return
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(final)))
+        self.overlay.decir(f"Listo: reporte guardado en<br><small>{html.escape(str(final))}</small>", 6)
+
     # ------------------------------------------------------------------ preparar reunion
     def _preparar_reunion(self, p):
         self._prep_actual = p
         minutos = max(1, int((p.inicio - datetime.now()).total_seconds() // 60))
-        filas = "".join(f"<br>• {html.escape(c.asunto[:58])} <small>— {html.escape(c.remitente.split('<')[0].strip()[:28])}"
-                        f", {c.recibido:%d/%m}</small>" for c in p.correos[:4])
-        mas = f"<br><small>… y {len(p.correos) - 4} más</small>" if len(p.correos) > 4 else ""
         lugar = f" · {html.escape(p.lugar)}" if p.lugar else ""
-        self.overlay.decir(f"<b>📋 En {minutos} min: {html.escape(p.titulo)}</b>"
-                           f"<br><span style='color:#5C8B71'>{p.inicio:%H:%M}{lugar}</span>"
-                           f"<br>Correos relacionados:{filas}{mas}", 0,
-                           [("prep_abrir", "Abrir el último"), ("prep_ver", "Ver todos"), ("cerrar", "Ok")])
+        texto = (f"<b>📋 En {minutos} min: {html.escape(p.titulo)}</b>"
+                 f"<br><span style='color:#5C8B71'>{p.inicio:%H:%M}{lugar}</span>")
+        abiertas = getattr(p, "tareas_abiertas", [])
+        if abiertas:
+            fecha = (p.acta_anterior or {}).get("inicio", "")[:10]
+            fecha = f"{fecha[8:10]}/{fecha[5:7]}" if fecha else ""
+            texto += f"<br><b>Sigue pendiente del acta del {fecha}:</b>" + "".join(
+                f"<br>• {html.escape(t['titulo'][:50])} <small>— {html.escape(t.get('responsable_nombre', ''))}"
+                + (" · <span style='color:#C0433C'>vencida</span>" if t.get("vencida") else "") + "</small>"
+                for t in abiertas[:4])
+        if p.correos:
+            texto += "<br>Correos relacionados:" + "".join(
+                f"<br>• {html.escape(c.asunto[:58])} <small>— {html.escape(c.remitente.split('<')[0].strip()[:28])}"
+                f", {c.recibido:%d/%m}</small>" for c in p.correos[:3])
+            if len(p.correos) > 3:
+                texto += f"<br><small>… y {len(p.correos) - 3} más</small>"
+            acciones = [("prep_abrir", "Abrir el último"), ("prep_ver", "Ver todos"), ("cerrar", "Ok")]
+        else:
+            acciones = [("cerrar", "Ok")]
+        self.overlay.decir(texto, 0, acciones)
 
     # ------------------------------------------------------------------ concentracion
     def _foco_cambio(self, f):
@@ -332,6 +384,9 @@ class App:
             elif a:
                 from .ui.avisos_acta import responder_aviso
                 responder_aviso(self.n, a)
+            return
+        if clave == "reporte_si":
+            self.reporte_semanal()
             return
         if clave == "acta_si":
             self.abrir_acta(getattr(self, "_acta_actual", None))
