@@ -109,6 +109,9 @@ class Nucleo(QObject):
     seguimiento_aviso = Signal(list)       # enviados sin respuesta que aun no se avisaron hoy
     foco_cambio = Signal(object)           # dict del bloque de concentracion, o None al terminar
     preparar_reunion = Signal(object)      # preparar.Preparacion: correos relacionados con la reunion
+    aviso_recibido = Signal(dict)          # aviso del supervisor para mostrar en el globo
+    avisos_cambio = Signal()               # avisos enviados / confirmaciones de lectura actualizadas
+    ofrecer_acta = Signal(dict)            # reunion que termino: ¿anotamos el acta?
     error = Signal(str)
 
     def __init__(self, cfg: Config):
@@ -155,6 +158,10 @@ class Nucleo(QObject):
         self.estado_seguimiento = EstadoSeguimiento(dir_datos() / "seguimiento.json")
         self.foco: Optional[dict] = None
         self.preparadas = _Persistente("reuniones_preparadas.json")
+        self.avisos_vistos = _Persistente("avisos_vistos.json")
+        self.avisos_pendientes: list[dict] = []   # recibidos y aun sin «Entendido»
+        self.avisos_enviados: list[dict] = []     # los mios, con quien los leyo
+        self.actas_ofrecidas = _Persistente("actas_ofrecidas.json")
         self.t_foco = QTimer(self, singleShot=True, timeout=lambda: self.terminar_foco(True))
         self.aplicar_config(cfg)
 
@@ -290,6 +297,8 @@ class Nucleo(QObject):
             return
         if self._preparar_proxima(ahora):
             return
+        if self._ofrecer_acta(ahora):
+            return
         self.revisar_racha()
         # recordatorio periodico de correos criticos sin atender
         crit = [c for c in self.correos_pendientes() if c.prioridad in ("critica", "alta")]
@@ -314,7 +323,59 @@ class Nucleo(QObject):
         self.red_ok = self.agenda.red.disponible
         if llegados:
             self.asignados.emit(llegados)
+        try:
+            self._revisar_avisos()
+        except OSError:
+            pass
         self.datos_cambio.emit()
+
+    # ------------------------------------------------------------------ avisos del supervisor
+    def puede_enviar_avisos(self) -> bool:
+        return bool(self.cfg.carpeta_red and self.cfg.permisos["ver_agenda_de"])
+
+    def _revisar_avisos(self) -> None:
+        """(hilo de red) Trae avisos nuevos para mi y las lecturas de los que envie."""
+        from . import avisos as A
+        red = self.agenda.red
+        if not red.disponible:
+            return
+        todos = red.avisos()
+        for a in A.para_mi(todos, self.cfg.usuario, self.avisos_vistos.datos):
+            self.avisos_vistos.add(a["id"])
+            if a["id"] not in {x["id"] for x in self.avisos_pendientes}:
+                self.avisos_pendientes.append(a)
+            self.aviso_recibido.emit(a)
+        if self.puede_enviar_avisos():
+            mios = [a for a in todos if a.get("de", "").lower() == self.cfg.usuario.lower()]
+            for a in mios:
+                a["leidos"] = red.leidos_de(a["id"])
+            self.avisos_enviados = mios
+            self.avisos_cambio.emit()
+
+    def enviar_aviso(self, texto: str, para: list[str], urgente: bool = False, dias: int = 1) -> dict:
+        from . import avisos as A
+        a = A.nuevo(self.cfg.usuario, self.cfg.nombre_visible, texto, para, urgente, dias)
+
+        def tarea():
+            if not self.agenda.red.disponible:
+                raise OSError("Carpeta de red no disponible: el aviso no se envió")
+            self.agenda.red.publicar_aviso(a)
+            a["leidos"] = []
+            self.avisos_enviados = [a] + [x for x in self.avisos_enviados if x["id"] != a["id"]]
+            self.avisos_cambio.emit()
+        self._en_fondo(tarea)
+        return a
+
+    def confirmar_aviso(self, aviso_id: str) -> None:
+        """«Entendido»: queda registrado para quien lo envio."""
+        self.avisos_pendientes = [x for x in self.avisos_pendientes if x["id"] != aviso_id]
+        self.datos_cambio.emit()
+        self._en_fondo(lambda: self.agenda.red.marcar_aviso_leido(aviso_id, self.cfg.usuario,
+                                                                    self.cfg.nombre_visible))
+
+    def responder_aviso(self, aviso: dict, texto: str) -> None:
+        self.confirmar_aviso(aviso["id"])
+        self.enviar_aviso(f"Respuesta a «{aviso['texto'][:60]}»: {texto}", [aviso["de"]])
 
     def refrescar_equipo(self) -> None:
         """Pide en segundo plano una copia nueva de usuarios y agendas del equipo.
@@ -482,22 +543,23 @@ class Nucleo(QObject):
                                       f"&body={quote(cuerpo)}"))
 
     # ------------------------------------------------------------------ preparar reunion
-    def reuniones_proximas(self, dias: int = 1) -> list[dict]:
-        """Reuniones propias y de calendarios externos de hoy/mañana, en un formato comun."""
+    def reuniones_proximas(self, dias: float = 1, atras_horas: float = 1, incluir_hechas: bool = False) -> list[dict]:
+        """Reuniones propias y de calendarios externos entre `atras_horas` atras y `dias` adelante."""
         ahora = datetime.now()
-        hasta = ahora + timedelta(days=dias)
+        desde, hasta = ahora - timedelta(hours=atras_horas), ahora + timedelta(days=dias)
+        propias = self.agenda.mis_recordatorios() if incluir_hechas else self.agenda.pendientes()
         out = []
-        for r in self.agenda.pendientes():
+        for r in propias:
             ini = r.inicio_dt
-            if r.es_reunion and ini and ahora - timedelta(hours=1) <= ini <= hasta:
-                out.append({"id": r.id, "titulo": r.titulo, "inicio": ini, "lugar": r.lugar, "fuente": "Enaap",
-                            "uid": r.ical_uid or ""})
+            if r.es_reunion and r.estado != "reasignado" and ini and desde <= ini <= hasta:
+                out.append({"id": r.id, "titulo": r.titulo, "inicio": ini, "fin": r.fin_dt, "lugar": r.lugar,
+                            "fuente": "Enaap", "uid": r.ical_uid or ""})
         for ev in self.eventos_externos():
-            if ev.get("todo_el_dia") or not (ahora - timedelta(hours=1) <= ev["inicio"] <= hasta):
+            if ev.get("todo_el_dia") or not (desde <= ev["inicio"] <= hasta):
                 continue
             fuente = {"thunderbird": "Thunderbird", "outlook": "Outlook"}.get(ev.get("fuente"), "Google")
-            out.append({"id": ev["id"], "titulo": ev["titulo"], "inicio": ev["inicio"], "lugar": ev.get("lugar", ""),
-                        "fuente": fuente, "uid": ev.get("uid", "")})
+            out.append({"id": ev["id"], "titulo": ev["titulo"], "inicio": ev["inicio"], "fin": ev.get("fin"),
+                        "lugar": ev.get("lugar", ""), "fuente": fuente, "uid": ev.get("uid", "")})
         return sorted(out, key=lambda r: r["inicio"])
 
     def preparar(self, titulo: str, uid: str = ""):
@@ -519,6 +581,42 @@ class Nucleo(QObject):
         self.preparadas.add(clave[p.id])
         self.preparar_reunion.emit(p)
         return True
+
+    # ------------------------------------------------------------------ acta de reunion
+    def _ofrecer_acta(self, ahora: datetime) -> bool:
+        if not self.cfg.acta_ofrecer:
+            return False
+        from .acta import terminadas
+        lista = terminadas(self.reuniones_proximas(dias=0, atras_horas=6, incluir_hechas=True), ahora,
+                           self.actas_ofrecidas.datos)
+        if not lista:
+            return False
+        r = lista[0]
+        self.actas_ofrecidas.add(r["clave"])
+        self.ofrecer_acta.emit(r)
+        return True
+
+    def guardar_acta(self, acta) -> str:
+        """Guarda el acta (local y red) y crea sus tareas. Devuelve la ruta local."""
+        from .config import dir_datos
+        acta.autor = self.cfg.nombre_visible
+        carpeta = dir_datos() / "actas"
+        carpeta.mkdir(parents=True, exist_ok=True)
+        ruta = carpeta / acta.nombre_archivo()
+        ruta.write_text(acta.texto(), encoding="utf-8")
+        destinos = ["local"] + (["red"] if self.cfg.carpeta_red else [])
+        for t in acta.tareas:
+            detalle = f"Tarea del acta «{acta.titulo}» ({acta.inicio:%d/%m})"
+            fecha = t.fecha.isoformat() if t.fecha else None
+            if not t.responsable or t.responsable == self.cfg.usuario:
+                self.crear(t.titulo, destinos, detalle=detalle, fecha=fecha, prioridad=t.prioridad)
+            else:
+                self.asignar_nuevo(t.responsable, t.responsable_nombre, t.titulo, detalle=detalle, fecha=fecha,
+                                   prioridad=t.prioridad)
+        if self.cfg.carpeta_red:
+            texto, nombre = acta.texto(), acta.nombre_archivo()
+            self._en_fondo(lambda: self.agenda.red.disponible and self.agenda.red.guardar_acta(nombre, texto))
+        return str(ruta)
 
     # ------------------------------------------------------------------ bloques de concentracion
     def iniciar_foco(self, minutos: int | None = None, tarea: str = "") -> None:

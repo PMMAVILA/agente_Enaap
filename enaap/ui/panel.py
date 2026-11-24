@@ -529,7 +529,14 @@ class Panel(QWidget):
         self.m_reunion.poner(self._proxima_reunion())
         self.mos_correos.poner(str(len(correos)))
 
-        secciones = [("Tareas y reuniones", [self._fila_rec(r) for r in pend] or
+        secciones = []
+        avisos = getattr(self.n, "avisos_pendientes", [])
+        if avisos:
+            secciones.append(("Avisos del equipo", [
+                {"tipo": "aviso", "id": a["id"], "titulo": a["texto"][:120], "prio": "urgente" if a.get("urgente") else "aviso",
+                 "hecho": False, "detalle": f"de {a.get('de_nombre', '')} · {a.get('creado', '')[11:16]}",
+                 "hora": ""} for a in avisos], "✔ entendido · doble clic: responder"))
+        secciones += [("Tareas y reuniones", [self._fila_rec(r) for r in pend] or
                       [{"tipo": "nota", "titulo": "Nada pendiente por ahora. Escribe arriba para agregar algo."}], "")]
         if self.n.cfg.puede("correo"):
             varias = self._varias_cuentas()          # una sola vez (antes: por cada correo)
@@ -565,6 +572,11 @@ class Panel(QWidget):
             self.lateral.poner_insignia(self._claves.index("correos"), str(len(correos)) if correos else "")
 
     def _marcado_hoy(self, d: dict, hecho: bool, punto):
+        if d["tipo"] == "aviso":
+            if hecho:
+                self.n.confirmar_aviso(d["id"])
+                self.aviso.mostrar("Le avisé que lo leíste")
+            return
         if d["tipo"] == "seguimiento":
             self.n.descartar_seguimiento(d["id"], hecho)
             if hecho:
@@ -724,6 +736,12 @@ class Panel(QWidget):
         return next((c for c in self.n.correos if c.id == cid), None)
 
     def _abrir_item_hoy(self, d: dict):
+        if d.get("tipo") == "aviso":
+            a = next((x for x in self.n.avisos_pendientes if x["id"] == d["id"]), None)
+            if a:
+                from .avisos_acta import responder_aviso
+                responder_aviso(self.n, a, self)
+            return
         if d.get("tipo") == "seguimiento":
             self.n.insistir(d["id"])
             return

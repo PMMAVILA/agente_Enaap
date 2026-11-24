@@ -193,6 +193,42 @@ class CarpetaCompartida:
                 out.append(d)
         return out
 
+    # --- avisos del supervisor --------------------------------------------
+    def publicar_aviso(self, aviso: dict) -> None:
+        _escribir_json(self.raiz / "avisos" / f"{_seguro(aviso['id'])}.json", aviso)
+
+    def avisos(self, limite: int = 200) -> list[dict]:
+        """Avisos vigentes (los mas recientes primero)."""
+        carpeta = self.raiz / "avisos"
+        if not carpeta.is_dir():
+            return []
+        archivos = sorted(carpeta.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:limite]
+        ahora = ahora_iso()
+        out = []
+        for p in archivos:
+            d = _leer_json(p, None)
+            if isinstance(d, dict) and d.get("id") and (not d.get("expira") or d["expira"] > ahora):
+                out.append(d)
+        return out
+
+    def marcar_aviso_leido(self, aviso_id: str, usuario: str, nombre: str) -> None:
+        _escribir_json(self.raiz / "avisos" / "leidos" / f"{_seguro(aviso_id)}__{_seguro(usuario)}.json",
+                       {"usuario": usuario, "nombre": nombre, "fecha": ahora_iso()})
+
+    def leidos_de(self, aviso_id: str) -> list[dict]:
+        carpeta = self.raiz / "avisos" / "leidos"
+        if not carpeta.is_dir():
+            return []
+        return [d for d in (_leer_json(p, None) for p in carpeta.glob(f"{_seguro(aviso_id)}__*.json"))
+                if isinstance(d, dict)]
+
+    # --- actas de reunion -------------------------------------------------
+    def guardar_acta(self, nombre_archivo: str, texto: str) -> Path:
+        p = self.raiz / "actas" / nombre_archivo
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(texto, encoding="utf-8")
+        return p
+
     def roles_fijados(self) -> dict:
         """roles.json opcional que un administrador coloca en la carpeta compartida."""
         d = _leer_json(self.raiz / "roles.json", {}) if self.raiz and alcanzable(str(self.raiz)) else {}

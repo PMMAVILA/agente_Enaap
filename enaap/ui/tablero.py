@@ -113,6 +113,8 @@ class TableroEquipo(QWidget):
         b_agenda = _boton("Ver su agenda", "agenda")
         b_tarea = _boton("Asignarle una tarea", "mas")
         b_bal = _boton("Sugerir balanceo", "equipo", False)
+        b_aviso = _boton("Enviar aviso", "enviado")
+        b_aviso.clicked.connect(self._aviso)
         b_act = _boton("", "refrescar")
         b_act.setToolTip("Actualizar")
         b_agenda.clicked.connect(self._ver_agenda)
@@ -120,7 +122,7 @@ class TableroEquipo(QWidget):
         b_bal.clicked.connect(self._balancear)
         b_act.clicked.connect(self.n.refrescar_equipo)
         self.l_est = QLabel(objectName="sub")
-        for w in (b_agenda, b_tarea, b_bal):
+        for w in (b_agenda, b_tarea, b_aviso, b_bal):
             fila.addWidget(w)
         fila.addStretch(1)
         fila.addWidget(self.l_est)
@@ -200,6 +202,11 @@ class TableroEquipo(QWidget):
         if ok and texto.strip():
             self.n.asignar_nuevo(f.usuario, f.nombre, texto.strip())
             self.l_est.setText(f"Asignando a {f.nombre}…")
+
+    def _aviso(self):
+        from .avisos_acta import DialogoAviso
+        f = self._sel()
+        DialogoAviso(self.n, self, [f.usuario] if f and not f.soy_yo else None).exec()
 
     def _balancear(self):
         sug = T.sugerir_balanceo(self._filas)

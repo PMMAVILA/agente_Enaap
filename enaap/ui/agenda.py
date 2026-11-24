@@ -238,7 +238,10 @@ class MiAgenda(QWidget):
         self.b_prep.setToolTip("Correos relacionados con esta reunión")
         self.b_prep.clicked.connect(self._preparar)
         self.b_prep.setVisible(nucleo.cfg.puede("correo"))
-        for b in (self.b_hecho, self.b_abrir, self.b_prep, self.b_gcal, self.b_tb):
+        self.b_acta = _boton_ic("Acta", "resumen")
+        self.b_acta.setToolTip("Anotar acuerdos y tareas de esta reunión")
+        self.b_acta.clicked.connect(self._acta)
+        for b in (self.b_hecho, self.b_abrir, self.b_prep, self.b_acta, self.b_gcal, self.b_tb):
             fila.addWidget(b)
         fila.addStretch(1)
         dv.addLayout(fila)
@@ -421,6 +424,12 @@ class MiAgenda(QWidget):
         d = DialogoPreparar(self.n, e["titulo"], uid or "", cuando, self)
         d.b_ver.clicked.connect(lambda: (d.accept(), self.pedir_correos.emit(" ".join(d.claves[:2]))))
         d.exec()
+
+    def _acta(self):
+        from .avisos_acta import DialogoActa
+        e = self._sel()
+        reunion = {"titulo": e["titulo"], "inicio": e["inicio"], "lugar": e.get("lugar", "")} if e else None
+        DialogoActa(self.n, reunion, self).exec()
 
     def _hecho(self):
         e = self._sel()

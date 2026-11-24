@@ -197,6 +197,8 @@ class Paleta(QWidget):
             Opcion("Cambiar el disfraz de Enaap", "disfraz", lambda: QTimer.singleShot(0, lambda: self.mostrar("disfraz ")),
                    "Halloween, Navidad, cumpleaños, anime…", "Enaap", color="#B05CC8",
                    claves="tema traje halloween navidad avatar"),
+            Opcion("Anotar acta de reunión", "resumen", a.abrir_acta, "Acuerdos y tareas de la última reunión",
+                   "Crear", claves="acta acuerdos minuta reunion tareas"),
             Opcion("Mostrar u ocultar a Enaap", "ocultar", a._alternar_avatar, "El avatar del escritorio", "Enaap",
                    claves="avatar mascota esconder"),
             Opcion("Traer a Enaap al frente", "panel", a._traer_avatar, "", "Enaap", claves="avatar mascota"),
@@ -223,10 +225,13 @@ class Paleta(QWidget):
                                      "Enaap guarda los avisos no críticos hasta que termines", "Concentración",
                                      color="#3E7CB1", claves="foco concentrar pomodoro enfocar silencio"))
         if cfg.permisos["ver_agenda_de"]:
-            ops.insert(5, Opcion("Tablero del equipo", "tablero", lambda: a.abrir_panel("📋"),
+            ops.insert(5, Opcion("Enviar aviso al equipo", "enviado", a.enviar_aviso,
+                                 "Mensaje en el globo de Enaap de cada persona", "Crear",
+                                 claves="aviso comunicado mensaje equipo anuncio"))
+            ops.insert(6, Opcion("Tablero del equipo", "tablero", lambda: a.abrir_panel("📋"),
                                  "Carga por persona, vencidos y balanceo", "Ir a",
                                  claves="dashboard equipo carga supervisor balancear"))
-            ops.insert(6, Opcion("Agenda del equipo", "equipo", lambda: a.abrir_panel("👥"),
+            ops.insert(7, Opcion("Agenda del equipo", "equipo", lambda: a.abrir_panel("👥"),
                                  "Ver y reasignar tareas", "Ir a", claves="reasignar equipo usuarios"))
         return ops
 

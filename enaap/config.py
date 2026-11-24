@@ -145,6 +145,7 @@ class Config:
     foco_minutos: int = 25             # bloque de concentracion por defecto
     preparar_activo: bool = True       # juntar correos relacionados antes de cada reunion
     preparar_minutos: int = 15         # cuanto antes de la reunion
+    acta_ofrecer: bool = True          # al terminar una reunion, ofrecer anotar el acta
     sonido: bool = True
     configurado: bool = False
 

@@ -81,6 +81,7 @@ class App:
         self._ultimo_estado = None
         self._cola_foco: list = []
         self._seg_pendiente: list = []
+        self._diferidos: list = []          # avisos y actas que esperan a que termine la concentracion
         self._ultimo_error = ""
         self._espera_google = None
 
@@ -170,6 +171,8 @@ class App:
         n.seguimiento_aviso.connect(self._seguimiento_aviso)
         n.foco_cambio.connect(self._foco_cambio)
         n.preparar_reunion.connect(self._preparar_reunion)
+        n.aviso_recibido.connect(self._aviso_recibido)
+        n.ofrecer_acta.connect(self._ofrecer_acta)
         ov.interaccion.connect(self._interaccion)
         ov.globo.accion.connect(self._accion_globo)
         self.qapp.aboutToQuit.connect(self._guardar_posicion)
@@ -225,6 +228,43 @@ class App:
             else [("seg_ver", "Ver todos"), ("cerrar", "Luego")]
         self.overlay.decir(f"<b>📨 Esperando respuesta</b>{filas}{mas}", 0, acciones)
 
+    # ------------------------------------------------------------------ avisos del supervisor y actas
+    def _aviso_recibido(self, a):
+        if self.n.foco and not a.get("urgente"):
+            self._diferidos.append(("aviso", a))
+            return
+        self._aviso_actual = a
+        if a.get("urgente"):
+            self.overlay.llamar_atencion()
+        self.overlay.decir(f"<b>📣 Aviso de {html.escape(a.get('de_nombre', ''))}</b>"
+                           + (" <span style='color:#C0433C'>· urgente</span>" if a.get("urgente") else "")
+                           + f"<br>{html.escape(a['texto'])}", 0,
+                           [("aviso_ok", "Entendido"), ("aviso_resp", "Responder")], bool(a.get("urgente")))
+        self.tray.showMessage(f"Aviso de {a.get('de_nombre', '')}", a["texto"][:200], self.icono, 10000)
+
+    def _ofrecer_acta(self, r):
+        if self.n.foco:
+            self._diferidos.append(("acta", r))
+            return
+        self._acta_actual = r
+        self.overlay.decir(f"<b>📝 Terminó «{html.escape(r['titulo'])}».</b><br>¿Anotamos los acuerdos y tareas?",
+                           0, [("acta_si", "Anotar acta"), ("cerrar", "No")])
+
+    def abrir_acta(self, reunion: dict | None = None):
+        from .ui.avisos_acta import DialogoActa
+        if reunion is None:                  # la ultima reunion que ya empezo (hoy)
+            pasadas = [r for r in self.n.reuniones_proximas(dias=0, atras_horas=12, incluir_hechas=True)
+                       if r["inicio"] <= datetime.now()]
+            reunion = pasadas[-1] if pasadas else None
+        DialogoActa(self.n, reunion).exec()
+
+    def enviar_aviso(self):
+        from .ui.avisos_acta import DialogoAviso
+        if not self.n.puede_enviar_avisos():
+            self.overlay.decir("Para enviar avisos necesitas perfil Supervisor o Ejecutivo y la carpeta de red.", 6)
+            return
+        DialogoAviso(self.n).exec()
+
     # ------------------------------------------------------------------ preparar reunion
     def _preparar_reunion(self, p):
         self._prep_actual = p
@@ -266,6 +306,10 @@ class App:
         if self._seg_pendiente:
             lista, self._seg_pendiente = self._seg_pendiente, []
             QTimer.singleShot(9000, lambda: self._seguimiento_aviso(lista))
+        diferidos, self._diferidos = self._diferidos, []
+        for k, (tipo, dato) in enumerate(diferidos):
+            fn = self._aviso_recibido if tipo == "aviso" else self._ofrecer_acta
+            QTimer.singleShot(12000 * (k + 1), lambda fn=fn, dato=dato: fn(dato))
 
     def concentrarse(self, minutos: int | None = None):
         if self.n.foco:
@@ -280,6 +324,18 @@ class App:
                       f"Concentrarme {self.cfg.foco_minutos} min")
 
     def _accion_globo(self, clave):
+        if clave in ("aviso_ok", "aviso_resp"):
+            a = getattr(self, "_aviso_actual", None)
+            if a and clave == "aviso_ok":
+                self.n.confirmar_aviso(a["id"])
+                self.overlay.decir("Listo, le aviso que lo leíste 👍", 3)
+            elif a:
+                from .ui.avisos_acta import responder_aviso
+                responder_aviso(self.n, a)
+            return
+        if clave == "acta_si":
+            self.abrir_acta(getattr(self, "_acta_actual", None))
+            return
         if clave in ("prep_abrir", "prep_ver"):
             p = getattr(self, "_prep_actual", None)
             if p and clave == "prep_abrir" and p.correos:

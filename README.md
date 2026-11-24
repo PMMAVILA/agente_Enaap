@@ -133,6 +133,21 @@ alguien tiene carga alta.
 - **Ver su agenda** / **Asignarle una tarea**, o doble clic en la persona.
 - Los datos salen de la carpeta compartida: cada Enaap publica su avance al sincronizar.
 
+## Avisos del supervisor
+
+Supervisor y ejecutivo: **Tablero del equipo → Enviar aviso** (o Ctrl+K «aviso»). El mensaje
+aparece en el globo de Enaap de todo el equipo o de las personas que elijas, y en Hoy →
+**Avisos del equipo** hasta que lo confirmen. Si es urgente, Enaap salta al frente.
+Quien lo recibe pulsa **Entendido** (y tú ves «leyeron 3 de 5: …») o **Responder**.
+Viajan por la carpeta compartida; durante la concentración los no urgentes esperan.
+
+## Acta de reunión
+
+Al terminar una reunión Enaap pregunta «¿Anotamos el acta?». También desde **Mi agenda → Acta**
+o Ctrl+K «acta». Escribes asistentes, acuerdos y tareas con responsable, plazo y prioridad:
+las tuyas se crean en tu agenda y las de otra persona quedan asignadas en la suya. El acta se
+guarda como texto en `datos/actas` (y en la carpeta compartida) y se puede copiar o enviar por correo.
+
 ## Buscar o crear con Ctrl+K
 
 Una ventana flotante para ir a cualquier opción, encontrar un pendiente, una reunión o un
