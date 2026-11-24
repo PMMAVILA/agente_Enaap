@@ -106,6 +106,8 @@ class Nucleo(QObject):
     agenda_google_cambio = Signal()        # llegaron los eventos de Google para "Mi agenda"
     equipo_cambio = Signal()               # llego una copia nueva de la agenda del equipo
     racha_evento = Signal(str, str)        # (tipo, mensaje): meta cumplida, medalla, aviso
+    seguimiento_aviso = Signal(list)       # enviados sin respuesta que aun no se avisaron hoy
+    foco_cambio = Signal(object)           # dict del bloque de concentracion, o None al terminar
     error = Signal(str)
 
     def __init__(self, cfg: Config):
@@ -145,6 +147,13 @@ class Nucleo(QObject):
         self._equipo_en_curso = False
         self.ultimo_resumen: Optional[dict] = None
         self._ultimo_aviso_correo = datetime.min
+        from .config import dir_datos
+        from .seguimiento import EstadoSeguimiento
+        self.enviados: list[Correo] = []
+        self.seguimientos: list = []
+        self.estado_seguimiento = EstadoSeguimiento(dir_datos() / "seguimiento.json")
+        self.foco: Optional[dict] = None
+        self.t_foco = QTimer(self, singleShot=True, timeout=lambda: self.terminar_foco(True))
         self.aplicar_config(cfg)
 
         self.t_recordatorios = QTimer(self, interval=20_000, timeout=self.revisar_recordatorios)
@@ -392,6 +401,110 @@ class Nucleo(QObject):
         if getattr(self.lector, "errores", None):      # alguna cuenta fallo; las demas si se leyeron
             self.error.emit("No pude leer: " + "; ".join(self.lector.errores))
         self._publicar_correos(correos)
+        if self.cfg.seguimiento_activo and hasattr(self.lector, "enviados"):
+            try:
+                self.enviados = self.lector.enviados(max(3, self.cfg.seguimiento_ventana))
+            except Exception as e:                 # sin carpeta de enviados: no frena el resto
+                import logging
+                logging.getLogger(__name__).info("No pude leer enviados: %s", e)
+            self.recalcular_seguimientos(avisar=True)
+
+    # ------------------------------------------------------------------ seguimiento de enviados
+    def recalcular_seguimientos(self, avisar: bool = False) -> None:
+        from .seguimiento import calcular
+        if not (self.cfg.seguimiento_activo and self.cfg.puede("correo")):
+            self.seguimientos = []
+        else:
+            self.seguimientos = calcular(self.enviados, self.correos, self.cfg, self.estado_seguimiento)
+        if avisar:
+            hoy = date.today().isoformat()
+            nuevos = [x for x in self.seguimientos if self.estado_seguimiento.avisados.get(x.id) != hoy]
+            if nuevos:
+                for x in nuevos:
+                    self.estado_seguimiento.avisados[x.id] = hoy
+                self.estado_seguimiento.guardar()
+                self.seguimiento_aviso.emit(nuevos)
+        self.correos_cambio.emit()
+        self.datos_cambio.emit()
+
+    def seguimiento(self, sid: str):
+        return next((x for x in self.seguimientos if x.id == sid), None)
+
+    def descartar_seguimiento(self, sid: str, si: bool = True) -> None:
+        """«Ya me respondieron» o «no hace falta seguirlo»."""
+        self.estado_seguimiento.descartar(sid, si)
+        self.recalcular_seguimientos()
+
+    def posponer_seguimiento(self, sid: str, dias: int = 2) -> None:
+        self.estado_seguimiento.posponer(sid, dias)
+        self.recalcular_seguimientos()
+
+    def abrir_enviado(self, sid: str) -> None:
+        if self.lector is not None:
+            self._en_fondo(self.lector.abrir, sid, pool=self.pool_correo)
+
+    def insistir(self, sid: str) -> None:
+        """Abre un correo de seguimiento listo para enviar (responder a todos en Outlook,
+        redactar en Thunderbird o el programa de correo predeterminado)."""
+        from .seguimiento import texto_insistir
+        x = self.seguimiento(sid)
+        if x is None:
+            return
+        asunto, cuerpo = texto_insistir(x, self.cfg.nombre_visible)
+        env = next((c for c in self.enviados if c.id == sid), None)
+        if env is not None and env.origen == "outlook":
+            def responder():
+                import win32com.client
+                it = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI").GetItemFromID(sid)
+                r = it.ReplyAll()
+                r.Body = cuerpo.replace("\n", "\r\n") + "\r\n\r\n" + (r.Body or "")
+                r.Display()
+            self._en_fondo(responder, pool=self.pool_correo)
+            return
+        from .mail.thunderbird import exe_thunderbird
+        exe = exe_thunderbird() if env is not None and env.origen == "thunderbird" else None
+        if exe:
+            import subprocess
+            # entre comillas simples Thunderbird acepta comas (varios destinatarios)
+            limpio = {k: v.replace("'", "’") for k, v in {"to": x.para, "subject": asunto, "body": cuerpo}.items()}
+            arg = ",".join(f"{k}='{v}'" for k, v in limpio.items())
+            subprocess.Popen([exe, "-compose", arg], close_fds=True,
+                             creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+            return
+        from urllib.parse import quote
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl(f"mailto:{quote(x.para, safe='@,<> ')}?subject={quote(asunto)}"
+                                      f"&body={quote(cuerpo)}"))
+
+    # ------------------------------------------------------------------ bloques de concentracion
+    def iniciar_foco(self, minutos: int | None = None, tarea: str = "") -> None:
+        minutos = max(5, min(240, int(minutos or self.cfg.foco_minutos)))
+        if self.foco:
+            self.terminar_foco(False, avisar=False)
+        ahora = datetime.now()
+        self.foco = {"inicio": ahora, "fin": ahora + timedelta(minutes=minutos), "minutos": minutos, "tarea": tarea}
+        self.t_foco.start(minutos * 60_000)
+        self.foco_cambio.emit(self.foco)
+        self.datos_cambio.emit()
+
+    def terminar_foco(self, completo: bool = False, avisar: bool = True) -> None:
+        if not self.foco:
+            return
+        f, self.foco = self.foco, None
+        self.t_foco.stop()
+        hechos = max(0, int((min(datetime.now(), f["fin"]) - f["inicio"]).total_seconds() // 60))
+        if hechos:
+            self.historial.evento("foco_min", hechos)
+        if completo:
+            self.historial.evento("focos")
+        f.update({"completo": completo, "hechos": hechos})
+        if avisar:
+            self.foco_cambio.emit({"fin_de": f})
+        self.datos_cambio.emit()
+
+    def minutos_foco_hoy(self) -> int:
+        return int(self.historial._dia().get("foco_min", 0))
 
     def _publicar_correos(self, correos, primera: bool = False) -> None:
         for c in correos:

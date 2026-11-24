@@ -78,6 +78,8 @@ class App:
         self.panel = Panel(self.n, self.icono)
         self.panel.ajustes_cambiados = self._ajustes_cambiados
         self._ultimo_estado = None
+        self._cola_foco: list = []
+        self._seg_pendiente: list = []
         self._ultimo_error = ""
         self._espera_google = None
 
@@ -141,6 +143,10 @@ class App:
             a = QAction(texto, self.menu)
             a.triggered.connect(fn)
             self.menu.addAction(a)
+            if fn == self.abrir_paleta:
+                self._accion_foco = QAction(f"Concentrarme {self.cfg.foco_minutos} min", self.menu)
+                self._accion_foco.triggered.connect(lambda: self.concentrarse())
+                self.menu.addAction(self._accion_foco)
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(lambda r: self.abrir_panel() if r == QSystemTrayIcon.DoubleClick else None)
         self.tray.show()
@@ -148,7 +154,7 @@ class App:
     def _conectar(self):
         n, ov = self.n, self.overlay
         n.recordar.connect(self._recordar)
-        n.decir.connect(lambda t, s: ov.decir(html.escape(t).replace("\n", "<br>"), s))
+        n.decir.connect(lambda t, s: None if self.n.foco else ov.decir(html.escape(t).replace("\n", "<br>"), s))
         n.animo_cambio.connect(self._animo)
         n.resumen_listo.connect(self._resumen)
         n.asignados.connect(self._asignados)
@@ -160,6 +166,8 @@ class App:
         ov.abrir_panel.connect(self.abrir_panel)
         ov.pedir_menu.connect(lambda p: self.menu.exec(p))
         ov.pedir_barra.connect(self.mostrar_barra)
+        n.seguimiento_aviso.connect(self._seguimiento_aviso)
+        n.foco_cambio.connect(self._foco_cambio)
         ov.interaccion.connect(self._interaccion)
         ov.globo.accion.connect(self._accion_globo)
         self.qapp.aboutToQuit.connect(self._guardar_posicion)
@@ -178,6 +186,9 @@ class App:
                 [("conectar_google", "Conectar"), ("cerrar", "Luego")]))
 
     def _recordar(self, rec):
+        if self.n.foco and rec.prioridad != "critica":      # concentrado: se guarda para despues
+            self._cola_foco.append(rec)
+            return
         self._rec_actual = rec
         self.overlay.llamar_atencion()
         urgente = rec.prioridad in ("critica", "alta")
@@ -198,7 +209,69 @@ class App:
             0, [("hecho", "✔ Hecho"), ("posponer", "⏸ 10 min"), ("abrir", "Abrir")], urgente)
         self.tray.showMessage("Agente Enaap", rec.titulo, self.icono, 8000)
 
+    # ------------------------------------------------------------------ seguimiento de enviados
+    def _seguimiento_aviso(self, lista):
+        if self.n.foco:
+            self._seg_pendiente = lista
+            return
+        self._seg_actual = lista
+        filas = "".join(f"<br>• {html.escape(x.asunto[:60])} <small>— {html.escape(x.destino)}, "
+                        f"{x.dias} día{'s' if x.dias != 1 else ''} hábil{'es' if x.dias != 1 else ''}</small>"
+                        for x in lista[:4])
+        mas = f"<br><small>… y {len(lista) - 4} más</small>" if len(lista) > 4 else ""
+        acciones = [("seg_insistir", "Insistir"), ("seg_ver", "Ver"), ("cerrar", "Luego")] if len(lista) == 1 \
+            else [("seg_ver", "Ver todos"), ("cerrar", "Luego")]
+        self.overlay.decir(f"<b>📨 Esperando respuesta</b>{filas}{mas}", 0, acciones)
+
+    # ------------------------------------------------------------------ concentracion
+    def _foco_cambio(self, f):
+        if f and "fin_de" not in f:
+            self.overlay.poner_foco(f["fin"])
+            self.overlay.decir(f"🎧 <b>Concentración: {f['minutos']} min.</b><br>Te guardo los avisos que no "
+                               "sean críticos hasta que termines.", 5)
+            self._actualizar_menu_foco()
+            return
+        self.overlay.poner_foco(None)
+        self._actualizar_menu_foco()
+        if not f:
+            return
+        fin = f["fin_de"]
+        cola, self._cola_foco = self._cola_foco, []
+        if fin["completo"]:
+            self.overlay.celebrar()
+            texto = f"🎉 <b>¡Terminaste {fin['minutos']} min de concentración!</b>"
+        else:
+            texto = f"Bloque terminado: {fin['hechos']} min concentrado."
+        hoy = self.n.minutos_foco_hoy()
+        texto += f"<br><small>Hoy llevas {hoy} min concentrado.</small>"
+        if cola:
+            texto += f"<br>Te guardé {len(cola)} aviso(s):" + "".join(
+                f"<br>• {html.escape(r.titulo[:60])}" for r in cola[:4])
+        self.overlay.decir(texto, 0 if cola else 7, [("panel", "Ver pendientes"), ("cerrar", "Ok")] if cola else None)
+        if self._seg_pendiente:
+            lista, self._seg_pendiente = self._seg_pendiente, []
+            QTimer.singleShot(9000, lambda: self._seguimiento_aviso(lista))
+
+    def concentrarse(self, minutos: int | None = None):
+        if self.n.foco:
+            self.n.terminar_foco(False)
+        else:
+            self.n.iniciar_foco(minutos)
+
+    def _actualizar_menu_foco(self):
+        a = getattr(self, "_accion_foco", None)
+        if a is not None:
+            a.setText("Terminar concentración" if self.n.foco else
+                      f"Concentrarme {self.cfg.foco_minutos} min")
+
     def _accion_globo(self, clave):
+        if clave in ("seg_ver", "seg_insistir"):
+            lista = getattr(self, "_seg_actual", [])
+            if clave == "seg_insistir" and lista:
+                self.n.insistir(lista[0].id)
+            else:
+                self.abrir_panel("✔")
+            return
         rec = getattr(self, "_rec_actual", None)
         if clave == "resumen":
             self.abrir_panel("☀")
@@ -232,6 +305,9 @@ class App:
 
     def _animo(self, a):
         self.overlay.aplicar_animo(a)
+        if self.n.foco:
+            self._ultimo_estado = a.estado
+            return
         if self._ultimo_estado and a.estado != self._ultimo_estado:
             if a.estado == "feliz":
                 self.overlay.celebrar()
@@ -293,7 +369,7 @@ class App:
             self._guardar_posicion()
 
     def _charla(self):
-        if self.overlay.isVisible() and random.random() < 0.7:
+        if self.overlay.isVisible() and not self.n.foco and random.random() < 0.7:
             a = self.n.recalcular_animo()
             self.overlay.decir(html.escape(a.frase), 5)
 
@@ -382,6 +458,7 @@ class App:
                         ("Avance", "avance", lambda: self.abrir_panel("📊"), "#C6821E")]
             if self.cfg.puede("correo"):
                 acciones.append(("Correo", "refrescar", self.n.revisar_correo, ""))
+            acciones.append(("Concentrar", "foco", lambda: self.concentrarse(), "#3E7CB1"))
             acciones.append(("Disfraz", "disfraz", lambda: self.paleta.mostrar("disfraz "), "#B05CC8"))
             acciones.append(("Ocultar", "ocultar", self._alternar_avatar, "#6B8A78"))
             self.barra = BarraEnaap(acciones)

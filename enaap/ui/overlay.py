@@ -373,11 +373,36 @@ class Overlay(QWidget):
         self.timer.setInterval(40 if activo else (200 if r.dormido else 110))
         self.update()
 
+    def poner_foco(self, fin) -> None:
+        """Muestra la cuenta regresiva del bloque de concentracion (None la quita)."""
+        self.foco_fin = fin
+        self.update()
+
+    def _pintar_foco(self, p: QPainter) -> None:
+        import datetime as _dt
+        resto = max(0, int((self.foco_fin - _dt.datetime.now()).total_seconds()))
+        texto = f"Concentrado {resto // 60:02d}:{resto % 60:02d}"
+        f = QFont("Archivo")
+        f.setPixelSize(max(10, int(self.tam * 0.085)))
+        f.setBold(True)
+        p.setFont(f)
+        ancho = p.fontMetrics().horizontalAdvance(texto) + int(self.tam * 0.12)
+        alto = int(self.tam * 0.14)
+        x = (self.width() - ancho) // 2
+        y = self.margen_sup + int(self.tam * 0.93) - alto // 2
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(22, 48, 31, 225))
+        p.drawRoundedRect(QRect(x, y, ancho, alto), alto / 2, alto / 2)
+        p.setPen(QColor("#7FE0B0"))
+        p.drawText(QRect(x, y, ancho, alto), Qt.AlignCenter, texto)
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         if self._pix:
             p.drawPixmap(0, self.margen_sup, self._pix)
+        if getattr(self, "foco_fin", None):
+            self._pintar_foco(p)
         colores = {"♥": "#E2557A", "★": "#F2B53A", "!": "#C0433C", "z": "#7A8590", "♪": "#8A6BD1"}
         for part in self._particulas:
             col = QColor(colores.get(part["s"], "#555"))

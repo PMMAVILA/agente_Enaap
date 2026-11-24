@@ -93,6 +93,27 @@ Usa dibujos propios o con permiso de su autor.
 ¿Tienes una lámina con varios Enaaps disfrazados (como las del equipo)? `herramientas/extraer_disfraces.py`
 recorta cada disfraz, quita el cuerpo, los ojos y los audífonos, y lo alinea con la plantilla.
 
+## Bloques de concentración
+
+Ctrl+K → «Concentrarme 25 min» (o escribe «concentrar 40», «foco 1 hora»), la barra rápida
+(Ctrl+clic sobre Enaap → Concentrar), el menú de la bandeja o **Nuevo → Bloque de concentración**.
+Mientras dura, Enaap muestra la cuenta regresiva y **guarda los avisos que no son críticos**
+(recordatorios, charlas, avisos de correo); los críticos sí aparecen. Al terminar celebra y te
+muestra lo que guardó. Los minutos concentrados se suman en Hoy. Duración por defecto en
+Configuración → Racha.
+
+## Seguimiento de correos enviados
+
+Si mandaste un correo y nadie respondió en **3 días hábiles** (configurable), aparece en Hoy →
+**Esperando respuesta** y Enaap te avisa una vez al día. Un enviado cuenta como respondido si
+llega un correo que lo cita, de la misma conversación de Outlook o con el mismo asunto.
+
+- ✔ en la fila: «ya respondieron» (con Deshacer).
+- Doble clic o **Insistir** en el globo: abre un correo de seguimiento ya redactado
+  (responder a todos en Outlook, nuevo mensaje en Thunderbird).
+- Por defecto sigue solo los asuntos vigilados; en Configuración → Correo puedes seguir todos
+  los que envías (sin contar tus respuestas «RE:»).
+
 ## Buscar o crear con Ctrl+K
 
 Una ventana flotante para ir a cualquier opción, encontrar un pendiente, una reunión o un

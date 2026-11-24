@@ -12,7 +12,8 @@ from .modernos import movimiento_reducido
 
 ROL = Qt.UserRole + 20
 PRIO = {"critica": ("Crítica", "#C0433C", "#FBE7E5", "#9E2F29"), "alta": ("Alta", "#C6821E", "#FBF0DA", "#7A5010"),
-        "media": ("Media", "#188A5C", "#DCEEE3", "#12704A"), "baja": ("Baja", "#8AA898", "#EDF3EE", "#3D5F4C")}
+        "media": ("Media", "#188A5C", "#DCEEE3", "#12704A"), "baja": ("Baja", "#8AA898", "#EDF3EE", "#3D5F4C"),
+        "espera": ("Esperando", "#3E7CB1", "#E6EEF7", "#2B5F8C")}
 
 
 class _Delegado(QStyledItemDelegate):
@@ -151,7 +152,7 @@ class _Delegado(QStyledItemDelegate):
 
     def editorEvent(self, ev, modelo, opt, idx):
         d = idx.data(ROL) or {}
-        if d.get("tipo") in ("rec", "correo") and ev.type() == QEvent.MouseButtonRelease:
+        if d.get("tipo") in ("rec", "correo", "seguimiento") and ev.type() == QEvent.MouseButtonRelease:
             r = QRectF(opt.rect).adjusted(4, 2, -4, -2)
             if self._caja_check(r).adjusted(-8, -8, 8, 8).contains(ev.position()):
                 self.lista.alternar(d, opt.rect)

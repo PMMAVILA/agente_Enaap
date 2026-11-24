@@ -36,6 +36,17 @@ class LectorMultiple:
                 unicos.append(c)
         return unicos if dias else unicos[: n * max(1, len(self.lectores))]
 
+    def enviados(self, dias: int = 14):
+        out = []
+        for lector in self.lectores:
+            try:
+                for c in lector.enviados(dias):
+                    self._de[c.id] = lector
+                    out.append(c)
+            except Exception as e:
+                self.errores.append(f"{lector.nombre} (enviados): {e}")
+        return sorted(out, key=lambda c: c.recibido, reverse=True)
+
     @property
     def estadisticas(self) -> list[dict]:
         return [e for lector in self.lectores for e in getattr(lector, "estadisticas", [])]

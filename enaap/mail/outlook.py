@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from ..models import Correo
 
 OL_FOLDER_INBOX = 6
+OL_FOLDER_SENT = 5
 OL_MAIL = 43
 OL_MEETING_REQUEST = 53
 OL_IMPORTANCE_HIGH = 2
@@ -23,6 +24,13 @@ def _dt(v) -> datetime:
         return datetime(v.year, v.month, v.day, v.hour, v.minute, v.second)
     except Exception:
         return datetime.now()
+
+
+def _conversacion(it) -> str:
+    try:
+        return str(it.ConversationID or "")
+    except Exception:
+        return ""
 
 
 class LectorOutlook:
@@ -161,7 +169,46 @@ class LectorOutlook:
             es_convocatoria=conv is not None,
             convocatoria=conv,
             origen="outlook",
+            hilo=_conversacion(it),
         )
+
+    def enviados(self, dias: int = 14) -> list[Correo]:
+        if self.en_proceso:
+            from .trabajador import enviados_outlook_en_proceso
+            return enviados_outlook_en_proceso(self.cuentas, self.nombres, dias)
+        return self._enviados_local(dias)
+
+    def _enviados_local(self, dias: int = 14) -> list[Correo]:
+        limite = datetime.now() - timedelta(days=max(1, dias))
+        ns = self._namespace()
+        out: list[Correo] = []
+        for i in range(1, ns.Stores.Count + 1):
+            st = ns.Stores.Item(i)
+            if self.cuentas and st.StoreID not in self.cuentas:
+                continue
+            try:
+                carpeta = st.GetDefaultFolder(OL_FOLDER_SENT)
+            except Exception:
+                continue
+            nombre = self.nombres.get(st.StoreID) or st.DisplayName
+            items = carpeta.Items
+            items.Sort("[SentOn]", True)
+            it, cuantos = items.GetFirst(), 0
+            while it is not None and cuantos < 1500:
+                try:
+                    if it.Class == OL_MAIL:
+                        enviado = _dt(it.SentOn)
+                        if enviado < limite:
+                            break
+                        out.append(Correo(id=it.EntryID, asunto=it.Subject or "(sin asunto)",
+                                          remitente=nombre, recibido=enviado, leido=True,
+                                          origen="outlook", cuenta=nombre, para=it.To or "",
+                                          hilo=_conversacion(it)))
+                        cuantos += 1
+                except Exception:
+                    pass
+                it = items.GetNext()
+        return out
 
     def marcar_leido(self, correo_id: str) -> None:
         try:

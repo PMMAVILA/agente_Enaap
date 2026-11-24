@@ -196,6 +196,9 @@ class Panel(QWidget):
         menu_nuevo.addAction(icono_svg("recordatorio"), "Recordatorio", lambda: self.ir_a("recs"))
         menu_nuevo.addAction(icono_svg("reunion"), "Reunión o sesión", self._nueva_reunion)
         menu_nuevo.addAction(icono_svg("hoy"), "Pendiente rápido", self._foco_rapido)
+        menu_nuevo.addSeparator()
+        menu_nuevo.addAction(icono_svg("foco"), "Bloque de concentración",
+                             lambda: self.n.terminar_foco(False) if self.n.foco else self.n.iniciar_foco())
         self.b_nuevo.setMenu(menu_nuevo)
         sup.addWidget(self.b_nuevo)
         dv.addLayout(sup)
@@ -425,8 +428,10 @@ class Panel(QWidget):
     def _mostrar_racha(self):
         h = self.n.historial
         r, hoy, meta = h.racha(), h.logros(), max(1, h.meta)
+        foco = self.n.minutos_foco_hoy()
         self.l_racha.setText(f"Racha de {r} día{'s' if r != 1 else ''}" +
-                             (" · ¡meta de hoy cumplida!" if hoy >= meta else f" · faltan {meta - hoy} para la meta"))
+                             (" · ¡meta de hoy cumplida!" if hoy >= meta else f" · faltan {meta - hoy} para la meta") +
+                             (f" · {foco} min concentrado" if foco else ""))
         self.anillo.poner(hoy / meta, f"{hoy}/{meta}", "meta de hoy")
         letras = "LMMJVSD"
         lunes = date.today() - timedelta(days=date.today().weekday())
@@ -499,16 +504,21 @@ class Panel(QWidget):
         total = len(pend) + len(correos)
         nombre = self.n.cfg.nombre_visible.split()[0]
         self.l_hero.setText(f"{_saludo_hora()}, {nombre}")
+        n_seg = len(getattr(self.n, "seguimientos", []))
         if total == 0:
-            msg = "Todo al día. ¡Excelente trabajo!"
+            partes = ["Todo al día. ¡Excelente trabajo!"]
         else:
-            msg = f"Tienes {total} pendiente{'s' if total != 1 else ''}"
+            partes = [f"{total} pendiente{'s' if total != 1 else ''}"]
             if vencidos:
-                msg += f", {vencidos} vencido{'s' if vencidos != 1 else ''}"
+                partes.append(f"{vencidos} vencido{'s' if vencidos != 1 else ''}")
             criticos = sum(1 for x in pend + correos if x.prioridad == "critica")
             if criticos:
-                msg += f" y {criticos} crítico{'s' if criticos != 1 else ''}"
-            msg += ". Vamos uno por uno."
+                partes.append(f"{criticos} crítico{'s' if criticos != 1 else ''}")
+        if n_seg:
+            partes.append(f"{n_seg} enviado{'s' if n_seg != 1 else ''} sin respuesta")
+        msg = " · ".join(partes)
+        if self.n.foco:
+            self.l_hero.setText(f"Concentrado hasta las {self.n.foco['fin']:%H:%M}")
         self.l_hero_msg.setText(msg)
         self.m_reunion.poner(self._proxima_reunion())
         self.mos_correos.poner(str(len(correos)))
@@ -528,6 +538,12 @@ class Panel(QWidget):
             if len(ordenados) > TOPE_CHECKLIST:
                 filas.append({"tipo": "nota", "titulo": f"… y {len(ordenados) - TOPE_CHECKLIST} más en la sección Correos"})
             secciones.append(("Correos por atender", filas, "doble clic abre el correo"))
+        seg = getattr(self.n, "seguimientos", [])
+        if seg:
+            filas = [{"tipo": "seguimiento", "id": x.id, "titulo": x.asunto, "prio": "espera", "hecho": False,
+                      "detalle": f"a {x.destino} · enviado el {x.enviado:%d/%m}" + (f" · {x.cuenta}" if x.cuenta else ""),
+                      "hora": f"{x.dias} d hábil{'es' if x.dias != 1 else ''}"} for x in seg[:30]]
+            secciones.append(("Esperando respuesta", filas, "✔ ya respondieron · doble clic: insistir"))
         if futuros:
             secciones.append(("Próximos días", [self._fila_rec(r) for r in futuros[:20]], ""))
         if hechos or atendidos_hoy:
@@ -543,6 +559,11 @@ class Panel(QWidget):
             self.lateral.poner_insignia(self._claves.index("correos"), str(len(correos)) if correos else "")
 
     def _marcado_hoy(self, d: dict, hecho: bool, punto):
+        if d["tipo"] == "seguimiento":
+            self.n.descartar_seguimiento(d["id"], hecho)
+            if hecho:
+                self.aviso.mostrar("Listo, ya no lo sigo", lambda: self.n.descartar_seguimiento(d["id"], False))
+            return
         objeto = self._rec(d["id"]) if d["tipo"] == "rec" else self._correo(d["id"])
         if objeto is None:
             return
@@ -686,6 +707,9 @@ class Panel(QWidget):
         return next((c for c in self.n.correos if c.id == cid), None)
 
     def _abrir_item_hoy(self, d: dict):
+        if d.get("tipo") == "seguimiento":
+            self.n.insistir(d["id"])
+            return
         if d.get("tipo") == "correo":
             c = self._correo(d["id"])
             if c:

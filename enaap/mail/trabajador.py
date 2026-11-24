@@ -53,6 +53,26 @@ def _leer_outlook(cuentas, nombres, todas, n, dias, solo_bandeja):
             pass
 
 
+def _enviados(perfil, cuenta, nombre, dias):
+    from .thunderbird import LectorThunderbird
+    lector = LectorThunderbird(perfil, cuenta, nombre, True, en_proceso=False)
+    return lector.enviados(dias), lector._ubic
+
+
+def _enviados_outlook(cuentas, nombres, dias):
+    from .outlook import LectorOutlook
+    lector = LectorOutlook(cuentas, nombres, True, en_proceso=False)
+    try:
+        return lector.enviados(dias)
+    finally:
+        try:
+            import pythoncom
+            lector._ns = None
+            pythoncom.CoUninitialize()
+        except Exception:
+            pass
+
+
 def _ejecutar(fn, *args):
     """Ejecuta `fn` en el proceso trabajador; si no se puede, en este mismo."""
     global _POOL
@@ -76,6 +96,14 @@ def leer_en_proceso(perfil, cuenta, nombre, todas, n, dias, solo_bandeja):
 
 def leer_outlook_en_proceso(cuentas, nombres, todas, n, dias, solo_bandeja):
     return _ejecutar(_leer_outlook, list(cuentas), dict(nombres), todas, n, dias, solo_bandeja)
+
+
+def enviados_en_proceso(perfil, cuenta, nombre, dias):
+    return _ejecutar(_enviados, perfil, cuenta, nombre, dias)
+
+
+def enviados_outlook_en_proceso(cuentas, nombres, dias):
+    return _ejecutar(_enviados_outlook, list(cuentas), dict(nombres), dias)
 
 
 def cerrar():

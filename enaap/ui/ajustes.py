@@ -109,6 +109,21 @@ class FormAjustes(QWidget):
                                        "(no enviados, borradores, papelera, spam ni archivados)")
         self.k_subcarpetas.setChecked(cfg.todas_carpetas_correo)
         f.addRow("", self.k_subcarpetas)
+        # seguimiento de enviados
+        self.k_seg = QCheckBox("Avisarme si un correo que envié no tiene respuesta")
+        self.k_seg.setChecked(cfg.seguimiento_activo)
+        self.s_seg = QSpinBox(minimum=1, maximum=30, value=cfg.seguimiento_dias, suffix=" días hábiles")
+        self.c_seg = QComboBox()
+        self.c_seg.addItem("Solo los de asuntos vigilados", "vigilados")
+        self.c_seg.addItem("Todos los que envío (menos mis respuestas)", "todos")
+        self.c_seg.setCurrentIndex(max(0, self.c_seg.findData(cfg.seguimiento_modo)))
+        self.k_seg.toggled.connect(self.s_seg.setEnabled)
+        self.k_seg.toggled.connect(self.c_seg.setEnabled)
+        self.s_seg.setEnabled(cfg.seguimiento_activo)
+        self.c_seg.setEnabled(cfg.seguimiento_activo)
+        f.addRow("Seguimiento:", self.k_seg)
+        f.addRow("Avisar después de:", self.s_seg)
+        f.addRow("Qué enviados seguir:", self.c_seg)
         lay.addWidget(self.g_correo)
 
         # --- asuntos -------------------------------------------------------------
@@ -219,6 +234,9 @@ class FormAjustes(QWidget):
             self.k_fines = QCheckBox("Sábado y domingo no rompen la racha")
             self.k_fines.setChecked(cfg.racha_fines_libres)
             f.addRow("", self.k_fines)
+            self.s_foco = QSpinBox(minimum=5, maximum=240, singleStep=5, value=cfg.foco_minutos, suffix=" min")
+            self.s_foco.setToolTip("Duración por defecto de «Concentrarme» (Ctrl+K, barra rápida o bandeja)")
+            f.addRow("Bloque de concentración:", self.s_foco)
             lay.addWidget(g)
 
         self.b_guardar = QPushButton("Comenzar" if asistente else "Guardar cambios")
@@ -522,6 +540,9 @@ class FormAjustes(QWidget):
         c.minutos_revision_correo = self.s_min.value()
         c.dias_correos = self.s_dias.value()
         c.todas_carpetas_correo = self.k_subcarpetas.isChecked()
+        c.seguimiento_activo = self.k_seg.isChecked()
+        c.seguimiento_dias = self.s_seg.value()
+        c.seguimiento_modo = self.c_seg.currentData()
         c.google_credenciales = self.e_cred.text().strip() if self.k_avanzado.isChecked() else ""
         asuntos = {}
         for r in range(self.t_asuntos.rowCount()):
@@ -532,6 +553,7 @@ class FormAjustes(QWidget):
         if not self.asistente:
             c.meta_diaria = self.s_meta.value()
             c.racha_fines_libres = self.k_fines.isChecked()
+            c.foco_minutos = self.s_foco.value()
             c.tam_avatar = self.s_tam.value()
             c.tema_avatar = self.c_tema.currentData()
             c.modulos_inactivos = [self.l_modulos.item(i).data(Qt.UserRole) for i in range(self.l_modulos.count())

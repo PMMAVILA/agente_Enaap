@@ -139,6 +139,30 @@ def carpetas_cuenta(carpeta: Path, todas: bool = True, limite: int = 200) -> lis
     return out
 
 
+ENVIADOS = {"sent", "sent mail", "sent items", "enviados", "elementos enviados", "sent messages"}
+
+
+def carpetas_enviados(carpeta: Path) -> list[Path]:
+    """Carpetas de enviados de una cuenta (incluye [Gmail]/Enviados y similares)."""
+    out: list[Path] = []
+
+    def recorrer(base: Path, nivel: int):
+        if nivel > 3:
+            return
+        try:
+            hijos = list(base.iterdir())
+        except OSError:
+            return
+        for h in hijos:
+            nombre = (h.name[:-4] if h.name.endswith(".sbd") else h.name).lower()
+            if h.name.endswith(".sbd") and h.is_dir():
+                recorrer(h, nivel + 1)
+            elif nombre in ENVIADOS and _es_carpeta_correo(h):
+                out.append(h)
+    recorrer(carpeta, 0)
+    return out
+
+
 def bandejas(perfil: Path) -> list[Path]:
     out = []
     for raiz in ("Mail", "ImapMail"):
@@ -456,6 +480,9 @@ def _analizar(crudo: bytes) -> Optional[Correo]:
         es_convocatoria=conv is not None,
         convocatoria=conv,
         origen="thunderbird",
+        para=_cabecera_cruda(cab, b"To") or "",
+        refs=" ".join(x for x in ((_cabecera_cruda(cab, b"In-Reply-To") or ""),
+                                  (_cabecera_cruda(cab, b"References") or "")) if x)[:2000],
     )
 
 
@@ -626,6 +653,40 @@ class LectorThunderbird:
         if limite is None:
             return unicos[:n]
         return [c for i, c in enumerate(unicos) if i < n or c.recibido >= limite]
+
+    def enviados(self, dias: int = 14) -> list[Correo]:
+        """Correos enviados de los ultimos `dias` (para el seguimiento de respuestas)."""
+        if self.en_proceso:
+            from .trabajador import enviados_en_proceso
+            correos, ubic = enviados_en_proceso(str(self.perfil or ""), str(self.cuenta or ""),
+                                                self.nombre_cuenta, dias)
+            self._ubic.update(ubic)
+            return correos
+        return self._enviados_local(dias)
+
+    def _enviados_local(self, dias: int = 14) -> list[Correo]:
+        limite = datetime.now() - timedelta(days=max(1, dias))
+        if self.cuenta and self.cuenta.is_dir():
+            cuentas = [self.cuenta]
+        else:
+            perfil = self._perfil()
+            cuentas = [b.parent for b in bandejas(perfil)] if perfil else []
+        out: list[Correo] = []
+        for cuenta in cuentas:
+            for carpeta in carpetas_enviados(cuenta):
+                if carpeta.is_file():
+                    leidos = leer_mbox_incremental(carpeta, 0, limite, 48 * 1024 * 1024)
+                else:
+                    leidos = [c for c in (mensaje_a_correo(x, str(carpeta))
+                                          for x in leer_bandeja_desde(carpeta, 0, limite, 48 * 1024 * 1024)) if c]
+                for c in leidos:
+                    if c.recibido < limite:
+                        continue
+                    c = Correo(**{k: getattr(c, k) for k in c.__dataclass_fields__})
+                    c.cuenta = self.nombre_cuenta or cuenta.name
+                    self._ubic.setdefault(c.id, (carpeta, c.id, c.recibido))
+                    out.append(c)
+        return sorted(out, key=lambda c: c.recibido, reverse=True)
 
     def marcar_leido(self, correo_id: str) -> None:
         pass        # Thunderbird bloquea sus mbox; el estado se gestiona en la app

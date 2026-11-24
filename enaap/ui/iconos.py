@@ -28,6 +28,8 @@ _P = {
     "salir": '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
     "abrir": '<path d="M14 4h6v6M20 4l-9 9M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/>',
     "disfraz": '<path d="M12 3 4 17h16L12 3Z"/><circle cx="12" cy="3" r="1.5"/><path d="M3 20h18M8.5 12h7"/>',
+    "foco": '<path d="M3 14v-2a9 9 0 0 1 18 0v2"/><rect x="2" y="14" width="5" height="7" rx="2"/><rect x="17" y="14" width="5" height="7" rx="2"/>',
+    "enviado": '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z"/>',
     "lugar": '<path d="M12 21s7-6 7-11a7 7 0 0 0-14 0c0 5 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/>',
 }
 _LLAMA = ('<path d="M12 2c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.3 1.2-3.7 2.3-4.8C10 9 10.5 10.5 11 11c.6-2.7.2-6.3 1-9Z" '

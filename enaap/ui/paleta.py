@@ -211,6 +211,17 @@ class Paleta(QWidget):
             ]
             ops.append(Opcion("Revisar correo ahora", "refrescar", self.n.revisar_correo, "Lee de nuevo tus buzones",
                               "Acciones", claves="actualizar refrescar mail"))
+        # bloques de concentracion
+        if self.n.foco:
+            resto = max(0, int((self.n.foco["fin"] - datetime.now()).total_seconds() // 60))
+            ops.insert(0, Opcion("Terminar concentración", "foco", lambda: a.concentrarse(),
+                                 f"Quedan {resto} min · te muestro los avisos guardados", "Concentración",
+                                 color="#3E7CB1", claves="foco concentrar pomodoro parar"))
+        else:
+            for k, m in enumerate(sorted({cfg.foco_minutos, 25, 50, 90})):
+                ops.insert(k, Opcion(f"Concentrarme {m} min", "foco", lambda m=m: a.n.iniciar_foco(m),
+                                     "Enaap guarda los avisos no críticos hasta que termines", "Concentración",
+                                     color="#3E7CB1", claves="foco concentrar pomodoro enfocar silencio"))
         if cfg.permisos["ver_agenda_de"]:
             ops.insert(5, Opcion("Agenda del equipo", "equipo", lambda: a.abrir_panel("👥"),
                                  "Ver y reasignar tareas", "Ir a", claves="reasignar equipo usuarios"))
@@ -235,6 +246,10 @@ class Paleta(QWidget):
             ops.append(Opcion(ev["titulo"], "agenda", lambda: a.abrir_panel("📅"),
                               f"{ev['inicio']:%d/%m %H:%M} · {ev.get('fuente', '').capitalize()}", "Agenda",
                               color="#3E7CB1"))
+        for x in getattr(self.n, "seguimientos", []):
+            ops.append(Opcion(f"Insistir: {x.asunto}", "enviado", lambda x=x: self.n.insistir(x.id),
+                              f"{x.destino} · {x.dias} días hábiles sin respuesta · Enter redacta el seguimiento",
+                              "Esperando respuesta", color=COLORS["warning"], claves="seguimiento insistir enviado"))
         if self.n.cfg.puede("correo"):
             for c in self.n.correos_pendientes()[:400]:
                 ops.append(Opcion(c.asunto or "(sin asunto)", "correo", lambda c=c: self.n.abrir_correo(c),
@@ -261,6 +276,19 @@ class Paleta(QWidget):
     def _completar(self, r):
         self.n.completar(r, True)
         self.app.overlay.decir(f"¡Listo! Marqué «{r.titulo}» como hecho.", 4)
+
+    def _foco_escrito(self, texto: str) -> list[Opcion]:
+        """«concentrar 40», «foco 1 hora», «pomodoro»."""
+        import re
+        t = normalizar(texto)
+        if not re.match(r"^(concentr|enfoc|foco|pomodoro)", t):
+            return []
+        m = re.search(r"(\d+)\s*(h|hora)?", t)
+        minutos = (int(m.group(1)) * (60 if m.group(2) else 1)) if m else self.n.cfg.foco_minutos
+        minutos = max(5, min(240, minutos))
+        return [Opcion(f"Concentrarme {minutos} min", "foco", lambda: self.n.iniciar_foco(minutos),
+                       "Enaap guarda los avisos no críticos hasta que termines", "Concentración",
+                       color="#3E7CB1", atajo="Enter ↵")]
 
     def _crear(self, texto: str) -> list[Opcion]:
         from ..lenguaje import interpretar
@@ -299,6 +327,10 @@ class Paleta(QWidget):
         if not q:
             for o in self._acciones():
                 grupos.setdefault(o.grupo, []).append((0, o))
+            if "Concentración" in grupos:               # sin texto: solo la opcion habitual
+                grupos["Concentración"] = [x for x in grupos["Concentración"]
+                                           if str(self.n.cfg.foco_minutos) in x[1].titulo
+                                           or x[1].titulo.startswith("Terminar")][:1] or grupos["Concentración"][:1]
             pend = [o for o in self._datos() if o.grupo == "Pendientes"][:5]
             if pend:
                 grupos["Pendientes"] = [(0, o) for o in pend]
@@ -310,16 +342,23 @@ class Paleta(QWidget):
                     tit = normalizar(o.titulo)
                     puntos = (0 if tit.startswith(q) else 1 if q in tit else 2)
                     grupos.setdefault(o.grupo, []).append((puntos, o))
-            crear = self._crear(texto)
+            foco = self._foco_escrito(texto)
+            if foco:
+                grupos["Concentración"] = [(-1, o) for o in foco] + [
+                    x for x in grupos.get("Concentración", []) if x[1].titulo != foco[0].titulo]
+            crear = [] if foco else self._crear(texto)
             # si nada coincide, crear va primero
             if crear:
                 if grupos:
                     grupos["Crear"] = [(9, o) for o in crear]
                 else:
                     grupos = {"Crear": [(0, o) for o in crear]}
-        orden = ["Crear", "Disfraces", "Ir a", "Pendientes", "Agenda", "Correos", "Acciones", "Enaap"]
+        orden = ["Crear", "Concentración", "Disfraces", "Esperando respuesta", "Ir a", "Pendientes", "Agenda",
+                 "Correos", "Acciones", "Enaap"]
         if q and "Crear" in grupos and len(grupos) > 1:
             orden = orden[1:] + ["Crear"]
+        if not q:
+            orden = ["Concentración"] + [g for g in orden if g != "Concentración"]
         self.lista.setUpdatesEnabled(False)
         self.lista.clear()
         for g in sorted(grupos, key=lambda g: orden.index(g) if g in orden else 99):
