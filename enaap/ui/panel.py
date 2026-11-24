@@ -105,6 +105,7 @@ SECCIONES = {
     "correos": ("✉ Correos", "correo", "Correos"),
     "resumen": ("☀ Resumen del día", "resumen", "Resumen del día"),
     "recs": ("⏰ Recordatorios", "recordatorio", "Recordatorios"),
+    "tablero": ("📋 Tablero del equipo", "tablero", "Tablero del equipo"),
     "equipo": ("👥 Agenda del equipo", "equipo", "Agenda del equipo"),
     "ajustes": ("⚙ Configuración", "ajustes", "Configuración"),
 }
@@ -250,6 +251,7 @@ class Panel(QWidget):
         agregar("hoy", self.w_hoy)
         from .agenda import MiAgenda
         self.agenda_personal = MiAgenda(self.n)
+        self.agenda_personal.pedir_correos.connect(self.ver_correos_filtrados)
         agregar("agenda", self.agenda_personal)
         from .avance import PanelAvance
         self.avance = PanelAvance(self.n)
@@ -261,6 +263,10 @@ class Panel(QWidget):
         self.w_recs = self._tab_recordatorios()
         agregar("recs", self.w_recs)
         if cfg.permisos["ver_agenda_de"]:
+            from .tablero import TableroEquipo
+            self.tablero = TableroEquipo(self.n)
+            self.tablero.ver_agenda.connect(self._agenda_de)
+            agregar("tablero", self.tablero)
             agregar("equipo", self._tab_equipo())
         agregar("ajustes", self._tab_ajustes())
         self.tabs.blockSignals(False)
@@ -695,6 +701,17 @@ class Panel(QWidget):
                 from PySide6.QtGui import QDesktopServices
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(final)))
 
+    def ver_correos_filtrados(self, texto: str):
+        """Abre Correos con un filtro (p. ej. desde «Preparar reunión»), mostrando todos."""
+        if not hasattr(self, "e_filtro"):
+            return
+        self.ir_a("correos")
+        i = self.c_ver.findData("todos")
+        if i >= 0 and self.c_ver.currentIndex() != i:
+            self.c_ver.setCurrentIndex(i)
+        self.e_filtro.setText(texto)
+        self.refrescar_correos()
+
     def _cambiar_ver(self):
         self.n.cfg.ver_correos = self.c_ver.currentData()
         self.n.cfg.guardar()
@@ -995,6 +1012,8 @@ class Panel(QWidget):
         return w
 
     def refrescar_equipo(self):
+        if hasattr(self, "tablero") and self.tabs.currentWidget() is self.tablero:
+            self.tablero.refrescar()
         if not hasattr(self, "l_usuarios"):
             return
         actual = self.l_usuarios.currentItem().data(Qt.UserRole)["usuario"] if self.l_usuarios.currentItem() else None
@@ -1027,6 +1046,15 @@ class Panel(QWidget):
             self.l_equipo_est.setText(f"{len(usuarios)} usuario(s) · actualizado "
                                       f"{self.n.equipo_actualizado:%H:%M:%S}")
         self.l_sub.setText(self._subtitulo(""))
+
+    def _agenda_de(self, usuario: str):
+        """Desde el tablero: abre «Agenda del equipo» con esa persona elegida."""
+        self.ir_a("equipo")
+        for i in range(self.l_usuarios.count()):
+            it = self.l_usuarios.item(i)
+            if (it.data(Qt.UserRole) or {}).get("usuario") == usuario:
+                self.l_usuarios.setCurrentItem(it)
+                break
 
     def _usuario_sel(self) -> dict | None:
         it = self.l_usuarios.currentItem()
@@ -1170,6 +1198,8 @@ class Panel(QWidget):
         elif w is getattr(self, "w_recs", None) and "recs" in sucias:
             sucias.discard("recs")
             self.refrescar_recs()
+        elif w is getattr(self, "tablero", None):
+            self.tablero.refrescar()
         elif w is getattr(self, "w_correos", None) and "correos" in sucias:
             sucias.discard("correos")
             self.refrescar_correos()

@@ -114,6 +114,25 @@ llega un correo que lo cita, de la misma conversación de Outlook o con el mismo
 - Por defecto sigue solo los asuntos vigilados; en Configuración → Correo puedes seguir todos
   los que envías (sin contar tus respuestas «RE:»).
 
+## Preparar reunión
+
+15 minutos antes de cada reunión (propia, de Google, Outlook o Thunderbird) Enaap junta los
+correos relacionados —la convocatoria y los que comparten las palabras clave del título— y te
+los muestra en el globo: **Abrir el último** o **Ver todos** (abre Correos ya filtrado).
+También en **Mi agenda → Preparar** para cualquier reunión. Se configura en Configuración → Correo.
+
+## Tablero del equipo (supervisor y ejecutivo)
+
+Panel → **Tablero del equipo**: por persona, la carga (verde / ámbar / rojo), pendientes,
+vencidos, críticos, correos por atender, enviados sin respuesta, racha, logros de hoy, meta de
+la semana y si está en línea o concentrado. Arriba, los totales del equipo y una alerta si
+alguien tiene carga alta.
+
+- **Sugerir balanceo**: propone pasar tareas no críticas (primero las vencidas) de quien tiene
+  más carga a quien tiene menos; marcas las que quieras y se reasignan con un clic.
+- **Ver su agenda** / **Asignarle una tarea**, o doble clic en la persona.
+- Los datos salen de la carpeta compartida: cada Enaap publica su avance al sincronizar.
+
 ## Buscar o crear con Ctrl+K
 
 Una ventana flotante para ir a cualquier opción, encontrar un pendiente, una reunión o un

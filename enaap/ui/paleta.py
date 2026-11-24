@@ -223,7 +223,10 @@ class Paleta(QWidget):
                                      "Enaap guarda los avisos no críticos hasta que termines", "Concentración",
                                      color="#3E7CB1", claves="foco concentrar pomodoro enfocar silencio"))
         if cfg.permisos["ver_agenda_de"]:
-            ops.insert(5, Opcion("Agenda del equipo", "equipo", lambda: a.abrir_panel("👥"),
+            ops.insert(5, Opcion("Tablero del equipo", "tablero", lambda: a.abrir_panel("📋"),
+                                 "Carga por persona, vencidos y balanceo", "Ir a",
+                                 claves="dashboard equipo carga supervisor balancear"))
+            ops.insert(6, Opcion("Agenda del equipo", "equipo", lambda: a.abrir_panel("👥"),
                                  "Ver y reasignar tareas", "Ir a", claves="reasignar equipo usuarios"))
         return ops
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import random
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QLockFile, Qt, QTimer
@@ -168,6 +169,7 @@ class App:
         ov.pedir_barra.connect(self.mostrar_barra)
         n.seguimiento_aviso.connect(self._seguimiento_aviso)
         n.foco_cambio.connect(self._foco_cambio)
+        n.preparar_reunion.connect(self._preparar_reunion)
         ov.interaccion.connect(self._interaccion)
         ov.globo.accion.connect(self._accion_globo)
         self.qapp.aboutToQuit.connect(self._guardar_posicion)
@@ -223,6 +225,19 @@ class App:
             else [("seg_ver", "Ver todos"), ("cerrar", "Luego")]
         self.overlay.decir(f"<b>📨 Esperando respuesta</b>{filas}{mas}", 0, acciones)
 
+    # ------------------------------------------------------------------ preparar reunion
+    def _preparar_reunion(self, p):
+        self._prep_actual = p
+        minutos = max(1, int((p.inicio - datetime.now()).total_seconds() // 60))
+        filas = "".join(f"<br>• {html.escape(c.asunto[:58])} <small>— {html.escape(c.remitente.split('<')[0].strip()[:28])}"
+                        f", {c.recibido:%d/%m}</small>" for c in p.correos[:4])
+        mas = f"<br><small>… y {len(p.correos) - 4} más</small>" if len(p.correos) > 4 else ""
+        lugar = f" · {html.escape(p.lugar)}" if p.lugar else ""
+        self.overlay.decir(f"<b>📋 En {minutos} min: {html.escape(p.titulo)}</b>"
+                           f"<br><span style='color:#5C8B71'>{p.inicio:%H:%M}{lugar}</span>"
+                           f"<br>Correos relacionados:{filas}{mas}", 0,
+                           [("prep_abrir", "Abrir el último"), ("prep_ver", "Ver todos"), ("cerrar", "Ok")])
+
     # ------------------------------------------------------------------ concentracion
     def _foco_cambio(self, f):
         if f and "fin_de" not in f:
@@ -265,6 +280,14 @@ class App:
                       f"Concentrarme {self.cfg.foco_minutos} min")
 
     def _accion_globo(self, clave):
+        if clave in ("prep_abrir", "prep_ver"):
+            p = getattr(self, "_prep_actual", None)
+            if p and clave == "prep_abrir" and p.correos:
+                self.n.abrir_correo(max(p.correos, key=lambda c: c.recibido))
+            elif p:
+                self.abrir_panel()
+                self.panel.ver_correos_filtrados(p.filtro)
+            return
         if clave in ("seg_ver", "seg_insistir"):
             lista = getattr(self, "_seg_actual", [])
             if clave == "seg_insistir" and lista:

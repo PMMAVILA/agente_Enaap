@@ -124,6 +124,13 @@ class FormAjustes(QWidget):
         f.addRow("Seguimiento:", self.k_seg)
         f.addRow("Avisar después de:", self.s_seg)
         f.addRow("Qué enviados seguir:", self.c_seg)
+        self.k_prep = QCheckBox("Antes de cada reunión, mostrarme los correos relacionados")
+        self.k_prep.setChecked(cfg.preparar_activo)
+        self.s_prep = QSpinBox(minimum=5, maximum=120, singleStep=5, value=cfg.preparar_minutos, suffix=" min antes")
+        self.k_prep.toggled.connect(self.s_prep.setEnabled)
+        self.s_prep.setEnabled(cfg.preparar_activo)
+        f.addRow("Preparar reunión:", self.k_prep)
+        f.addRow("", self.s_prep)
         lay.addWidget(self.g_correo)
 
         # --- asuntos -------------------------------------------------------------
@@ -543,6 +550,8 @@ class FormAjustes(QWidget):
         c.seguimiento_activo = self.k_seg.isChecked()
         c.seguimiento_dias = self.s_seg.value()
         c.seguimiento_modo = self.c_seg.currentData()
+        c.preparar_activo = self.k_prep.isChecked()
+        c.preparar_minutos = self.s_prep.value()
         c.google_credenciales = self.e_cred.text().strip() if self.k_avanzado.isChecked() else ""
         asuntos = {}
         for r in range(self.t_asuntos.rowCount()):

@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 from datetime import date, datetime, timedelta
 
-from PySide6.QtCore import QDate, QDateTime, QLocale, Qt, QTime, QUrl
+from PySide6.QtCore import QDate, QDateTime, QLocale, Qt, QTime, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QTextCharFormat
 from PySide6.QtWidgets import (QCalendarWidget, QCheckBox, QComboBox, QDateTimeEdit, QDialog,
                                QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
@@ -127,7 +127,53 @@ class DialogoReunion(QDialog):
         self.accept()
 
 
+class DialogoPreparar(QDialog):
+    """Correos relacionados con una reunion, para llegar preparado."""
+
+    def __init__(self, nucleo, titulo: str, uid: str, cuando: str, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QLabel, QListWidget, QListWidgetItem
+        self.n = nucleo
+        self.setWindowTitle(f"Preparar: {titulo}")
+        self.setStyleSheet(QSS)
+        self.resize(640, 420)
+        v = QVBoxLayout(self)
+        correos, self.claves = nucleo.preparar(titulo, uid)
+        cab = QLabel(f"<b style='font-size:16px'>{html.escape(titulo)}</b><br>"
+                     f"<span style='color:#4A7560'>{html.escape(cuando)} · palabras clave: "
+                     f"{html.escape(', '.join(self.claves) or '—')}</span>")
+        v.addWidget(cab)
+        self.lista = QListWidget()
+        self._correos = correos
+        for c in correos:
+            it = QListWidgetItem(f"{c.asunto}\n{c.remitente} · {c.recibido:%d/%m %H:%M}")
+            it.setData(Qt.UserRole, c.id)
+            self.lista.addItem(it)
+        if not correos:
+            self.lista.addItem("No encontré correos relacionados en los últimos días.")
+        self.lista.itemDoubleClicked.connect(self._abrir)
+        v.addWidget(self.lista, 1)
+        fila = QHBoxLayout()
+        self.b_ver = _boton("Ver en Correos")
+        self.b_ver.setEnabled(bool(self.claves))
+        b_cerrar = _boton("Cerrar", False)
+        b_cerrar.clicked.connect(self.reject)
+        fila.addWidget(QLabel("Doble clic abre el correo.", objectName="sub"))
+        fila.addStretch(1)
+        fila.addWidget(self.b_ver)
+        fila.addWidget(b_cerrar)
+        v.addLayout(fila)
+
+    def _abrir(self, it):
+        cid = it.data(Qt.UserRole)
+        c = next((x for x in self._correos if x.id == cid), None)
+        if c:
+            self.n.abrir_correo(c)
+
+
 class MiAgenda(QWidget):
+    pedir_correos = Signal(str)        # filtro para la seccion Correos (desde «Preparar»)
+
     def __init__(self, nucleo):
         super().__init__()
         self.n = nucleo
@@ -188,7 +234,11 @@ class MiAgenda(QWidget):
         self.b_tb = _boton_ic("Enviar a Thunderbird", "correo")
         self.b_tb.setVisible(bool(nucleo.perfiles_thunderbird()))
         self.b_tb.clicked.connect(self._a_thunderbird)
-        for b in (self.b_hecho, self.b_abrir, self.b_gcal, self.b_tb):
+        self.b_prep = _boton_ic("Preparar", "correo")
+        self.b_prep.setToolTip("Correos relacionados con esta reunión")
+        self.b_prep.clicked.connect(self._preparar)
+        self.b_prep.setVisible(nucleo.cfg.puede("correo"))
+        for b in (self.b_hecho, self.b_abrir, self.b_prep, self.b_gcal, self.b_tb):
             fila.addWidget(b)
         fila.addStretch(1)
         dv.addLayout(fila)
@@ -360,6 +410,17 @@ class MiAgenda(QWidget):
     def _nueva(self):
         if DialogoReunion(self.n, _a_date(self.cal.selectedDate()), self).exec():
             self.refrescar()
+
+    def _preparar(self):
+        e = self._sel()
+        if not e:
+            QMessageBox.information(self, "Preparar", "Elige una reunión de la lista.")
+            return
+        uid = (e.get("ev") or {}).get("uid", "") or (e["rec"].ical_uid if e.get("rec") else "")
+        cuando = f"{e['inicio']:%d/%m %H:%M}" + (f" · {e['lugar']}" if e.get("lugar") else "")
+        d = DialogoPreparar(self.n, e["titulo"], uid or "", cuando, self)
+        d.b_ver.clicked.connect(lambda: (d.accept(), self.pedir_correos.emit(" ".join(d.claves[:2]))))
+        d.exec()
 
     def _hecho(self):
         e = self._sel()

@@ -108,6 +108,7 @@ class Nucleo(QObject):
     racha_evento = Signal(str, str)        # (tipo, mensaje): meta cumplida, medalla, aviso
     seguimiento_aviso = Signal(list)       # enviados sin respuesta que aun no se avisaron hoy
     foco_cambio = Signal(object)           # dict del bloque de concentracion, o None al terminar
+    preparar_reunion = Signal(object)      # preparar.Preparacion: correos relacionados con la reunion
     error = Signal(str)
 
     def __init__(self, cfg: Config):
@@ -153,6 +154,7 @@ class Nucleo(QObject):
         self.seguimientos: list = []
         self.estado_seguimiento = EstadoSeguimiento(dir_datos() / "seguimiento.json")
         self.foco: Optional[dict] = None
+        self.preparadas = _Persistente("reuniones_preparadas.json")
         self.t_foco = QTimer(self, singleShot=True, timeout=lambda: self.terminar_foco(True))
         self.aplicar_config(cfg)
 
@@ -177,7 +179,7 @@ class Nucleo(QObject):
             if calendario_outlook.disponible() and (usa_outlook or not cfg.puede("correo")) else None
         self.agenda.outlook = self.outlook_cal
         self.agenda.thunderbird = self._importar_en_thunderbird
-        self.agenda.avance = lambda: self.historial.resumen()
+        self.agenda.avance = self._resumen_publico
         if hasattr(self, "historial"):
             self.historial.meta = max(1, cfg.meta_diaria)
             self.historial.fines_libres = cfg.racha_fines_libres
@@ -285,6 +287,8 @@ class Nucleo(QObject):
                 self.recalcular_animo()
                 return          # uno a la vez; el resto en el siguiente ciclo
         if self._avisar_evento_externo(ahora):
+            return
+        if self._preparar_proxima(ahora):
             return
         self.revisar_racha()
         # recordatorio periodico de correos criticos sin atender
@@ -477,6 +481,45 @@ class Nucleo(QObject):
         QDesktopServices.openUrl(QUrl(f"mailto:{quote(x.para, safe='@,<> ')}?subject={quote(asunto)}"
                                       f"&body={quote(cuerpo)}"))
 
+    # ------------------------------------------------------------------ preparar reunion
+    def reuniones_proximas(self, dias: int = 1) -> list[dict]:
+        """Reuniones propias y de calendarios externos de hoy/mañana, en un formato comun."""
+        ahora = datetime.now()
+        hasta = ahora + timedelta(days=dias)
+        out = []
+        for r in self.agenda.pendientes():
+            ini = r.inicio_dt
+            if r.es_reunion and ini and ahora - timedelta(hours=1) <= ini <= hasta:
+                out.append({"id": r.id, "titulo": r.titulo, "inicio": ini, "lugar": r.lugar, "fuente": "Enaap",
+                            "uid": r.ical_uid or ""})
+        for ev in self.eventos_externos():
+            if ev.get("todo_el_dia") or not (ahora - timedelta(hours=1) <= ev["inicio"] <= hasta):
+                continue
+            fuente = {"thunderbird": "Thunderbird", "outlook": "Outlook"}.get(ev.get("fuente"), "Google")
+            out.append({"id": ev["id"], "titulo": ev["titulo"], "inicio": ev["inicio"], "lugar": ev.get("lugar", ""),
+                        "fuente": fuente, "uid": ev.get("uid", "")})
+        return sorted(out, key=lambda r: r["inicio"])
+
+    def preparar(self, titulo: str, uid: str = ""):
+        """Correos relacionados con una reunion (para el boton de Mi agenda)."""
+        from .preparar import relacionados
+        return relacionados(titulo, self.correos, uid, tope=20)
+
+    def _preparar_proxima(self, ahora: datetime) -> bool:
+        if not (self.cfg.preparar_activo and self.cfg.puede("correo") and self.correos):
+            return False
+        from .preparar import proximas
+        reuniones = self.reuniones_proximas()
+        clave = {r["id"]: f"{r['id']}|{r['inicio']:%Y%m%d%H%M}" for r in reuniones}
+        ya = {i for i, k in clave.items() if k in self.preparadas}
+        lista = proximas(reuniones, self.correos, ahora, max(1, self.cfg.preparar_minutos), ya)
+        if not lista:
+            return False
+        p = lista[0]
+        self.preparadas.add(clave[p.id])
+        self.preparar_reunion.emit(p)
+        return True
+
     # ------------------------------------------------------------------ bloques de concentracion
     def iniciar_foco(self, minutos: int | None = None, tarea: str = "") -> None:
         minutos = max(5, min(240, int(minutos or self.cfg.foco_minutos)))
@@ -502,6 +545,17 @@ class Nucleo(QObject):
         if avisar:
             self.foco_cambio.emit({"fin_de": f})
         self.datos_cambio.emit()
+
+    def _resumen_publico(self) -> dict:
+        """Lo que se publica en la carpeta de red para el Tablero del equipo."""
+        d = self.historial.resumen()
+        d["correos_pendientes"] = len(self.correos_pendientes()) if self.cfg.puede("correo") else None
+        d["correos_criticos"] = sum(1 for c in self.correos_pendientes() if c.prioridad == "critica") \
+            if self.cfg.puede("correo") else None
+        d["sin_respuesta"] = len(self.seguimientos)
+        d["foco_min"] = self.minutos_foco_hoy()
+        d["concentrado_hasta"] = self.foco["fin"].isoformat(timespec="minutes") if self.foco else ""
+        return d
 
     def minutos_foco_hoy(self) -> int:
         return int(self.historial._dia().get("foco_min", 0))

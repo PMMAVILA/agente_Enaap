@@ -143,6 +143,8 @@ class Config:
     seguimiento_modo: str = "vigilados"   # vigilados (asuntos vigilados) | todos
     seguimiento_ventana: int = 14      # enviados de los ultimos N dias
     foco_minutos: int = 25             # bloque de concentracion por defecto
+    preparar_activo: bool = True       # juntar correos relacionados antes de cada reunion
+    preparar_minutos: int = 15         # cuanto antes de la reunion
     sonido: bool = True
     configurado: bool = False
 

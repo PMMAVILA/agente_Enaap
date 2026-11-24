@@ -1,0 +1,245 @@
+"""Tablero del equipo: carga por persona, alertas y reasignacion con un clic."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel,
+                               QMessageBox, QPushButton, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout, QWidget)
+
+from .. import tablero as T
+from ..config import NOMBRE_PERFIL
+from .estilo import COLORS, QSS
+from .iconos import icono
+from .modernos import Mosaico
+
+ROL = Qt.UserRole + 3
+NIVEL = {"ligera": ("#188A5C", "Ligera"), "media": ("#C6821E", "Media"), "alta": ("#C0433C", "Alta")}
+COLUMNAS = ["Persona", "Carga", "Pend.", "Venc.", "Crít.", "Correos", "Sin resp.", "Racha", "Hoy", "7 días",
+            "Estado"]
+AYUDA = ["", "Pendientes + vencidos y críticos (doble) + correos y enviados sin respuesta (mitad)",
+         "Tareas pendientes", "Tareas vencidas", "Tareas críticas", "Correos por atender",
+         "Correos enviados que esperan respuesta", "Días seguidos cumpliendo la meta", "Logros de hoy / meta",
+         "Días con meta cumplida en la última semana", "Última conexión"]
+
+
+def _boton(texto, ic, sec=True):
+    b = QPushButton(f" {texto}")
+    b.setProperty("secundario", sec)
+    b.setCursor(Qt.PointingHandCursor)
+    b.setIcon(icono(ic, "#12704A" if sec else "#FFFFFF", 16))
+    return b
+
+
+class _BarraCarga(QStyledItemDelegate):
+    """Barra de carga coloreada por nivel (verde / ambar / rojo)."""
+
+    def paint(self, p: QPainter, opt, idx):
+        f: T.Fila = idx.data(ROL)
+        if f is None:
+            return super().paint(p, opt, idx)
+        maximo = idx.model().property("maximo") or 1
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(opt.rect).adjusted(8, opt.rect.height() / 2 - 5, -42, -(opt.rect.height() / 2 - 5))
+        fondo = QPainterPath()
+        fondo.addRoundedRect(r, 5, 5)
+        p.fillPath(fondo, QColor("#EDF3EE"))
+        color, nombre = NIVEL[f.nivel]
+        lleno = QRectF(r.left(), r.top(), max(6.0, r.width() * min(1.0, f.carga / maximo)), r.height())
+        barra = QPainterPath()
+        barra.addRoundedRect(lleno, 5, 5)
+        p.fillPath(barra, QColor(color))
+        fuente = QFont("Archivo")
+        fuente.setPixelSize(11)
+        fuente.setWeight(QFont.DemiBold)
+        p.setFont(fuente)
+        p.setPen(QColor(color))
+        p.drawText(QRectF(r.right() + 6, opt.rect.top(), 40, opt.rect.height()), Qt.AlignVCenter | Qt.AlignLeft, nombre)
+        p.restore()
+
+
+class TableroEquipo(QWidget):
+    ver_agenda = Signal(str)            # usuario: abrir su agenda en «Agenda del equipo»
+
+    def __init__(self, nucleo):
+        super().__init__()
+        self.n = nucleo
+        self._filas: list[T.Fila] = []
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(12)
+        tiles = QHBoxLayout()
+        tiles.setSpacing(12)
+        self.m_personas = Mosaico("equipo", "#E3F1E8", "#188A5C", "Personas")
+        self.m_pend = Mosaico("hoy", "#E6EEF7", "#3E7CB1", "Pendientes")
+        self.m_venc = Mosaico("recordatorio", "#FBE7E5", "#C0433C", "Vencidos")
+        self.m_seg = Mosaico("enviado", "#FDF1E4", "#C6821E", "Sin respuesta")
+        self.m_cumpl = Mosaico("avance", "#E3F1E8", "#188A5C", "Meta 7 días")
+        for m in (self.m_personas, self.m_pend, self.m_venc, self.m_seg, self.m_cumpl):
+            tiles.addWidget(m)
+        v.addLayout(tiles)
+
+        self.l_alerta = QLabel(wordWrap=True)
+        self.l_alerta.setStyleSheet("background: #FBF0DA; color: #7A5010; border-radius: 12px; padding: 10px 14px;"
+                                    " font-weight: 600;")
+        self.l_alerta.hide()
+        v.addWidget(self.l_alerta)
+
+        self.t = QTableWidget(0, len(COLUMNAS))
+        self.t.setHorizontalHeaderLabels(COLUMNAS)
+        for c, ayuda in enumerate(AYUDA):
+            if ayuda:
+                self.t.horizontalHeaderItem(c).setToolTip(ayuda)
+        h = self.t.horizontalHeader()
+        h.setSectionResizeMode(0, QHeaderView.Stretch)
+        h.setSectionResizeMode(1, QHeaderView.Fixed)
+        self.t.setColumnWidth(1, 130)
+        for c in range(2, len(COLUMNAS)):
+            h.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        self.t.setItemDelegateForColumn(1, _BarraCarga(self.t))
+        self.t.verticalHeader().hide()
+        self.t.verticalHeader().setDefaultSectionSize(46)
+        self.t.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.t.setShowGrid(False)
+        self.t.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.t.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.t.doubleClicked.connect(lambda *_: self._ver_agenda())
+        v.addWidget(self.t, 1)
+
+        fila = QHBoxLayout()
+        b_agenda = _boton("Ver su agenda", "agenda")
+        b_tarea = _boton("Asignarle una tarea", "mas")
+        b_bal = _boton("Sugerir balanceo", "equipo", False)
+        b_act = _boton("", "refrescar")
+        b_act.setToolTip("Actualizar")
+        b_agenda.clicked.connect(self._ver_agenda)
+        b_tarea.clicked.connect(self._asignar)
+        b_bal.clicked.connect(self._balancear)
+        b_act.clicked.connect(self.n.refrescar_equipo)
+        self.l_est = QLabel(objectName="sub")
+        for w in (b_agenda, b_tarea, b_bal):
+            fila.addWidget(w)
+        fila.addStretch(1)
+        fila.addWidget(self.l_est)
+        fila.addWidget(b_act)
+        v.addLayout(fila)
+
+    # ------------------------------------------------------------------ datos
+    def _yo(self) -> dict:
+        cfg = self.n.cfg
+        return {"usuario": cfg.usuario, "nombre": f"{cfg.nombre_visible} (tú)", "perfil": cfg.perfil,
+                "recs": self.n.recordatorios(), "avance": self.n._resumen_publico()}
+
+    def refrescar(self):
+        self._filas = T.filas(self.n.equipo, self.n.agendas_equipo, self._yo())
+        equipo = [f for f in self._filas if not f.soy_yo]
+        self.t.setRowCount(len(self._filas))
+        self.t.model().setProperty("maximo", max([f.carga for f in self._filas] + [1]))
+        for i, f in enumerate(self._filas):
+            meta = f"{f.hoy}/{f.meta}" if f.meta else str(f.hoy)
+            cumpl = f"{round(f.cumplimiento)}%" if f.cumplimiento is not None else "—"
+            estado = f.estado.replace("concentrado hasta", "concentrado ·")
+            vals = [f"{f.nombre}\n{NOMBRE_PERFIL.get(f.perfil, f.perfil)}", "", str(len(f.pendientes)),
+                    str(f.vencidos), str(f.criticos), "—" if f.correos is None else str(f.correos),
+                    str(f.sin_respuesta), f"{f.racha} d", meta, cumpl, estado]
+            for j, val in enumerate(vals):
+                it = QTableWidgetItem(val)
+                it.setData(ROL, f)
+                if j >= 2:
+                    it.setTextAlignment(Qt.AlignCenter)
+                if j == 3 and f.vencidos:
+                    it.setForeground(QColor(COLORS["danger"]))
+                    fnt = it.font()
+                    fnt.setBold(True)
+                    it.setFont(fnt)
+                if j == 4 and f.criticos:
+                    it.setForeground(QColor(COLORS["danger"]))
+                if j == 10:
+                    it.setForeground(QColor("#188A5C" if f.en_linea else COLORS["text_muted"]))
+                if f.soy_yo:
+                    it.setBackground(QColor("#F4F8F5"))
+                self.t.setItem(i, j, it)
+        self.m_personas.poner(str(len(equipo)))
+        self.m_pend.poner(str(sum(len(f.pendientes) for f in equipo)))
+        self.m_venc.poner(str(sum(f.vencidos for f in equipo)))
+        self.m_seg.poner(str(sum(f.sin_respuesta for f in equipo)))
+        cumpl = [f.cumplimiento for f in equipo if f.cumplimiento is not None]
+        self.m_cumpl.poner(f"{round(sum(cumpl) / len(cumpl))}%" if cumpl else "—")
+        altos = [f.nombre for f in equipo if f.nivel == "alta"]
+        if altos:
+            self.l_alerta.setText(f"Carga alta: {', '.join(altos)}. «Sugerir balanceo» propone pasar tareas "
+                                  "a quien tiene menos.")
+        self.l_alerta.setVisible(bool(altos))
+        if self.n.red_ok is False:
+            self.l_est.setText(f"La carpeta {self.n.cfg.carpeta_red} no responde")
+        elif self.n.equipo_actualizado:
+            self.l_est.setText(f"Actualizado {self.n.equipo_actualizado:%H:%M}")
+        else:
+            self.l_est.setText("Cargando…")
+
+    def _sel(self) -> T.Fila | None:
+        it = self.t.item(self.t.currentRow(), 0) if self.t.currentRow() >= 0 else None
+        return it.data(ROL) if it else None
+
+    # ------------------------------------------------------------------ acciones
+    def _ver_agenda(self):
+        f = self._sel()
+        if f and not f.soy_yo:
+            self.ver_agenda.emit(f.usuario)
+
+    def _asignar(self):
+        from PySide6.QtWidgets import QInputDialog
+        f = self._sel()
+        if not f or f.soy_yo:
+            QMessageBox.information(self, "Tablero", "Elige a una persona del equipo.")
+            return
+        texto, ok = QInputDialog.getText(self, "Nueva tarea", f"Tarea para {f.nombre}:")
+        if ok and texto.strip():
+            self.n.asignar_nuevo(f.usuario, f.nombre, texto.strip())
+            self.l_est.setText(f"Asignando a {f.nombre}…")
+
+    def _balancear(self):
+        sug = T.sugerir_balanceo(self._filas)
+        if not sug:
+            QMessageBox.information(self, "Balanceo", "La carga está pareja: no hay nada que mover por ahora.")
+            return
+        d = DialogoBalanceo(sug, self)
+        if d.exec():
+            for s in d.elegidas():
+                self.n.reasignar(s.rec, s.a.usuario, s.a.nombre)
+            self.l_est.setText(f"Reasignando {len(d.elegidas())} tarea(s)…")
+
+
+class DialogoBalanceo(QDialog):
+    def __init__(self, sug: list, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Sugerir balanceo")
+        self.setStyleSheet(QSS)
+        self.resize(560, 120 + 44 * len(sug))
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel("<b>Te propongo pasar estas tareas</b> de quien tiene más carga a quien tiene menos. "
+                           "Desmarca las que no quieras mover.", wordWrap=True))
+        self.cajas = []
+        for s in sug:
+            txt = (f"«{s.rec.titulo}» — de {s.de.nombre} a {s.a.nombre}"
+                   + ("  (vencida)" if s.rec.vencido else ""))
+            k = QCheckBox(txt)
+            k.setChecked(True)
+            self.cajas.append((k, s))
+            v.addWidget(k)
+        fila = QHBoxLayout()
+        fila.addStretch(1)
+        b_no = QPushButton("Cancelar")
+        b_no.setProperty("secundario", True)
+        b_si = QPushButton("Reasignar")
+        b_no.clicked.connect(self.reject)
+        b_si.clicked.connect(self.accept)
+        fila.addWidget(b_no)
+        fila.addWidget(b_si)
+        v.addLayout(fila)
+
+    def elegidas(self):
+        return [s for k, s in self.cajas if k.isChecked()]
