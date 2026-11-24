@@ -75,9 +75,13 @@ jobs:
           if ($p.ExitCode -ne 0) { Write-Error "La autoprueba falló (código $($p.ExitCode))"; exit 1 }
 
       - uses: actions/upload-artifact@v4
+        # la descarga oficial es el Release; esta copia es solo de respaldo (y no debe frenar la publicacion
+        # si se llena la cuota de almacenamiento de Actions)
+        continue-on-error: true
         with:
           name: AgenteEnaap-portable
           path: AgenteEnaap-portable.zip
+          retention-days: 1
 
       - name: Publicar en Releases (portable-latest)
         uses: softprops/action-gh-release@v2
