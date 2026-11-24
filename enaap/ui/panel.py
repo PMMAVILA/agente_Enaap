@@ -127,6 +127,8 @@ def _saludo_hora() -> str:
 class Panel(QWidget):
     pedir_paleta = Signal()            # Ctrl+K o el buscador de la barra superior
     pedir_reporte = Signal()           # «Reporte semanal» (lo genera la app)
+    pedir_plan = Signal()              # «Plan del día»
+    pedir_ausencia = Signal()          # «Me ausento»
 
     def __init__(self, nucleo, icono: QIcon):
         super().__init__(None, Qt.Window)
@@ -199,6 +201,8 @@ class Panel(QWidget):
         menu_nuevo.addAction(icono_svg("reunion"), "Reunión o sesión", self._nueva_reunion)
         menu_nuevo.addAction(icono_svg("hoy"), "Pendiente rápido", self._foco_rapido)
         menu_nuevo.addSeparator()
+        menu_nuevo.addAction(icono_svg("agenda"), "Plan del día", self.pedir_plan.emit)
+        menu_nuevo.addAction(icono_svg("salir"), "Me ausento (vacaciones, licencia…)", self.pedir_ausencia.emit)
         menu_nuevo.addAction(icono_svg("foco"), "Bloque de concentración",
                              lambda: self.n.terminar_foco(False) if self.n.foco else self.n.iniciar_foco())
         self.b_nuevo.setMenu(menu_nuevo)
@@ -399,8 +403,13 @@ class Panel(QWidget):
 
         self.c_orden_hoy = self._combo_orden()
         self.l_estado_hoy = QLabel(objectName="sub", wordWrap=True)
+        b_plan = _boton_ic("Plan del día", "agenda")
+        b_plan.setToolTip("Enaap acomoda tus pendientes en los huecos libres de tu agenda")
+        b_plan.clicked.connect(self.pedir_plan.emit)
         if self.n.cfg.puede("correo"):
-            v.addWidget(_fila(self.l_estado_hoy, "stretch", QLabel("Correos:", objectName="sub"), self.c_orden_hoy))
+            v.addWidget(_fila(b_plan, self.l_estado_hoy, "stretch", QLabel("Correos:", objectName="sub"), self.c_orden_hoy))
+        else:
+            v.addWidget(_fila(b_plan, "stretch"))
         self.lista_hoy = ListaHoy()
         self.lista_hoy.marcado.connect(self._marcado_hoy)
         self.lista_hoy.abrir.connect(self._abrir_item_hoy)
@@ -531,6 +540,10 @@ class Panel(QWidget):
         msg = " · ".join(partes)
         if self.n.foco:
             self.l_hero.setText(f"Concentrado hasta las {self.n.foco['fin']:%H:%M}")
+        from .. import ausencia as AU
+        if self.n.cfg.ausencia_estado:
+            msg = AU.resumen(self.n.cfg).capitalize() + (" · tus pendientes están con el equipo"
+                                                        if self.n.cfg.ausencia_estado == "activa" else " (programada)")
         self.l_hero_msg.setText(msg)
         self.m_reunion.poner(self._proxima_reunion())
         self.mos_correos.poner(str(len(correos)))

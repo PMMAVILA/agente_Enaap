@@ -162,6 +162,8 @@ class Nucleo(QObject):
         self.avisos_pendientes: list[dict] = []   # recibidos y aun sin «Entendido»
         self.avisos_enviados: list[dict] = []     # los mios, con quien los leyo
         self.actas_ofrecidas = _Persistente("actas_ofrecidas.json")
+        self._devueltos: set = set()          # ids que vuelven tras una ausencia (sin aviso de «te asignaron»)
+        self._ausencia_en_curso = False
         self.t_foco = QTimer(self, singleShot=True, timeout=lambda: self.terminar_foco(True))
         self.aplicar_config(cfg)
 
@@ -200,7 +202,7 @@ class Nucleo(QObject):
             self.t_correo.start(max(1, self.cfg.minutos_revision_correo) * 60_000)
             QTimer.singleShot(1500, self.revisar_correo)
         QTimer.singleShot(800, self.sincronizar)
-        if self.cfg.permisos["ver_agenda_de"]:
+        if self.cfg.carpeta_red:              # el agente tambien: lista de compañeros para «Me ausento»
             QTimer.singleShot(1500, self.refrescar_equipo)
         QTimer.singleShot(4000, self.refrescar_agenda_google)
         QTimer.singleShot(5000, self.refrescar_agenda_thunderbird)
@@ -326,6 +328,7 @@ class Nucleo(QObject):
             return
         if self._ofrecer_acta(ahora):
             return
+        self._revisar_ausencia(ahora.date())
         self.revisar_racha()
         # recordatorio periodico de correos criticos sin atender
         crit = [c for c in self.correos_pendientes() if c.prioridad in ("critica", "alta")]
@@ -346,7 +349,7 @@ class Nucleo(QObject):
             self._en_fondo(self._sincronizar)
 
     def _sincronizar(self) -> None:
-        llegados = self.agenda.sincronizar()
+        llegados = [r for r in self.agenda.sincronizar() if r.id not in self._devueltos]
         self.red_ok = self.agenda.red.disponible
         if llegados:
             self.asignados.emit(llegados)
@@ -671,7 +674,146 @@ class Nucleo(QObject):
             self._en_fondo(lambda: self.agenda.red.disponible and self.agenda.red.guardar_acta(nombre, texto))
         return str(ruta)
 
-    # ------------------------------------------------------------------ bloques de concentracion
+    # ------------------------------------------------------------------ plan del dia
+    def plan_del_dia(self):
+        from .plan import armar
+        correos = self.correos_pendientes() if self.cfg.puede("correo") else []
+        return armar(self.agenda.pendientes(), self.reuniones_proximas(dias=1, atras_horas=12, incluir_hechas=False),
+                     correos, self.cfg)
+
+    def aplicar_plan(self, plan) -> int:
+        """Pone aviso a la hora planificada a las tareas que no tenian hora. Devuelve cuantas."""
+        propias = {r.id: r for r in self.agenda.mis_recordatorios()}
+        n = 0
+        for b in plan.tareas_planificadas():
+            for rid in b.ids:
+                r = propias.get(rid)
+                if r is not None and r.pendiente and r.dt is None:
+                    r.fecha = b.inicio.isoformat()
+                    r.notificado = False
+                    self.guardar(r)
+                    n += 1
+        self._cambio()
+        return n
+
+    # ------------------------------------------------------------------ ausencia (traspaso)
+    def programar_ausencia(self, desde, hasta, motivo: str = "", a: str = "auto", devolver: bool = True) -> None:
+        c = self.cfg
+        c.ausencia_desde, c.ausencia_hasta = desde.isoformat(), hasta.isoformat()
+        c.ausencia_motivo, c.ausencia_a, c.ausencia_devolver = motivo, a or "auto", devolver
+        c.ausencia_estado = "programada"
+        c.guardar()
+        self._revisar_ausencia(date.today())
+        self.sincronizar()
+
+    def cancelar_ausencia(self) -> None:
+        """Ya volvi (o se cancelo): devuelve lo pendiente si estaba activa."""
+        if self.cfg.ausencia_estado == "activa":
+            self._terminar_ausencia()
+        else:
+            self.cfg.ausencia_estado = ""
+            self.cfg.guardar()
+            self.sincronizar()
+
+    def _revisar_ausencia(self, hoy) -> None:
+        from . import ausencia as AU
+        if self._ausencia_en_curso or not self.cfg.carpeta_red:
+            return
+        if AU.debe_empezar(self.cfg, hoy):
+            self._ausencia_en_curso = True
+            self._en_fondo(self._iniciar_ausencia)
+        elif AU.debe_terminar(self.cfg, hoy):
+            self._terminar_ausencia()
+
+    def _personas_para_traspaso(self) -> tuple[list[dict], dict]:
+        from . import tablero as T
+        from .ausencia import a_fecha
+        red = self.agenda.red
+        usuarios = red.usuarios()
+        hoy = date.today()
+        personas = []
+        for u in usuarios:
+            av = u.get("avance") or {}
+            hasta = a_fecha(av.get("ausente_hasta", ""))
+            if u.get("usuario") == self.cfg.usuario or (hasta and hasta >= hoy and av.get("ausente_activa")):
+                continue
+            personas.append(u)
+        if self.cfg.permisos["ver_agenda_de"]:                 # supervisor / ejecutivo: su equipo
+            ver = set(self.cfg.permisos["ver_agenda_de"])
+            personas = [u for u in personas if u.get("perfil") in ver] or personas
+        else:                                                 # agente: sus pares
+            personas = [u for u in personas if u.get("perfil") == self.cfg.perfil] or personas
+        agendas = {u["usuario"]: red.agenda(u["usuario"]) for u in personas}
+        cargas = {f.usuario: f.carga for f in T.filas(personas, agendas)}
+        return personas, cargas
+
+    def _iniciar_ausencia(self) -> None:
+        from . import ausencia as AU
+        from .config import dir_datos
+        from .models import ESTADO_REASIGNADO
+        try:
+            red = self.agenda.red
+            if not red.disponible:
+                return
+            hasta = AU.a_fecha(self.cfg.ausencia_hasta)
+            recs = AU.que_traspasar(self.agenda.mis_recordatorios(), hasta)
+            personas, cargas = self._personas_para_traspaso()
+            plan = AU.repartir(recs, personas, cargas, self.cfg.ausencia_a)
+            reg = AU.Registro(dir_datos() / "traspasos.json")
+            for rec, p in plan:
+                red.reasignar(rec, p["usuario"], p.get("nombre") or p["usuario"], self.cfg.usuario)
+                rec.estado = ESTADO_REASIGNADO
+                rec.tocar(f"traspasado por ausencia a {p.get('nombre') or p['usuario']}", self.cfg.usuario)
+                self.agenda.guardar_local(rec)
+                reg.anotar(rec, p)
+            reg.guardar()
+            self.cfg.ausencia_estado = "activa"
+            self.cfg.guardar()
+            quienes = sorted({p.get("nombre") or p["usuario"] for _, p in plan})
+            self.decir.emit(f"Listo: pasé {len(plan)} pendiente(s) a {', '.join(quienes) or 'nadie'} mientras "
+                            f"estés {AU.resumen(self.cfg)}. ¡Que descanses!" if plan else
+                            f"Quedaste {AU.resumen(self.cfg)}. No tenías pendientes que pasar.", 10)
+            self.datos_cambio.emit()
+        finally:
+            self._ausencia_en_curso = False
+            self.sincronizar()
+
+    def _terminar_ausencia(self) -> None:
+        self.cfg.ausencia_estado = ""
+        self.cfg.guardar()
+        if not self.cfg.ausencia_devolver:
+            self.decir.emit("¡Bienvenido de vuelta!", 6)
+            self.sincronizar()
+            return
+        self._ausencia_en_curso = True
+        self._en_fondo(self._devolver)
+
+    def _devolver(self) -> None:
+        from . import ausencia as AU
+        from .config import dir_datos
+        try:
+            red = self.agenda.red
+            if not red.disponible:
+                self.cfg.ausencia_estado = "activa"          # se reintenta cuando haya red
+                self.cfg.guardar()
+                return
+            reg = AU.Registro(dir_datos() / "traspasos.json")
+            devueltos, hechos = 0, 0
+            for x in reg.pendientes_de_devolver():
+                suyo = next((r for r in red.agenda(x["a"]) if r.id == x["id"]), None)
+                if suyo is not None and suyo.pendiente and suyo.asignado_a == x["a"]:
+                    self._devueltos.add(suyo.id)
+                    red.reasignar(suyo, self.cfg.usuario, self.cfg.nombre_visible, self.cfg.usuario)
+                    devueltos += 1
+                elif suyo is not None and not suyo.pendiente:
+                    hechos += 1
+                x["devuelto"] = True
+            reg.guardar()
+            self.decir.emit(f"¡Bienvenido de vuelta! Te devolví {devueltos} pendiente(s)"
+                            + (f"; {hechos} ya los resolvió tu equipo 🙌" if hechos else "") + ".", 10)
+        finally:
+            self._ausencia_en_curso = False
+            self.sincronizar()
     def iniciar_foco(self, minutos: int | None = None, tarea: str = "") -> None:
         minutos = max(5, min(240, int(minutos or self.cfg.foco_minutos)))
         if self.foco:
@@ -706,6 +848,12 @@ class Nucleo(QObject):
         d["sin_respuesta"] = len(self.seguimientos)
         d["foco_min"] = self.minutos_foco_hoy()
         d["concentrado_hasta"] = self.foco["fin"].isoformat(timespec="minutes") if self.foco else ""
+        from . import ausencia as AU
+        d["ausente_desde"] = self.cfg.ausencia_desde if self.cfg.ausencia_estado else ""
+        d["ausente_hasta"] = self.cfg.ausencia_hasta if self.cfg.ausencia_estado else ""
+        d["ausente_activa"] = self.cfg.ausencia_estado == "activa"
+        d["ausente_motivo"] = self.cfg.ausencia_motivo if self.cfg.ausencia_estado else ""
+        d["ausencia"] = AU.resumen(self.cfg)
         return d
 
     def minutos_foco_hoy(self) -> int:

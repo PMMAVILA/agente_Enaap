@@ -146,6 +146,19 @@ class Config:
     preparar_activo: bool = True       # juntar correos relacionados antes de cada reunion
     preparar_minutos: int = 15         # cuanto antes de la reunion
     acta_ofrecer: bool = True          # al terminar una reunion, ofrecer anotar el acta
+    jornada_inicio: str = "08:30"      # plan del dia
+    jornada_fin: str = "17:30"
+    almuerzo: str = "13:00"
+    almuerzo_min: int = 60
+    plan_matutino: bool = True         # ofrecer el plan del dia al empezar la jornada
+    plan_ultimo: str = ""              # dia en que se ofrecio por ultima vez
+    # ausencia (vacaciones, licencia...): traspaso de pendientes
+    ausencia_desde: str = ""           # AAAA-MM-DD
+    ausencia_hasta: str = ""
+    ausencia_motivo: str = ""
+    ausencia_a: str = "auto"           # auto (repartir) | usuario que recibe todo
+    ausencia_devolver: bool = True     # al volver, recuperar lo que siga pendiente
+    ausencia_estado: str = ""          # "" | programada | activa
     reporte_viernes: bool = True       # el viernes por la tarde, ofrecer el reporte semanal
     reporte_ultima: str = ""           # semana ISO del ultimo ofrecimiento (AAAA-Snn)
     sonido: bool = True

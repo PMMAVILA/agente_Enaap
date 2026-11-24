@@ -36,6 +36,7 @@ class Fila:
     en_linea: bool = False
     carga: float = 0.0
     nivel: str = "ligera"       # ligera | media | alta
+    ausente: bool = False
 
 
 def _hace(d: datetime | None, ahora: datetime) -> str:
@@ -85,6 +86,10 @@ def filas(usuarios: list[dict], agendas: dict, yo: dict | None = None, ahora: da
         hasta = parse_iso(av.get("concentrado_hasta"))
         f.en_linea = bool(ultima and ahora - ultima < timedelta(minutes=EN_LINEA_MIN))
         f.estado = f"concentrado hasta {hasta:%H:%M}" if (hasta and hasta > ahora and f.en_linea) else _hace(ultima, ahora)
+        vuelve = parse_iso(av.get("ausente_hasta") or "")
+        if av.get("ausente_activa") and vuelve and vuelve.date() >= ahora.date():
+            f.ausente = True
+            f.estado = f"ausente hasta {vuelve:%d/%m}" + (f" · {av['ausente_motivo']}" if av.get("ausente_motivo") else "")
         f.carga = carga_de(f)
         out.append(f)
     _niveles(out)
@@ -113,7 +118,7 @@ class Sugerencia:
 
 def sugerir_balanceo(fs: list[Fila], maximo: int = 5) -> list[Sugerencia]:
     """Pasa tareas no criticas (ni reuniones) de los mas cargados a los menos cargados."""
-    personas = [f for f in fs if not f.soy_yo]
+    personas = [f for f in fs if not f.soy_yo and not f.ausente]
     if len(personas) < 2:
         return []
     cargas = {f.usuario: f.carga for f in personas}

@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 import random
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import QLockFile, Qt, QTimer
@@ -90,6 +90,8 @@ class App:
         self.paleta = Paleta(self)
         self.panel.pedir_paleta.connect(self.abrir_paleta)
         self.panel.pedir_reporte.connect(lambda: self.reporte_semanal(self.panel))
+        self.panel.pedir_plan.connect(lambda: self.abrir_plan(self.panel))
+        self.panel.pedir_ausencia.connect(lambda: self.abrir_ausencia(self.panel))
         self.barra = None
         self.atajos = AtajosGlobales()
         self.atajos.activado.connect(lambda _origen: self.abrir_paleta())
@@ -108,7 +110,9 @@ class App:
         self._cargar_modulos_disfraz()
         self.t_tema = QTimer(timeout=self._aplicar_tema, interval=10 * 60_000)   # cambia a medianoche, de noche…
         self.t_tema.start()
-        self.t_reporte = QTimer(timeout=self._ofrecer_reporte, interval=15 * 60_000)
+        self.t_reporte = QTimer(timeout=lambda: (self._ofrecer_reporte(), self._ofrecer_plan()),
+                                interval=15 * 60_000)
+        QTimer.singleShot(45_000, self._ofrecer_plan)
         self.t_reporte.start()
         self.t_charla = QTimer(timeout=self._charla, interval=15 * 60_000)
         self.t_charla.start()
@@ -282,6 +286,39 @@ class App:
                            + (" con el avance del equipo?" if self.cfg.permisos["ver_agenda_de"] else "?"), 0,
                            [("reporte_si", "Generar"), ("cerrar", "Luego")])
 
+    # ------------------------------------------------------------------ plan del dia y ausencia
+    def _ofrecer_plan(self):
+        from datetime import time as _time
+        ahora = datetime.now()
+        hoy = ahora.date().isoformat()
+        try:
+            h, m = (int(x) for x in self.cfg.jornada_inicio.split(":")[:2])
+        except ValueError:
+            h, m = 8, 30
+        inicio = datetime.combine(ahora.date(), _time(h, m))
+        if (not self.cfg.plan_matutino or self.cfg.plan_ultimo == hoy or ahora.weekday() >= 5 or self.n.foco
+                or self.cfg.ausencia_estado == "activa" or ahora < inicio - timedelta(minutes=45)
+                or ahora.hour >= 12):
+            return
+        plan = self.n.plan_del_dia()
+        trabajo = [b for b in plan.bloques if b.tipo in ("tarea", "foco", "correos")]
+        if not trabajo:
+            return
+        self.cfg.plan_ultimo = hoy
+        self.cfg.guardar()
+        filas = "".join(f"<br>• <b>{b.inicio:%H:%M}</b> {html.escape(b.titulo[:48])}" for b in plan.bloques[:4])
+        self.overlay.decir(f"<b>☀ Te armé el plan del día</b>{filas}"
+                           + (f"<br><small>… {len(plan.bloques) - 4} bloques más</small>" if len(plan.bloques) > 4 else ""),
+                           0, [("plan_ver", "Ver plan"), ("cerrar", "Ok")])
+
+    def abrir_plan(self, parent=None):
+        from .ui.plan_ausencia import DialogoPlan
+        DialogoPlan(self.n, parent).exec()
+
+    def abrir_ausencia(self, parent=None):
+        from .ui.plan_ausencia import DialogoAusencia
+        DialogoAusencia(self.n, parent).exec()
+
     def reporte_semanal(self, parent=None):
         from pathlib import Path as _P
         from PySide6.QtWidgets import QFileDialog
@@ -384,6 +421,9 @@ class App:
             elif a:
                 from .ui.avisos_acta import responder_aviso
                 responder_aviso(self.n, a)
+            return
+        if clave == "plan_ver":
+            self.abrir_plan()
             return
         if clave == "reporte_si":
             self.reporte_semanal()

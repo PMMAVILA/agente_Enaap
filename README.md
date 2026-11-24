@@ -168,6 +168,25 @@ Enaap lo ofrece solo. Hojas: **Mi semana** (logros por día con gráfico, meta, 
 concentración), y para supervisor/ejecutivo **Equipo** (carga, vencidos, correos, sin respuesta),
 **Actas** (acuerdos y tareas cumplidas/pendientes) y **Avisos** (quién los leyó).
 
+## Plan del día
+
+Al empezar la jornada (o con **Plan del día** en Hoy, Nuevo o Ctrl+K) Enaap acomoda tus
+pendientes en los huecos libres: respeta las reuniones y el almuerzo, pone primero lo vencido
+y lo crítico (si hay 2 o más críticos y un hueco grande, un **bloque de concentración**), agrupa
+los correos importantes en un bloque y deja «para mañana» lo que no cabe.
+**Ponerme avisos** pone aviso a la hora del plan a las tareas que no tenían hora; **Empezar
+concentración** arranca el primer bloque. Jornada y almuerzo: `jornada_inicio`, `jornada_fin`,
+`almuerzo`, `almuerzo_min` en la configuración.
+
+## Traspaso por ausencia
+
+**Nuevo → Me ausento** (o Ctrl+K «vacaciones»): fechas, motivo y a quién pasar tus pendientes
+(repartidos entre el equipo según la carga, o todo a una persona). El primer día Enaap traspasa
+los que vencen durante la ausencia, los vencidos y los sin fecha (las reuniones y los que se
+repiten se quedan contigo). En el Tablero apareces «ausente hasta…» y no recibes balanceos.
+Al volver te devuelve lo que siga pendiente y te cuenta cuántos resolvió el equipo.
+Necesita la carpeta compartida.
+
 ## Buscar o crear con Ctrl+K
 
 Una ventana flotante para ir a cualquier opción, encontrar un pendiente, una reunión o un

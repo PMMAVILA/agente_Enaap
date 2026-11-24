@@ -197,6 +197,11 @@ class Paleta(QWidget):
             Opcion("Cambiar el disfraz de Enaap", "disfraz", lambda: QTimer.singleShot(0, lambda: self.mostrar("disfraz ")),
                    "Halloween, Navidad, cumpleaños, anime…", "Enaap", color="#B05CC8",
                    claves="tema traje halloween navidad avatar"),
+            Opcion("Plan del día", "agenda", lambda: a.abrir_plan(), "Tus pendientes acomodados en los huecos libres",
+                   "Crear", claves="plan dia organizar agenda huecos priorizar"),
+            Opcion("Me ausento (vacaciones, licencia…)" if cfg.ausencia_estado != "activa" else "Ya volví de mi ausencia",
+                   "salir", lambda: a.abrir_ausencia(), "Paso tus pendientes al equipo y te los devuelvo al volver",
+                   "Crear", claves="ausencia vacaciones licencia traspaso viaje descanso volvi"),
             Opcion("Reporte semanal (Excel)", "avance", lambda: a.reporte_semanal(), "Tu semana" +
                    (", el equipo, actas y avisos" if cfg.permisos["ver_agenda_de"] else ", actas y concentración"),
                    "Crear", claves="reporte informe semana excel gerencia resumen"),
