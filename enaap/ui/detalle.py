@@ -40,6 +40,26 @@ class DialogoDetalle(QDialog):
                            f"{cuando or 'sin hora'} · prioridad {NOMBRE_PRIORIDAD[rec.prioridad].lower()}"
                            + (f" · creado por {rec.creado_por_nombre}" if rec.creado_por_nombre else "") + "</span>",
                            wordWrap=True))
+        from PySide6.QtCore import QDate
+        from PySide6.QtWidgets import QCheckBox, QDateEdit
+        fila_c = QHBoxLayout()
+        self.k_comp = QCheckBox("Comprometido para")
+        self.e_comp = QDateEdit(calendarPopup=True)
+        self.e_comp.setDisplayFormat("dd/MM/yyyy")
+        if rec.compromiso:
+            self.e_comp.setDate(QDate.fromString(rec.compromiso[:10], "yyyy-MM-dd"))
+            self.k_comp.setChecked(True)
+        else:
+            self.e_comp.setDate(QDate.currentDate().addDays(1))
+            self.e_comp.setEnabled(False)
+        self.k_comp.toggled.connect(self.e_comp.setEnabled)
+        from ..compromiso import texto
+        self.l_comp = QLabel(texto(rec.compromiso), objectName="sub")
+        fila_c.addWidget(self.k_comp)
+        fila_c.addWidget(self.e_comp)
+        fila_c.addWidget(self.l_comp)
+        fila_c.addStretch(1)
+        v.addLayout(fila_c)
         self.e_detalle = QPlainTextEdit(rec.detalle, placeholderText="Notas de la tarea…")
         self.e_detalle.setMaximumHeight(100)
         v.addWidget(self.e_detalle)
@@ -136,6 +156,7 @@ class DialogoDetalle(QDialog):
     def _guardar(self, cerrar: bool = True):
         self.rec.pasos = self._pasos()
         self.rec.detalle = self.e_detalle.toPlainText().strip()
+        self.rec.compromiso = self.e_comp.date().toString("yyyy-MM-dd") if self.k_comp.isChecked() else None
         self.n.guardar(self.rec)
         self.n._cambio()
         if cerrar:

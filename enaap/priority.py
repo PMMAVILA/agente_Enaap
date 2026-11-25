@@ -71,7 +71,11 @@ def _relevante(c: Correo, asuntos: dict) -> bool:
 
 def es_pendiente(c: Correo, asuntos: dict, atendidos: set, copia_opcional: bool = True) -> bool:
     """Pendiente = dirigido a mi (o sin datos de destinatarios), relevante, no atendido ni exonerado."""
-    if c.id in atendidos or c.exonerado or c.opcional_por:
+    if c.id in atendidos:
+        return False
+    if c.compromiso:                                   # me comprometi: siempre es pendiente
+        return True
+    if c.exonerado or c.opcional_por:
         return False
     if copia_opcional and c.rol in ("copia", "otro"):
         return False
@@ -80,7 +84,7 @@ def es_pendiente(c: Correo, asuntos: dict, atendidos: set, copia_opcional: bool 
 
 def es_opcional(c: Correo, asuntos: dict, atendidos: set, copia_opcional: bool = True) -> bool:
     """En copia (o por una lista/grupo), o comunicados que no se quieren perder: secundarios."""
-    if c.id in atendidos or c.exonerado:
+    if c.id in atendidos or c.exonerado or c.compromiso:
         return False
     if c.opcional_por:
         return not c.leido or _relevante(c, asuntos)         # comunicados: mientras no los leas

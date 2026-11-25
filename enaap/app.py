@@ -93,6 +93,7 @@ class App:
         self.panel.pedir_paleta.connect(self.abrir_paleta)
         self.panel.pedir_reporte.connect(lambda: self.reporte_semanal(self.panel))
         self.panel.pedir_plan.connect(lambda: self.abrir_plan(self.panel))
+        self.panel.pedir_historial.connect(lambda: self.abrir_historial(self.panel))
         self.panel.pedir_plantillas.connect(lambda: self.abrir_plantillas_respuesta(self.panel))
         self.panel.pedir_retos.connect(lambda: self.abrir_retos(self.panel))
         self.panel.pedir_plantillas_tareas.connect(lambda: self.abrir_plantillas_tareas(self.panel))
@@ -187,6 +188,7 @@ class App:
         n.correos_cambio.connect(self._correos_cambio)
         n.reto_ganado.connect(self._reto_ganado)
         n.correo_volvio.connect(self._correo_volvio)
+        n.compromisos_hoy.connect(self._compromisos_hoy)
         n.ofrecer_acta.connect(self._ofrecer_acta)
         ov.interaccion.connect(self._interaccion)
         ov.globo.accion.connect(self._accion_globo)
@@ -425,6 +427,21 @@ class App:
             self.overlay.celebrar()
         self.overlay.decir(texto, 0, acciones)
 
+    def _compromisos_hoy(self, lista):
+        from .compromiso import texto
+        vencidos = [x for x in lista if "vencido" in texto(x[2])]
+        filas = "".join(
+            f"<br>• {html.escape((x[1].titulo if x[0] == 'rec' else x[1].asunto)[:52])} "
+            f"<small style='color:{'#C0433C' if 'vencido' in texto(x[2]) else '#5C8B71'}'>— {texto(x[2])}</small>"
+            for x in lista[:5])
+        cab = (f"<b>📌 Hoy vencen {len(lista) - len(vencidos)} compromiso(s)</b>" if len(lista) > len(vencidos)
+               else "<b>📌 Tienes compromisos vencidos</b>")
+        if vencidos and len(lista) > len(vencidos):
+            cab += f" <small>y {len(vencidos)} ya vencido(s)</small>"
+        self.overlay.decir(cab + filas + (f"<br><small>… y {len(lista) - 5} más</small>" if len(lista) > 5 else ""),
+                           0, [("plan_ver", "Ver plan del día"), ("panel", "Ver"), ("cerrar", "Ok")],
+                           bool(vencidos))
+
     def _correo_volvio(self, correos):
         c = max(correos, key=lambda x: x.recibido)
         self._correo_rapido = c
@@ -432,6 +449,10 @@ class App:
         self._sonar("campana")
         self.overlay.decir(f"<b>⏰ Volvió el correo que dejaste para después</b>{mas}<br>{html.escape(c.asunto[:90])}",
                            0, [("q_abrir", "Abrir"), ("q_recibido", "Recibido, lo reviso hoy"), ("cerrar", "Ok")])
+
+    def abrir_historial(self, parent=None):
+        from .ui.historial import DialogoHistorial
+        DialogoHistorial(self.n, parent).exec()
 
     def abrir_plan(self, parent=None):
         from .ui.plan_ausencia import DialogoPlan

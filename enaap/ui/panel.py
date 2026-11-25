@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 from datetime import date, datetime, timedelta
 
-from PySide6.QtCore import QDateTime, QPoint, Qt, Signal
+from PySide6.QtCore import QDate, QDateTime, QPoint, Qt, Signal
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateTimeEdit, QFrame, QMenu,
                                QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
@@ -25,8 +25,8 @@ from .modernos import Anillo, Aviso, BarraLateral, Confeti, Mosaico, RachaSemana
 ROL_REC, ROL_CORREO = Qt.UserRole, Qt.UserRole + 1
 
 
-ORDENES_CORREO = (("prioridad", "Ordenar: prioridad"), ("antiguos", "Ordenar: más antiguos primero"),
-                  ("nuevos", "Ordenar: más nuevos primero"))
+ORDENES_CORREO = (("prioridad", "Ordenar: prioridad"), ("compromiso", "Ordenar: fecha de compromiso"),
+                  ("antiguos", "Ordenar: más antiguos primero"), ("nuevos", "Ordenar: más nuevos primero"))
 
 
 TOPE_CHECKLIST = 250        # el checklist muestra los 250 primeros; la pestaña Correos, todos
@@ -128,6 +128,7 @@ class Panel(QWidget):
     pedir_paleta = Signal()            # Ctrl+K o el buscador de la barra superior
     pedir_reporte = Signal()           # «Reporte semanal» (lo genera la app)
     pedir_plan = Signal()              # «Plan del día»
+    pedir_historial = Signal()         # «Historial de atendidos»
     pedir_plantillas = Signal()        # editar plantillas de respuesta
     pedir_retos = Signal()
     pedir_plantillas_tareas = Signal()
@@ -421,7 +422,10 @@ class Panel(QWidget):
         if "opcionales" in self.seg_hoy.botones:
             self.seg_hoy.botones["opcionales"].setToolTip("En copia, enviados a un grupo, comunicados, cumpleaños…")
         self.seg_hoy.elegido.connect(self._cambiar_vista_hoy)
-        v.addWidget(_fila(self.seg_hoy, "stretch", b_plan))
+        b_hist = _boton_ic("Historial", "resumen")
+        b_hist.setToolTip("Correos atendidos y tareas terminadas, día por día")
+        b_hist.clicked.connect(self.pedir_historial.emit)
+        v.addWidget(_fila(self.seg_hoy, "stretch", b_hist, b_plan))
         if self.n.cfg.puede("correo"):
             v.addWidget(_fila(self.l_estado_hoy, "stretch", QLabel("Correos:", objectName="sub"), self.c_orden_hoy))
         self.lista_hoy = ListaHoy()
@@ -524,9 +528,11 @@ class Panel(QWidget):
             extra.append(f"↻ {describir(r.repetir)}")
         if r.detalle and not extra:
             extra.append(r.detalle.splitlines()[0][:80])
+        from ..compromiso import texto as comp_txt
+        hora = "" if completado else (comp_txt(r.compromiso) or _fecha_txt(r))
         return {"tipo": "rec", "id": r.id, "titulo": r.titulo, "detalle": " · ".join(extra),
                 "prio": r.prioridad, "hecho": completado, "completado": completado,
-                "hora": "" if completado else _fecha_txt(r), "vencido": r.vencido and not completado}
+                "hora": hora, "vencido": r.vencido and not completado}
 
     def refrescar_hoy(self):
         self._mostrar_racha()
@@ -583,8 +589,11 @@ class Panel(QWidget):
                 det = f"{c.remitente} · {c.motivo}" if c.remitente else c.motivo
                 if c.cuenta and varias:
                     det += f" · {c.cuenta}"
+                from ..compromiso import texto as comp_txt, vencido as comp_venc
                 filas.append({"tipo": "correo", "id": c.id, "titulo": c.asunto, "detalle": det,
-                              "prio": c.prioridad, "hecho": False, "hora": _hace(c.recibido)})
+                              "prio": c.prioridad, "hecho": False,
+                              "hora": comp_txt(c.compromiso) or _hace(c.recibido),
+                              "vencido": comp_venc(c.compromiso)})
             if len(ordenados) > TOPE_CHECKLIST:
                 filas.append({"tipo": "nota", "titulo": f"… y {len(ordenados) - TOPE_CHECKLIST} más en la sección Correos"})
             secciones.append(("Correos por atender", filas, "doble clic abre el correo"))
@@ -692,6 +701,9 @@ class Panel(QWidget):
             return sorted(correos, key=lambda c: c.recibido)
         if orden == "nuevos":
             return sorted(correos, key=lambda c: c.recibido, reverse=True)
+        if orden == "compromiso":
+            from ..compromiso import a_dt
+            return sorted(correos, key=lambda c: (a_dt(c.compromiso) or datetime.max, -c.puntaje))
         return sorted(correos, key=lambda c: (-c.puntaje, c.recibido))
 
     def _cambiar_orden(self, orden: str):
@@ -832,6 +844,34 @@ class Panel(QWidget):
             out.append(("El lunes 9:00", datetime.combine(lunes, datetime.min.time()).replace(hour=9)))
         return out
 
+    def _menu_compromiso(self, menu: QMenu, actual: str | None, aplicar):
+        from ..compromiso import opciones, texto
+        sub = menu.addMenu(icono_svg("agenda"), "Comprometerme para…" + (f"  ({texto(actual)})" if actual else ""))
+        for t, fecha in opciones():
+            sub.addAction(t, lambda fecha=fecha: (aplicar(fecha), self.aviso.mostrar(f"Compromiso: {texto(fecha)}")))
+        sub.addAction("Elegir fecha…", lambda: self._elegir_compromiso(actual, aplicar))
+        if actual:
+            sub.addSeparator()
+            sub.addAction("Quitar compromiso", lambda: aplicar(None))
+
+    def _elegir_compromiso(self, actual: str | None, aplicar):
+        from PySide6.QtWidgets import QCalendarWidget, QDialog, QDialogButtonBox
+        d = QDialog(self)
+        d.setWindowTitle("Fecha de compromiso")
+        d.setStyleSheet(QSS)
+        v = QVBoxLayout(d)
+        cal = QCalendarWidget()
+        cal.setMinimumDate(QDate.currentDate())
+        if actual:
+            cal.setSelectedDate(QDate.fromString(actual[:10], "yyyy-MM-dd"))
+        v.addWidget(cal)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        v.addWidget(bb)
+        if d.exec():
+            aplicar(cal.selectedDate().toString("yyyy-MM-dd"))
+
     def _menu_despues(self, menu: QMenu, c: Correo):
         sub = menu.addMenu(icono_svg("recordatorio"), "Para después")
         for texto, cuando in self.opciones_despues():
@@ -852,6 +892,7 @@ class Panel(QWidget):
             if not c:
                 return
             m.addAction(icono_svg("abrir"), "Abrir", lambda: self.n.abrir_correo(c))
+            self._menu_compromiso(m, c.compromiso, lambda f, c=c: self.n.comprometer_correo(c, f))
             self._menu_despues(m, c)
             sub = m.addMenu(icono_svg("correo"), "Responder con…")
             for p in self.n.plantillas_respuesta().items:
@@ -868,6 +909,7 @@ class Panel(QWidget):
             if not r:
                 return
             m.addAction(icono_svg("hoy"), "Detalle y pasos", lambda: self.abrir_detalle(r))
+            self._menu_compromiso(m, r.compromiso, lambda f, r=r: self.n.comprometer(r, f))
             m.addAction(icono_svg("recordatorio"), "Posponer 1 hora", lambda: self.n.posponer(r, 60))
             m.addAction(icono_svg("agenda"), "Pasar a mañana", lambda: self._rec_a_manana(r))
             m.addAction(icono_svg("check"), "Marcar hecho", lambda: self.n.completar(r, True))
@@ -1004,6 +1046,8 @@ class Panel(QWidget):
         self.l_correo_est = QLabel(objectName="sub", wordWrap=True)
         b_mas = _boton_ic("Más", "mas")
         menu_mas = QMenu(b_mas)
+        self._menu_comp = menu_mas.addMenu(icono_svg("agenda"), "Comprometerme para…")
+        self._menu_comp.aboutToShow.connect(self._llenar_menu_comp)
         menu_mas.addAction(icono_svg("recordatorio"), "Recordármelo en…", self._recordar_correo)
         menu_mas.addAction(icono_svg("avance"), "Exportar a Excel", self._exportar_excel)
         menu_mas.addAction(icono_svg("buscar"), "¿Falta un correo?", self._diagnostico_correo)
@@ -1014,6 +1058,25 @@ class Panel(QWidget):
         v.addWidget(_fila(b_act, b_ok, b_todos, b_abrir, b_despues, b_plant, "stretch", b_mas))
         v.addWidget(self.l_correo_est)
         return w
+
+    def _llenar_menu_comp(self):
+        from ..compromiso import opciones
+        m = self._menu_comp
+        m.clear()
+        cs = self._correos_sel()
+        if not cs:
+            m.addAction("Elige uno o varios correos").setEnabled(False)
+            return
+
+        def aplicar(f, cs=cs):
+            for c in cs:
+                self.n.comprometer_correo(c, f)
+        for t, fecha in opciones():
+            m.addAction(t, lambda fecha=fecha: aplicar(fecha))
+        m.addAction("Elegir fecha…", lambda: self._elegir_compromiso(cs[0].compromiso, aplicar))
+        if any(c.compromiso for c in cs):
+            m.addSeparator()
+            m.addAction("Quitar compromiso", lambda: aplicar(None))
 
     def _llenar_menu_despues(self):
         self._menu_desp.clear()
@@ -1166,6 +1229,14 @@ class Panel(QWidget):
             self.c_repetir.addItem(t, k)
         self.c_repetir.setToolTip("Al marcarlo como hecho, se programa solo el siguiente")
         f.addRow("Repetir:", self.c_repetir)
+        from PySide6.QtWidgets import QDateEdit
+        self.k_comp = QCheckBox("Comprometido para")
+        self.e_comp = QDateEdit(QDate.currentDate().addDays(1), calendarPopup=True)
+        self.e_comp.setDisplayFormat("dd/MM/yyyy")
+        self.e_comp.setEnabled(False)
+        self.k_comp.toggled.connect(self.e_comp.setEnabled)
+        self.k_comp.setToolTip("Fecha en que te comprometiste a entregarlo (aparte de la hora del aviso)")
+        f.addRow(self.k_comp, self.e_comp)
         self.k_destinos = {}
         from .agenda import NOMBRES_DESTINO, destino_por_defecto
         cajas = []
@@ -1217,9 +1288,11 @@ class Panel(QWidget):
             QMessageBox.information(self, "Repetir", "Un recordatorio que se repite necesita fecha y hora.")
             return
         repetir = regla_de(repetir, self.e_fecha.dateTime().toPython()) if repetir else ""
+        compromiso = self.e_comp.date().toString("yyyy-MM-dd") if self.k_comp.isChecked() else None
         self.n.crear(t, destinos, detalle=self.e_detalle.toPlainText().strip(), fecha=fecha,
-                     prioridad=self.c_prio.currentData(), repetir=repetir)
+                     prioridad=self.c_prio.currentData(), repetir=repetir, compromiso=compromiso)
         self.c_repetir.setCurrentIndex(0)
+        self.k_comp.setChecked(False)
         self.e_titulo.clear()
         self.e_detalle.clear()
 

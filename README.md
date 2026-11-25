@@ -221,6 +221,14 @@ Necesita la carpeta compartida.
   cuentas; en **Mis direcciones** agregas alias. En Outlook también se reconoce tu nombre.
 - **Correo para después**: en Correos → **Para después**, o clic derecho en Hoy (en 1 hora, esta
   tarde, mañana 9:00, el lunes). El correo se esconde y vuelve a esa hora con un aviso.
+- **Fecha de compromiso** (aparte del aviso): clic derecho en una tarea o correo → «Comprometerme
+  para…» (hoy, mañana, el viernes, la próxima semana o una fecha), en el detalle de la tarea, en
+  Recordatorios o en Correos → Más. Se ve «vence hoy», «vence vie 28/11» o «vencido hace 2 d» en
+  rojo. Un correo comprometido siempre es pendiente. Al empezar la jornada Enaap avisa lo que vence
+  hoy; el Plan del día lo prioriza y Correos se puede ordenar por compromiso.
+- **Historial de atendidos** (Hoy → Historial, o Ctrl+K): correos atendidos y tareas terminadas día
+  por día (hoy, ayer, esta semana, semana pasada, este mes o fechas), con búsqueda y Excel. Desde ahora
+  guarda asunto y remitente al atender, aunque el correo luego salga del periodo leído.
 - **Pestañas en Hoy**: Todo · Tareas · Correos · Opcionales · Hecho hoy, con contador.
 - **Clic derecho en Hoy**: abrir, para después, responder con plantilla, posponer, pasar a mañana…
 - **Jornada** en Configuración: entrada, salida, almuerzo y si quieres el plan y el cierre del día.

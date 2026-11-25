@@ -161,6 +161,7 @@ class Config:
     plan_ultimo: str = ""              # dia en que se ofrecio por ultima vez
     cierre_activo: bool = True         # resumen al terminar la jornada
     cierre_ultimo: str = ""
+    compromisos_ultimo: str = ""       # dia del ultimo aviso «hoy vencen tus compromisos»
     # ausencia (vacaciones, licencia...): traspaso de pendientes
     ausencia_desde: str = ""           # AAAA-MM-DD
     ausencia_hasta: str = ""

@@ -59,6 +59,7 @@ class Recordatorio:
     repetir: str = ""                      # regla de repeticion (ver repetir.py); "" = una vez
     acta: str = ""                         # id del acta de la que salio la tarea
     pasos: list = field(default_factory=list)   # subtareas: [{"texto": str, "hecho": bool}]
+    compromiso: Optional[str] = None       # fecha comprometida (AAAA-MM-DD o con hora), aparte del aviso
 
     # ---------------------------------------------------------------------
     def tocar(self, accion: str = "", por: str = "") -> None:
@@ -105,6 +106,9 @@ class Recordatorio:
     @property
     def vencido(self) -> bool:
         # una reunion vence cuando termina (su `fecha` es solo el momento del aviso)
+        if self.compromiso and self.pendiente:              # con compromiso, vence la fecha comprometida
+            from .compromiso import vencido
+            return vencido(self.compromiso)
         d = (self.fin_dt or self.inicio_dt) if self.es_reunion else self.dt
         return bool(d and self.pendiente and d < datetime.now())
 
@@ -141,6 +145,7 @@ class Correo:
     rol: str = ""                            # para (me nombran en Para) | copia | otro (lista/grupo) | "" sin datos
     exonerado: str = ""                      # motivo si no cuenta nada (cumpleaños, remitente…)
     opcional_por: str = ""                   # motivo si va a «opcional» (comunicado, boletín…)
+    compromiso: str = ""                     # fecha en que me comprometi a atenderlo
     # calculados por el motor de prioridad
     prioridad: str = "baja"
     puntaje: float = 0.0

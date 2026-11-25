@@ -61,11 +61,15 @@ def _redondear(d: datetime, paso: int = 5) -> datetime:
 
 
 def _orden_tarea(r, ahora: datetime):
+    from .compromiso import a_dt
     hoy = ahora.date()
     con_hora_hoy = bool(r.dt and r.dt.date() == hoy)
     rango = {"critica": 1, "alta": 3, "media": 4, "baja": 5}[r.prioridad]
+    comp = a_dt(getattr(r, "compromiso", None))
     if r.vencido:
         rango = 0
+    elif comp and comp.date() <= hoy:                 # comprometida para hoy: casi primero
+        rango = min(rango, 1)
     elif con_hora_hoy and r.prioridad in ("media", "baja"):
         rango = 2
     return (rango, r.dt or datetime.max, r.creado)
@@ -100,8 +104,11 @@ def armar(recordatorios: list, reuniones: list[dict], correos: list, cfg, ahora:
         huecos.append([cursor, j_fin])
     libre = sum(int((f - i).total_seconds() // 60) for i, f in huecos)
 
+    from .compromiso import a_dt as _comp
     tareas = sorted([r for r in recordatorios if r.pendiente and not r.es_reunion
-                     and (not r.dt or r.dt.date() <= hoy)], key=lambda r: _orden_tarea(r, ahora))
+                     and (not r.dt or r.dt.date() <= hoy or ((_comp(getattr(r, "compromiso", None)) or datetime.max)
+                                                              .date() <= hoy))],
+                    key=lambda r: _orden_tarea(r, ahora))
     criticos = [r for r in tareas if r.prioridad == "critica" or r.vencido]
     pendientes: list = []
 
@@ -134,8 +141,11 @@ def armar(recordatorios: list, reuniones: list[dict], correos: list, cfg, ahora:
         return False
 
     # tareas; tras las 2 primeras, un bloque de correos importantes
-    importantes = [c for c in correos if c.prioridad in ("critica", "alta")]
-    otros = [c for c in correos if c.prioridad not in ("critica", "alta")]
+    def urgente(c):
+        d = _comp(getattr(c, "compromiso", ""))
+        return c.prioridad in ("critica", "alta") or bool(d and d.date() <= hoy)
+    importantes = [c for c in correos if urgente(c)]
+    otros = [c for c in correos if not urgente(c)]
     correos_puestos = False
 
     def poner_correos(lista, titulo):

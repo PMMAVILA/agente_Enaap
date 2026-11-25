@@ -22,7 +22,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from . import mood, priority
 from .config import Config, PERFIL_AGENTE, dir_datos
 from .mail import crear_lector
-from .models import Correo, Recordatorio, ahora_iso, parse_iso
+from .models import NOMBRE_PRIORIDAD, Correo, Recordatorio, ahora_iso, parse_iso
 from .storage import Agenda
 from .summary import resumir
 
@@ -84,6 +84,57 @@ class _Pospuestos:
     def vencidos(self, ahora: datetime) -> list[str]:
         ya = ahora.isoformat(timespec="minutes")
         return [k for k, v in self.datos.items() if v <= ya]
+
+
+class _Registro:
+    """Detalle de lo atendido (asunto, remitente, hora) para el historial: {id: {...}}."""
+
+    def __init__(self, nombre: str):
+        self.ruta = dir_datos() / nombre
+        try:
+            self.datos: dict[str, dict] = dict(json.loads(self.ruta.read_text(encoding="utf-8")))
+        except Exception:
+            self.datos = {}
+
+    def _guardar(self):
+        if len(self.datos) > 20000:
+            orden = sorted(self.datos.items(), key=lambda kv: kv[1].get("fecha", ""))
+            self.datos = dict(orden[-20000:])
+        try:
+            self.ruta.write_text(json.dumps(self.datos, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+
+    def anotar(self, correos, atendido: bool = True):
+        ahora = datetime.now().isoformat(timespec="minutes")
+        for c in correos:
+            if atendido:
+                self.datos[c.id] = {"fecha": ahora, "asunto": c.asunto, "remitente": c.remitente,
+                                    "cuenta": c.cuenta, "recibido": c.recibido.isoformat(timespec="minutes")}
+            else:
+                self.datos.pop(c.id, None)
+        self._guardar()
+
+
+class _Compromisos:
+    """Fecha de compromiso de correos: {id: "AAAA-MM-DD"}."""
+
+    def __init__(self, nombre: str):
+        self.ruta = dir_datos() / nombre
+        try:
+            self.datos: dict[str, str] = dict(json.loads(self.ruta.read_text(encoding="utf-8")))
+        except Exception:
+            self.datos = {}
+
+    def poner(self, k: str, fecha: str | None):
+        if fecha:
+            self.datos[k] = fecha
+        else:
+            self.datos.pop(k, None)
+        try:
+            self.ruta.write_text(json.dumps(self.datos), encoding="utf-8")
+        except OSError:
+            pass
 
 
 class _Atendidos:
@@ -161,6 +212,7 @@ class Nucleo(QObject):
     reto_ganado = Signal(dict)             # ganaste el reto: premio desbloqueado
     correo_volvio = Signal(list)           # correos dejados «para despues» que volvieron
     cierre_dia = Signal(dict)              # resumen al terminar la jornada
+    compromisos_hoy = Signal(list)         # [(tipo, objeto, fecha)] que vencen hoy o ya vencieron
     avisos_cambio = Signal()               # avisos enviados / confirmaciones de lectura actualizadas
     ofrecer_acta = Signal(dict)            # reunion que termino: ¿anotamos el acta?
     error = Signal(str)
@@ -174,6 +226,8 @@ class Nucleo(QObject):
         self.correos: list[Correo] = []
         self.atendidos = _Atendidos("correos_atendidos.json")
         self.pospuestos = _Pospuestos("correos_pospuestos.json")
+        self.registro = _Registro("historial_atendidos.json")
+        self.compromisos = _Compromisos("compromisos_correo.json")
         from .racha import Historial
         self.historial = Historial(meta=cfg.meta_diaria, fines_libres=cfg.racha_fines_libres)
         self._aviso_racha = ""
@@ -387,6 +441,8 @@ class Nucleo(QObject):
         if self._avisar_evento_externo(ahora):
             return
         if self._revisar_pospuestos(ahora):
+            return
+        if self._avisar_compromisos(ahora):
             return
         if self._preparar_proxima(ahora):
             return
@@ -855,7 +911,9 @@ class Nucleo(QObject):
         mañana = hoy + timedelta(days=1)
         while mañana.weekday() >= 5:
             mañana += timedelta(days=1)
-        pend = [r for r in self.agenda.pendientes() if not r.es_reunion and (not r.dt or r.dt.date() <= hoy)]
+        from .compromiso import a_dt
+        pend = [r for r in self.agenda.pendientes() if not r.es_reunion and (not r.dt or r.dt.date() <= hoy
+                                                                            or (a_dt(r.compromiso) or datetime.max).date() <= hoy)]
         correos = self.correos_pendientes() if self.cfg.puede("correo") else []
         return {"logros": self.historial.logros(), "meta": self.historial.meta, "racha": self.historial.racha(),
                 "foco_min": self.minutos_foco_hoy(), "pendientes": pend, "correos": len(correos),
@@ -1107,6 +1165,8 @@ class Nucleo(QObject):
     def _publicar_correos(self, correos, primera: bool = False) -> None:
         self._clasificar(correos)
         for c in correos:
+            c.compromiso = self.compromisos.datos.get(c.id, "")
+        for c in correos:
             priority.evaluar_correo(c, self.cfg.asuntos)
         self.correos = priority.ordenar_correos(correos)
         self._pendientes_cache = None
@@ -1139,6 +1199,80 @@ class Nucleo(QObject):
         self._pendientes_cache = (clave, res)
         return res
 
+    def comprometer_correo(self, c: Correo, fecha: str | None) -> None:
+        """Fecha en que me comprometo a atender el correo (None la quita)."""
+        self.compromisos.poner(c.id, fecha)
+        c.compromiso = fecha or ""
+        priority.evaluar_correo(c, self.cfg.asuntos)
+        self._pendientes_cache = None
+        self.correos_cambio.emit()
+        self.datos_cambio.emit()
+
+    def comprometer(self, rec: Recordatorio, fecha: str | None) -> None:
+        rec.compromiso = fecha or None
+        rec.tocar(f"compromiso: {fecha}" if fecha else "sin compromiso", self.cfg.usuario)
+        self.guardar(rec)
+        self._cambio()
+
+    def compromisos_proximos(self, dias: int = 0) -> list[tuple[str, object, str]]:
+        """[(tipo, objeto, fecha)] con compromiso vencido o que vence en los proximos `dias`."""
+        from .compromiso import a_dt
+        limite = datetime.combine(date.today() + timedelta(days=dias), datetime.max.time())
+        out = []
+        for r in self.agenda.pendientes():
+            d = a_dt(r.compromiso)
+            if d and d <= limite:
+                out.append(("rec", r, r.compromiso))
+        for c in self.correos_pendientes() if self.cfg.puede("correo") else []:
+            d = a_dt(c.compromiso)
+            if d and d <= limite:
+                out.append(("correo", c, c.compromiso))
+        return sorted(out, key=lambda x: a_dt(x[2]))
+
+    def _avisar_compromisos(self, ahora: datetime) -> bool:
+        hoy = ahora.date().isoformat()
+        if self.cfg.compromisos_ultimo == hoy or ahora.weekday() >= 5:
+            return False
+        try:
+            h, m = (int(x) for x in self.cfg.jornada_inicio.split(":")[:2])
+        except ValueError:
+            h, m = 8, 30
+        if (ahora.hour, ahora.minute) < (h, m):
+            return False
+        self.cfg.compromisos_ultimo = hoy
+        self.cfg.guardar()
+        lista = self.compromisos_proximos(0)
+        if lista:
+            self.compromisos_hoy.emit(lista)
+        return bool(lista)
+
+    # ------------------------------------------------------------------ historial de atendidos
+    def historial_atendidos(self, desde: date, hasta: date) -> list[dict]:
+        """Lo atendido entre dos fechas: correos (con asunto aunque ya no se lean) y tareas terminadas."""
+        out = []
+        ini, fin = desde.isoformat(), (hasta + timedelta(days=1)).isoformat()
+        por_id = {c.id: c for c in self.correos}
+        vistos = set()
+        for cid, d in self.registro.datos.items():
+            if ini <= d.get("fecha", "") < fin and cid in self.atendidos:
+                out.append({"tipo": "correo", "fecha": datetime.fromisoformat(d["fecha"]), "titulo": d.get("asunto", ""),
+                            "detalle": d.get("remitente", ""), "cuenta": d.get("cuenta", ""), "id": cid})
+                vistos.add(cid)
+        for cid, dia in self.atendidos.datos.items():           # atendidos antes de existir el registro
+            if cid in vistos or not dia or not (ini <= dia < fin):
+                continue
+            c = por_id.get(cid)
+            out.append({"tipo": "correo", "fecha": datetime.fromisoformat(dia), "id": cid,
+                        "titulo": c.asunto if c else "(correo ya fuera del periodo leído)",
+                        "detalle": c.remitente if c else "", "cuenta": c.cuenta if c else "", "sin_hora": True})
+        for r in self.agenda.mis_recordatorios():
+            h = parse_iso(r.hecho_en)
+            if r.estado == "hecho" and h and ini <= h.date().isoformat() < fin:
+                out.append({"tipo": "tarea", "fecha": h, "titulo": r.titulo, "id": r.id,
+                            "detalle": ("reunión" if r.es_reunion else NOMBRE_PRIORIDAD.get(r.prioridad, ""))
+                            + (f" · comprometida {r.compromiso[8:10]}/{r.compromiso[5:7]}" if r.compromiso else "")})
+        return sorted(out, key=lambda x: x["fecha"], reverse=True)
+
     def para_despues(self, c: Correo, hasta: datetime) -> None:
         """Esconde el correo hasta `hasta`; a esa hora vuelve como pendiente y Enaap avisa."""
         self.pospuestos.poner(c.id, hasta)
@@ -1166,6 +1300,7 @@ class Nucleo(QObject):
         if not cambian:
             return 0
         self.atendidos.varios([c.id for c in cambian], atendido)
+        self.registro.anotar(cambian, atendido)
         self._logro(len(cambian) if atendido else -len(cambian), "correos")
         if atendido and self.lector is not None and len(cambian) <= 50:
             for c in cambian:
@@ -1179,6 +1314,7 @@ class Nucleo(QObject):
         if (c.id in self.atendidos) != atendido:
             self._logro(+1 if atendido else -1, "correos")
         (self.atendidos.add if atendido else self.atendidos.discard)(c.id)
+        self.registro.anotar([c], atendido)
         if atendido and self.lector is not None:
             self._en_fondo(self.lector.marcar_leido, c.id, pool=self.pool_correo)
         self._cambio()
