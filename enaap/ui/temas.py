@@ -642,6 +642,41 @@ def estudioso(g: G):
         d.rectangle([x - R * 0.06, y + R * 0.1, x + R * 0.06, y + R * 0.18], fill=(150, 150, 160))
 
 
+# =============================================================================== Premio (retos)
+def campeon(g: G):
+    d = g.d
+    cx, cy, rx, ry, R, top = g.cx, g.cy, g.rx, g.ry, g.R, g.tope
+    oro, oro2, rojo, azul = (248, 196, 48), (206, 150, 24), (214, 48, 64), (58, 110, 210)
+    # brillo detras de la corona
+    c, dc = _capa(g)
+    _circ(dc, cx, top - R * 0.2, R * 0.75, fill=(255, 230, 120, 70 + int(40 * math.sin(g.t * 0.2))))
+    _poner(g, c, g.WK * 0.03)
+    d = g.d
+    base = top + R * 0.18
+    puntas = [(cx - rx * 0.72, base), (cx - rx * 0.78, top - R * 0.45), (cx - rx * 0.4, top - R * 0.1),
+              (cx, top - R * 0.62), (cx + rx * 0.4, top - R * 0.1), (cx + rx * 0.78, top - R * 0.45),
+              (cx + rx * 0.72, base)]
+    _contorno(d, puntas, oro, g, 0.035, 0)
+    d.rounded_rectangle([cx - rx * 0.76, base - R * 0.12, cx + rx * 0.76, base + R * 0.08], radius=R * 0.05,
+                        fill=oro2, outline=LINEA, width=g.w(0.03))
+    for k, (x, y) in enumerate(((cx - rx * 0.78, top - R * 0.45), (cx, top - R * 0.62), (cx + rx * 0.78, top - R * 0.45))):
+        _circ(d, x, y, R * 0.07, fill=(255, 240, 200), outline=LINEA, width=g.w(0.02))
+    for k, x in enumerate((cx - rx * 0.4, cx, cx + rx * 0.4)):
+        _circ(d, x, base - R * 0.02, R * 0.06, fill=(rojo, azul, rojo)[k])
+    # medalla con cinta
+    mx, my = cx + rx * 0.55, cy + ry * 0.62
+    d.polygon([(mx - R * 0.12, my - R * 0.32), (mx - R * 0.02, my - R * 0.05), (mx - R * 0.2, my - R * 0.05)], fill=rojo)
+    d.polygon([(mx + R * 0.12, my - R * 0.32), (mx + R * 0.02, my - R * 0.05), (mx + R * 0.2, my - R * 0.05)], fill=azul)
+    _circ(d, mx, my + R * 0.05, R * 0.15, fill=oro, outline=oro2, width=g.w(0.03))
+    f = _fuente(max(8, int(R * 0.17)))
+    d.text((mx, my + R * 0.05), "1", font=f, fill=oro2, anchor="mm")
+    if g.t % 18 < 7:                                   # destellos
+        for x, y in ((cx - rx * 0.95, top - R * 0.2), (cx + rx * 0.98, top + R * 0.05)):
+            r = R * 0.07
+            d.polygon([(x, y - r), (x + r * 0.3, y), (x, y + r), (x - r * 0.3, y)], fill=(255, 245, 190))
+            d.polygon([(x - r, y), (x, y + r * 0.3), (x + r, y), (x, y - r * 0.3)], fill=(255, 245, 190))
+
+
 # =============================================================================== catalogo
 @dataclass
 class Tema:
@@ -663,6 +698,7 @@ MODULOS_BASE = {
     "fechas": "Fechas especiales (Halloween, Navidad, Fiestas Patrias…)",
     "divertidos": "Divertidos (recién pagado, pijamada, estudioso)",
     "anime": "Estilo anime (orejas eléctricas, gorra de entrenador)",
+    "premios": "Premios (se ganan con los retos semanales)",
 }
 
 TEMAS: dict[str, Tema] = {t.clave: t for t in [
@@ -679,6 +715,7 @@ TEMAS: dict[str, Tema] = {t.clave: t for t in [
     Tema("pagado", "Recién pagado", "Día de pago", detras=pagado_lluvia, ojos="dinero", modulo="divertidos"),
     Tema("pijama", "Pijamada", "Noche", pijama, modulo="divertidos"),
     Tema("estudioso", "Estudioso (nerd)", "Divertidos", estudioso, modulo="divertidos"),
+    Tema("campeon", "Campeón del reto", "Premios", campeon, modulo="premios"),
     Tema("orejas_electricas", "Orejas eléctricas", "Anime", orejas_electricas, modulo="anime"),
     Tema("gorra_entrenador", "Gorra de entrenador", "Anime", gorra_entrenador, modulo="anime"),
 ]}
@@ -707,9 +744,14 @@ def activos(cfg) -> set[str]:
     return {m for m in modulos_disponibles() if m not in inactivos}
 
 
+def ganado(t: Tema, cfg) -> bool:
+    """Los premios solo aparecen si se ganaron."""
+    return t.modulo != "premios" or t.clave in (getattr(cfg, "disfraces_ganados", []) or [])
+
+
 def disponibles(cfg) -> list[Tema]:
     act = activos(cfg)
-    return [t for t in todos() if t.modulo in act]
+    return [t for t in todos() if t.modulo in act and ganado(t, cfg)]
 
 
 def _ultimo_dia(d: date) -> int:
@@ -783,6 +825,7 @@ def elegido(cfg, ahora: datetime | None = None) -> str:
     if modo == "auto":
         permitidos = {t.clave for t in disponibles(cfg)}
         return automatico(ahora, getattr(cfg, "cumpleanos", ""), getattr(cfg, "dias_pago", [15, 30]), permitidos)
-    if modo == "ninguno" or not obtener(modo):
+    t = obtener(modo)
+    if modo == "ninguno" or not t or not ganado(t, cfg):
         return ""
     return modo

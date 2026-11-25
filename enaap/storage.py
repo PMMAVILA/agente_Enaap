@@ -228,6 +228,14 @@ class CarpetaCompartida:
         return [d for d in (_leer_json(p, None) for p in carpeta.glob(f"{_seguro(aviso_id)}__*.json"))
                 if isinstance(d, dict)]
 
+    # --- retos semanales ---------------------------------------------------
+    def reto(self, semana: str) -> dict | None:
+        d = _leer_json(self.raiz / "retos" / f"{_seguro(semana)}.json", None)
+        return d if isinstance(d, dict) and d.get("tipo") else None
+
+    def publicar_reto(self, reto: dict) -> None:
+        _escribir_json(self.raiz / "retos" / f"{_seguro(reto['semana'])}.json", reto)
+
     # --- actas de reunion -------------------------------------------------
     def guardar_acta(self, nombre_archivo: str, texto: str) -> Path:
         p = self.raiz / "actas" / nombre_archivo

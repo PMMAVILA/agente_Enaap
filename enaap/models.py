@@ -58,6 +58,7 @@ class Recordatorio:
     hecho_en: Optional[str] = None
     repetir: str = ""                      # regla de repeticion (ver repetir.py); "" = una vez
     acta: str = ""                         # id del acta de la que salio la tarea
+    pasos: list = field(default_factory=list)   # subtareas: [{"texto": str, "hecho": bool}]
 
     # ---------------------------------------------------------------------
     def tocar(self, accion: str = "", por: str = "") -> None:
@@ -94,6 +95,10 @@ class Recordatorio:
         return parse_iso(self.fin)
 
     @property
+    def avance_pasos(self) -> tuple[int, int]:
+        return sum(1 for p in self.pasos if p.get("hecho")), len(self.pasos)
+
+    @property
     def es_reunion(self) -> bool:
         return bool(self.fin) or self.origen == "convocatoria"
 
@@ -110,6 +115,7 @@ class Recordatorio:
     def from_dict(cls, d: dict) -> "Recordatorio":
         campos = cls.__dataclass_fields__
         r = cls(**{k: v for k, v in d.items() if k in campos})
+        r.pasos = [dict(p) for p in (r.pasos or []) if isinstance(p, dict) and p.get("texto")]
         if r.prioridad not in PRIORIDADES:
             r.prioridad = "media"
         return r

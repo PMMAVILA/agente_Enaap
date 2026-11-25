@@ -10,6 +10,7 @@ mismo hilo y la interfaz nunca se congele.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -110,6 +111,8 @@ class Nucleo(QObject):
     foco_cambio = Signal(object)           # dict del bloque de concentracion, o None al terminar
     preparar_reunion = Signal(object)      # preparar.Preparacion: correos relacionados con la reunion
     aviso_recibido = Signal(dict)          # aviso del supervisor para mostrar en el globo
+    reto_cambio = Signal(object)           # reto de la semana (dict) o None
+    reto_ganado = Signal(dict)             # ganaste el reto: premio desbloqueado
     avisos_cambio = Signal()               # avisos enviados / confirmaciones de lectura actualizadas
     ofrecer_acta = Signal(dict)            # reunion que termino: ¿anotamos el acta?
     error = Signal(str)
@@ -162,6 +165,7 @@ class Nucleo(QObject):
         self.avisos_pendientes: list[dict] = []   # recibidos y aun sin «Entendido»
         self.avisos_enviados: list[dict] = []     # los mios, con quien los leyo
         self.actas_ofrecidas = _Persistente("actas_ofrecidas.json")
+        self.reto_actual: dict | None = None
         self._devueltos: set = set()          # ids que vuelven tras una ausencia (sin aviso de «te asignaron»)
         self._ausencia_en_curso = False
         self.t_foco = QTimer(self, singleShot=True, timeout=lambda: self.terminar_foco(True))
@@ -288,6 +292,7 @@ class Nucleo(QObject):
             return None
         delta = sig - base
         kw = {"detalle": rec.detalle, "prioridad": rec.prioridad, "lugar": rec.lugar, "repetir": rec.repetir,
+              "pasos": [{"texto": p["texto"], "hecho": False} for p in rec.pasos],
               "fecha": (rec.dt + delta).isoformat() if rec.dt else None}
         if rec.inicio:
             kw["inicio"] = (rec.inicio_dt + delta).isoformat()
@@ -369,6 +374,7 @@ class Nucleo(QObject):
         red = self.agenda.red
         if not red.disponible:
             return
+        self._revisar_reto(red)
         todos = red.avisos()
         for a in A.para_mi(todos, self.cfg.usuario, self.avisos_vistos.datos):
             self.avisos_vistos.add(a["id"])
@@ -381,6 +387,37 @@ class Nucleo(QObject):
                 a["leidos"] = red.leidos_de(a["id"])
             self.avisos_enviados = mios
             self.avisos_cambio.emit()
+
+    def _revisar_reto(self, red) -> None:
+        from . import retos as RT
+        actual = red.reto(RT.semana_de(date.today()))
+        if (actual or {}).get("tipo") != (self.reto_actual or {}).get("tipo"):
+            self.reto_actual = actual
+            self.reto_cambio.emit(actual)
+        self.reto_actual = actual
+        if actual:
+            p = RT.progreso(actual["tipo"], self)
+            if p["cumplido"] and actual["semana"] not in self.cfg.retos_ganados:
+                self.cfg.retos_ganados = list(self.cfg.retos_ganados) + [actual["semana"]]
+                nuevo_premio = RT.PREMIO not in self.cfg.disfraces_ganados
+                if nuevo_premio:
+                    self.cfg.disfraces_ganados = list(self.cfg.disfraces_ganados) + [RT.PREMIO]
+                self.cfg.guardar()
+                self.reto_ganado.emit(dict(actual, premio_nuevo=nuevo_premio))
+
+    def proponer_reto(self, tipo: str) -> None:
+        from . import retos as RT
+        r = RT.nuevo(tipo, self.cfg.nombre_visible)
+
+        def tarea():
+            if not self.agenda.red.disponible:
+                raise OSError("Carpeta de red no disponible")
+            self.agenda.red.publicar_reto(r)
+            self.reto_actual = r
+            self.reto_cambio.emit(r)
+        self._en_fondo(tarea)
+        self.enviar_aviso(f"🏆 Reto de la semana: {r['titulo']}. {RT.RETOS[tipo][1]}. ¡Quien lo cumpla gana el "
+                          "disfraz Campeón!", ["*"], False, 7)
 
     def enviar_aviso(self, texto: str, para: list[str], urgente: bool = False, dias: int = 1) -> dict:
         from . import avisos as A
@@ -547,21 +584,30 @@ class Nucleo(QObject):
             return
         asunto, cuerpo = texto_insistir(x, self.cfg.nombre_visible)
         env = next((c for c in self.enviados if c.id == sid), None)
-        if env is not None and env.origen == "outlook":
+        self.redactar(x.para, asunto, cuerpo, env.origen if env else "", sid if env else "", todos=True)
+
+    def responder_con(self, c: Correo, texto: str) -> None:
+        """Respuesta ya escrita a un correo recibido (el usuario la revisa y envia)."""
+        asunto = c.asunto if re.match(r"^\s*(re|rpta|res)\s*:", c.asunto or "", re.I) else f"RE: {c.asunto}"
+        self.redactar(c.remitente, asunto, texto, c.origen, c.id, todos=False)
+
+    def redactar(self, para: str, asunto: str, cuerpo: str, origen: str = "", entry_id: str = "",
+                 todos: bool = False) -> None:
+        if origen == "outlook" and entry_id:
             def responder():
                 import win32com.client
-                it = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI").GetItemFromID(sid)
-                r = it.ReplyAll()
+                it = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI").GetItemFromID(entry_id)
+                r = it.ReplyAll() if todos else it.Reply()
                 r.Body = cuerpo.replace("\n", "\r\n") + "\r\n\r\n" + (r.Body or "")
                 r.Display()
             self._en_fondo(responder, pool=self.pool_correo)
             return
         from .mail.thunderbird import exe_thunderbird
-        exe = exe_thunderbird() if env is not None and env.origen == "thunderbird" else None
+        exe = exe_thunderbird() if origen == "thunderbird" else None
         if exe:
             import subprocess
             # entre comillas simples Thunderbird acepta comas (varios destinatarios)
-            limpio = {k: v.replace("'", "’") for k, v in {"to": x.para, "subject": asunto, "body": cuerpo}.items()}
+            limpio = {k: v.replace("'", "’") for k, v in {"to": para, "subject": asunto, "body": cuerpo}.items()}
             arg = ",".join(f"{k}='{v}'" for k, v in limpio.items())
             subprocess.Popen([exe, "-compose", arg], close_fds=True,
                              creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
@@ -569,8 +615,71 @@ class Nucleo(QObject):
         from urllib.parse import quote
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
-        QDesktopServices.openUrl(QUrl(f"mailto:{quote(x.para, safe='@,<> ')}?subject={quote(asunto)}"
-                                      f"&body={quote(cuerpo)}"))
+        destino = re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", para or "")
+        QDesktopServices.openUrl(QUrl(f"mailto:{','.join(destino)}?subject={quote(asunto)}&body={quote(cuerpo)}"))
+
+    def notas(self):
+        from .config import dir_datos
+        from .notas import Notas
+        return Notas(dir_datos() / "notas.json")
+
+    def nota_a_tarea(self, nota: dict) -> Recordatorio:
+        from .lenguaje import interpretar
+        primera = nota["texto"].strip().splitlines()[0][:120]
+        i = interpretar(primera)
+        destinos = ["local"] + (["red"] if self.cfg.carpeta_red else [])
+        rec = self.crear(i.titulo or primera, destinos, prioridad=i.prioridad, repetir=i.repetir,
+                         fecha=i.fecha.isoformat() if i.fecha and i.con_hora else None,
+                         detalle=nota["texto"] if "\n" in nota["texto"] or len(nota["texto"]) > 120 else "")
+        self.notas().borrar(nota["id"])
+        return rec
+
+    def plantillas_tareas(self):
+        from .config import dir_datos
+        from .plantillas_tareas import Plantillas
+        red = self.agenda.red.raiz / "plantillas_tareas.json" if self.cfg.carpeta_red and self.agenda.red.raiz else None
+        try:                                   # la red puede estar caida: no esperar
+            from .netshare import alcanzable
+            if red is not None and not alcanzable(str(red.parent), timeout=1.0):
+                red = None
+        except Exception:
+            red = None
+        return Plantillas(dir_datos() / "plantillas_tareas.json", red)
+
+    def personas_equipo(self) -> tuple[list[dict], dict]:
+        """(equipo visible, cargas) para repartir tareas (copia en memoria del Tablero)."""
+        from . import tablero as T
+        if not (self.cfg.carpeta_red and self.cfg.permisos["ver_agenda_de"]):
+            return [], {}
+        personas = [u for u in self.equipo if not (u.get("avance") or {}).get("ausente_activa")]
+        cargas = {f.usuario: f.carga for f in T.filas(personas, self.agendas_equipo)}
+        return personas, cargas
+
+    def aplicar_plantilla_tareas(self, asignaciones: list, nombre_plantilla: str) -> int:
+        destinos = ["local"] + (["red"] if self.cfg.carpeta_red else [])
+        for a in asignaciones:
+            detalle = f"De la plantilla «{nombre_plantilla}»"
+            if not a.usuario or a.usuario == self.cfg.usuario:
+                self.crear(a.titulo, destinos, detalle=detalle, fecha=a.fecha.isoformat(), prioridad=a.prioridad)
+            else:
+                self.asignar_nuevo(a.usuario, a.nombre, a.titulo, detalle=detalle, fecha=a.fecha.isoformat(),
+                                   prioridad=a.prioridad)
+        return len(asignaciones)
+
+    def plantillas_respuesta(self):
+        from .config import dir_datos
+        from .plantillas_respuesta import Plantillas
+        return Plantillas(dir_datos() / "plantillas_respuesta.json")
+
+    def responder_plantilla(self, c: Correo, nombre: str, atender: bool = True) -> bool:
+        from .plantillas_respuesta import completar
+        p = self.plantillas_respuesta().buscar(nombre)
+        if not p:
+            return False
+        self.responder_con(c, completar(p["texto"], c, self.cfg.nombre_visible))
+        if atender:
+            self.atender_correo(c, True)
+        return True
 
     # ------------------------------------------------------------------ preparar reunion
     def reuniones_proximas(self, dias: float = 1, atras_horas: float = 1, incluir_hechas: bool = False) -> list[dict]:
@@ -854,6 +963,10 @@ class Nucleo(QObject):
         d["ausente_activa"] = self.cfg.ausencia_estado == "activa"
         d["ausente_motivo"] = self.cfg.ausencia_motivo if self.cfg.ausencia_estado else ""
         d["ausencia"] = AU.resumen(self.cfg)
+        if self.reto_actual:
+            from . import retos as RT
+            d["reto"] = dict(RT.progreso(self.reto_actual["tipo"], self), semana=self.reto_actual["semana"],
+                             tipo=self.reto_actual["tipo"])
         return d
 
     def minutos_foco_hoy(self) -> int:

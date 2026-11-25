@@ -128,6 +128,9 @@ class Panel(QWidget):
     pedir_paleta = Signal()            # Ctrl+K o el buscador de la barra superior
     pedir_reporte = Signal()           # «Reporte semanal» (lo genera la app)
     pedir_plan = Signal()              # «Plan del día»
+    pedir_plantillas = Signal()        # editar plantillas de respuesta
+    pedir_retos = Signal()
+    pedir_plantillas_tareas = Signal()
     pedir_ausencia = Signal()          # «Me ausento»
 
     def __init__(self, nucleo, icono: QIcon):
@@ -202,6 +205,7 @@ class Panel(QWidget):
         menu_nuevo.addAction(icono_svg("hoy"), "Pendiente rápido", self._foco_rapido)
         menu_nuevo.addSeparator()
         menu_nuevo.addAction(icono_svg("agenda"), "Plan del día", self.pedir_plan.emit)
+        menu_nuevo.addAction(icono_svg("tablero"), "Desde una plantilla de tareas…", self.pedir_plantillas_tareas.emit)
         menu_nuevo.addAction(icono_svg("salir"), "Me ausento (vacaciones, licencia…)", self.pedir_ausencia.emit)
         menu_nuevo.addAction(icono_svg("foco"), "Bloque de concentración",
                              lambda: self.n.terminar_foco(False) if self.n.foco else self.n.iniciar_foco())
@@ -272,6 +276,7 @@ class Panel(QWidget):
             self.tablero = TableroEquipo(self.n)
             self.tablero.ver_agenda.connect(self._agenda_de)
             self.tablero.pedir_reporte.connect(self.pedir_reporte.emit)
+            self.tablero.pedir_retos.connect(self.pedir_retos.emit)
             agregar("tablero", self.tablero)
             agregar("equipo", self._tab_equipo())
         agregar("ajustes", self._tab_ajustes())
@@ -501,6 +506,9 @@ class Panel(QWidget):
             extra.append(r.lugar)
         if r.origen == "reasignacion" and r.creado_por != self.n.cfg.usuario:
             extra.append(f"asignado por {r.creado_por_nombre}")
+        if r.pasos:
+            from .detalle import barra_texto
+            extra.insert(0, barra_texto(*r.avance_pasos))
         if r.repetir:
             from ..repetir import describir
             extra.append(f"↻ {describir(r.repetir)}")
@@ -609,6 +617,8 @@ class Panel(QWidget):
         antes = h.logros() >= h.meta
         accion(objeto, hecho)
         if hecho:
+            from .. import sonidos
+            sonidos.tocar(self.n.cfg, "pop")
             pt = punto.toPoint() if hasattr(punto, "toPoint") else punto
             flotar_texto(self, "+1 a la meta", self.lista_hoy.viewport().mapTo(self, pt) + QPoint(-110, 0))
             meta = not antes and h.logros() >= h.meta
@@ -771,7 +781,11 @@ class Panel(QWidget):
         elif d.get("tipo") == "rec":
             r = self._rec(d["id"])
             if r:
-                QMessageBox.information(self, r.titulo, self._detalle(r))
+                self.abrir_detalle(r)
+
+    def abrir_detalle(self, r: Recordatorio):
+        from .detalle import DialogoDetalle
+        DialogoDetalle(self.n, r, _fecha_txt(r), self).exec()
 
     @staticmethod
     def _detalle(r: Recordatorio) -> str:
@@ -818,6 +832,11 @@ class Panel(QWidget):
         b_rec = _boton_ic("Recordármelo", "recordatorio", False)
         b_ok = _boton_ic("Atendido", "check")
         b_abrir = _boton_ic("Abrir", "abrir")
+        b_plant = _boton_ic("Responder con…", "correo")
+        b_plant.setToolTip("Abre una respuesta ya escrita con una plantilla y marca el correo como atendido")
+        self._menu_plant = QMenu(b_plant)
+        self._menu_plant.aboutToShow.connect(self._llenar_menu_plantillas)
+        b_plant.setMenu(self._menu_plant)
         b_excel = _boton_ic("Excel", "avance")
         b_excel.setToolTip("Exporta exactamente lo que ves: con el filtro, el «Mostrar» y el orden actuales")
         b_excel.clicked.connect(self._exportar_excel)
@@ -829,9 +848,20 @@ class Panel(QWidget):
         b_ok.clicked.connect(lambda: self._correo_sel() and self.n.atender_correo(self._correo_sel()))
         b_abrir.clicked.connect(lambda: self._correo_sel() and self.n.abrir_correo(self._correo_sel()))
         self.l_correo_est = QLabel(objectName="sub", wordWrap=True)
-        v.addWidget(_fila(b_act, b_rec, b_ok, b_abrir, "stretch", b_excel, b_diag))
+        v.addWidget(_fila(b_act, b_rec, b_ok, b_abrir, b_plant, "stretch", b_excel, b_diag))
         v.addWidget(self.l_correo_est)
         return w
+
+    def _llenar_menu_plantillas(self):
+        self._menu_plant.clear()
+        c = self._correo_sel()
+        if c is None:
+            self._menu_plant.addAction("Elige un correo de la lista").setEnabled(False)
+            return
+        for p in self.n.plantillas_respuesta().items:
+            self._menu_plant.addAction(p["nombre"], lambda n=p["nombre"], c=c: self.n.responder_plantilla(c, n))
+        self._menu_plant.addSeparator()
+        self._menu_plant.addAction("Editar plantillas…", self.pedir_plantillas.emit)
 
     def _correo_sel(self) -> Correo | None:
         i = self.t_correos.currentIndex()
@@ -963,8 +993,7 @@ class Panel(QWidget):
         self.t_recs.verticalHeader().hide()
         self.t_recs.setShowGrid(False)
         self.t_recs.verticalHeader().setDefaultSectionSize(34)
-        self.t_recs.doubleClicked.connect(lambda *_: self._rec_sel() and
-                                          QMessageBox.information(self, "Detalle", self._detalle(self._rec_sel())))
+        self.t_recs.doubleClicked.connect(lambda *_: self._rec_sel() and self.abrir_detalle(self._rec_sel()))
         v.addWidget(self.t_recs)
         b1, b2, b3 = _boton_ic("Hecho / reabrir", "check"), _boton_ic("Posponer 10 min", "recordatorio"), _boton_ic("Eliminar", "cerrar")
         b4 = _boton_ic("Agregar a Google", "agenda")

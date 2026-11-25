@@ -82,6 +82,8 @@ class App:
         self._cola_foco: list = []
         self._seg_pendiente: list = []
         self._diferidos: list = []          # avisos y actas que esperan a que termine la concentracion
+        self._urgentes_vistos: set | None = None   # correos criticos ya conocidos (para reaccionar a los nuevos)
+        self._pendientes_antes: int | None = None
         self._ultimo_error = ""
         self._espera_google = None
 
@@ -91,6 +93,9 @@ class App:
         self.panel.pedir_paleta.connect(self.abrir_paleta)
         self.panel.pedir_reporte.connect(lambda: self.reporte_semanal(self.panel))
         self.panel.pedir_plan.connect(lambda: self.abrir_plan(self.panel))
+        self.panel.pedir_plantillas.connect(lambda: self.abrir_plantillas_respuesta(self.panel))
+        self.panel.pedir_retos.connect(lambda: self.abrir_retos(self.panel))
+        self.panel.pedir_plantillas_tareas.connect(lambda: self.abrir_plantillas_tareas(self.panel))
         self.panel.pedir_ausencia.connect(lambda: self.abrir_ausencia(self.panel))
         self.barra = None
         self.atajos = AtajosGlobales()
@@ -179,6 +184,8 @@ class App:
         n.foco_cambio.connect(self._foco_cambio)
         n.preparar_reunion.connect(self._preparar_reunion)
         n.aviso_recibido.connect(self._aviso_recibido)
+        n.correos_cambio.connect(self._correos_cambio)
+        n.reto_ganado.connect(self._reto_ganado)
         n.ofrecer_acta.connect(self._ofrecer_acta)
         ov.interaccion.connect(self._interaccion)
         ov.globo.accion.connect(self._accion_globo)
@@ -197,10 +204,16 @@ class App:
                 "¿Conecto tu Google Calendar? Solo tienes que entrar con tu Gmail.", 0,
                 [("conectar_google", "Conectar"), ("cerrar", "Luego")]))
 
+    def _sonar(self, nombre: str):
+        from . import sonidos
+        if not self.n.foco or nombre == "alerta":
+            sonidos.tocar(self.cfg, nombre)
+
     def _recordar(self, rec):
         if self.n.foco and rec.prioridad != "critica":      # concentrado: se guarda para despues
             self._cola_foco.append(rec)
             return
+        self._sonar("campana")
         self._rec_actual = rec
         self.overlay.llamar_atencion()
         urgente = rec.prioridad in ("critica", "alta")
@@ -220,6 +233,64 @@ class App:
             + (f"<br><small>{html.escape(rec.detalle[:160])}</small>" if rec.detalle else ""),
             0, [("hecho", "✔ Hecho"), ("posponer", "⏸ 10 min"), ("abrir", "Abrir")], urgente)
         self.tray.showMessage("Agente Enaap", rec.titulo, self.icono, 8000)
+
+    # ------------------------------------------------------------------ reacciones al correo
+    def _correos_cambio(self):
+        if not self.cfg.puede("correo"):
+            return
+        pend = self.n.correos_pendientes()
+        urgentes = {c.id: c for c in pend if c.prioridad == "critica"}
+        if self._urgentes_vistos is None:                    # primera lectura: no reaccionar a lo viejo
+            self._urgentes_vistos, self._pendientes_antes = set(urgentes), len(pend)
+            return
+        reciente = datetime.now() - timedelta(hours=2)        # lo viejo que aparece al leer subcarpetas no cuenta
+        nuevos = [c for i, c in urgentes.items() if i not in self._urgentes_vistos and c.recibido >= reciente]
+        self._urgentes_vistos |= set(urgentes)
+        antes, self._pendientes_antes = self._pendientes_antes, len(pend)
+        if not pend and self.n.correos and not self.n.historial._dia().get("bandeja_cero"):
+            self.n.historial.evento("bandeja_cero")          # cuenta para el reto «Bandeja en cero»
+        if not self.cfg.reacciones_correo:
+            return
+        if nuevos and not self.n.foco:
+            c = max(nuevos, key=lambda c: c.recibido)
+            self._correo_rapido = c
+            self.overlay.render_.reaccion("sorpresa", 22)
+            self.overlay._particula("!", 5)
+            self._sonar("alerta")
+            de = html.escape(c.remitente.split("<")[0].strip()[:40])
+            self.overlay.decir(f"<b>😱 ¡Llegó un correo urgente!</b><br>{html.escape(c.asunto[:90])}<br>"
+                               f"<small>{de}" + (f" · y {len(nuevos) - 1} más" if len(nuevos) > 1 else "") + "</small>",
+                               0, [("q_recibido", "Recibido, lo reviso hoy"), ("q_plazo", "Pedir plazo"),
+                                   ("q_abrir", "Abrir")], True)
+        elif antes and antes > 0 and len(pend) == 0:
+            self.overlay.celebrar()
+            self.overlay._particula("♪", 8)
+            self._sonar("yay")
+            self.overlay.decir("<b>🎉 ¡Bandeja en cero!</b><br>No te queda ningún correo por atender.", 6)
+
+    def _reto_ganado(self, r):
+        self.overlay.celebrar()
+        self.overlay._particula("★", 10)
+        self._sonar("yay")
+        extra = ("<br>Desbloqueaste el disfraz <b>Campeón</b> 👑" if r.get("premio_nuevo") else "")
+        self.overlay.decir(f"<b>🏆 ¡Ganaste el reto «{html.escape(r['titulo'])}»!</b>{extra}", 0,
+                           [("premio_poner", "Ponérmelo") if r.get("premio_nuevo") else ("cerrar", "¡Bien!"),
+                            ("cerrar", "Ok")])
+
+    def abrir_retos(self, parent=None):
+        from .ui.retos import DialogoRetos
+        DialogoRetos(self.n, parent).exec()
+
+    def abrir_plantillas_tareas(self, parent=None):
+        from .ui.plantillas_tareas import DialogoPlantillasTareas
+        DialogoPlantillasTareas(self.n, parent).exec()
+
+    def respuesta_rapida(self, c, plantilla: str):
+        if self.n.responder_plantilla(c, plantilla):
+            self.overlay.decir(f"Abrí la respuesta «{html.escape(plantilla)}» lista para enviar y marqué el correo "
+                               "como atendido ✔", 5)
+        else:
+            self.overlay.decir("No encontré esa plantilla; revísala en Ctrl+K → «Plantillas de respuesta».", 5)
 
     # ------------------------------------------------------------------ seguimiento de enviados
     def _seguimiento_aviso(self, lista):
@@ -310,6 +381,14 @@ class App:
         self.overlay.decir(f"<b>☀ Te armé el plan del día</b>{filas}"
                            + (f"<br><small>… {len(plan.bloques) - 4} bloques más</small>" if len(plan.bloques) > 4 else ""),
                            0, [("plan_ver", "Ver plan"), ("cerrar", "Ok")])
+
+    def abrir_notas(self, elegir: str | None = None, parent=None):
+        from .ui.notas_plantillas import DialogoNotas
+        DialogoNotas(self.n, elegir, parent).exec()
+
+    def abrir_plantillas_respuesta(self, parent=None):
+        from .ui.notas_plantillas import DialogoPlantillasRespuesta
+        DialogoPlantillasRespuesta(self.n, parent).exec()
 
     def abrir_plan(self, parent=None):
         from .ui.plan_ausencia import DialogoPlan
@@ -413,6 +492,19 @@ class App:
                       f"Concentrarme {self.cfg.foco_minutos} min")
 
     def _accion_globo(self, clave):
+        if clave == "premio_poner":
+            self.poner_tema("campeon")
+            return
+        if clave in ("q_recibido", "q_plazo", "q_abrir"):
+            c = getattr(self, "_correo_rapido", None)
+            if c is None:
+                return
+            if clave == "q_abrir":
+                self.n.abrir_correo(c)
+            else:
+                from .plantillas_respuesta import RAPIDAS
+                self.respuesta_rapida(c, RAPIDAS[0] if clave == "q_recibido" else RAPIDAS[1])
+            return
         if clave in ("aviso_ok", "aviso_resp"):
             a = getattr(self, "_aviso_actual", None)
             if a and clave == "aviso_ok":
@@ -513,6 +605,7 @@ class App:
 
     def _racha(self, tipo, mensaje):
         if tipo in ("meta", "medalla"):
+            self._sonar("yay")
             self.overlay.celebrar()
             self.overlay.decir(f"<b>{html.escape(mensaje)}</b>", 7 if tipo == "meta" else 9)
         else:                                   # aviso de la tarde: sin sacarlo del fondo

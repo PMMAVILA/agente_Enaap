@@ -63,6 +63,7 @@ class _BarraCarga(QStyledItemDelegate):
 class TableroEquipo(QWidget):
     ver_agenda = Signal(str)            # usuario: abrir su agenda en «Agenda del equipo»
     pedir_reporte = Signal()
+    pedir_retos = Signal()
 
     def __init__(self, nucleo):
         super().__init__()
@@ -87,6 +88,11 @@ class TableroEquipo(QWidget):
                                     " font-weight: 600;")
         self.l_alerta.hide()
         v.addWidget(self.l_alerta)
+        self.l_reto = QLabel(wordWrap=True)
+        self.l_reto.setStyleSheet("background: #EFE8FB; color: #4B2E8C; border-radius: 12px; padding: 10px 14px;"
+                                  " font-weight: 600;")
+        self.l_reto.hide()
+        v.addWidget(self.l_reto)
 
         self.t = QTableWidget(0, len(COLUMNAS))
         self.t.setHorizontalHeaderLabels(COLUMNAS)
@@ -116,6 +122,9 @@ class TableroEquipo(QWidget):
         b_bal = _boton("Sugerir balanceo", "equipo", False)
         b_aviso = _boton("Enviar aviso", "enviado")
         b_aviso.clicked.connect(self._aviso)
+        b_reto = _boton("Reto", "avance")
+        b_reto.setToolTip("Reto de la semana para el equipo")
+        b_reto.clicked.connect(self.pedir_retos.emit)
         b_rep = _boton("Reporte semanal", "avance")
         b_rep.setToolTip("Excel con el equipo, las actas y los avisos de la semana")
         b_rep.clicked.connect(self.pedir_reporte.emit)
@@ -126,7 +135,7 @@ class TableroEquipo(QWidget):
         b_bal.clicked.connect(self._balancear)
         b_act.clicked.connect(self.n.refrescar_equipo)
         self.l_est = QLabel(objectName="sub")
-        for w in (b_agenda, b_tarea, b_aviso, b_rep, b_bal):
+        for w in (b_agenda, b_tarea, b_aviso, b_reto, b_rep, b_bal):
             fila.addWidget(w)
         fila.addStretch(1)
         fila.addWidget(self.l_est)
@@ -140,6 +149,7 @@ class TableroEquipo(QWidget):
                 "recs": self.n.recordatorios(), "avance": self.n._resumen_publico()}
 
     def refrescar(self):
+        reto = self.n.reto_actual
         self._filas = T.filas(self.n.equipo, self.n.agendas_equipo, self._yo())
         equipo = [f for f in self._filas if not f.soy_yo]
         self.t.setRowCount(len(self._filas))
@@ -148,7 +158,10 @@ class TableroEquipo(QWidget):
             meta = f"{f.hoy}/{f.meta}" if f.meta else str(f.hoy)
             cumpl = f"{round(f.cumplimiento)}%" if f.cumplimiento is not None else "—"
             estado = f.estado.replace("concentrado hasta", "concentrado ·")
-            vals = [f"{f.nombre}\n{NOMBRE_PERFIL.get(f.perfil, f.perfil)}", "", str(len(f.pendientes)),
+            gana = reto and not f.soy_yo and any(
+                ((u.get("avance") or {}).get("reto") or {}).get("cumplido") and u["usuario"] == f.usuario
+                and ((u.get("avance") or {}).get("reto") or {}).get("semana") == reto["semana"] for u in self.n.equipo)
+            vals = [f"{'🏆 ' if gana else ''}{f.nombre}\n{NOMBRE_PERFIL.get(f.perfil, f.perfil)}", "", str(len(f.pendientes)),
                     str(f.vencidos), str(f.criticos), "—" if f.correos is None else str(f.correos),
                     str(f.sin_respuesta), f"{f.racha} d", meta, cumpl, estado]
             for j, val in enumerate(vals):
@@ -174,6 +187,13 @@ class TableroEquipo(QWidget):
         self.m_seg.poner(str(sum(f.sin_respuesta for f in equipo)))
         cumpl = [f.cumplimiento for f in equipo if f.cumplimiento is not None]
         self.m_cumpl.poner(f"{round(sum(cumpl) / len(cumpl))}%" if cumpl else "—")
+        if reto:
+            cumplen = [u.get("nombre") or u["usuario"] for u in self.n.equipo
+                       if ((u.get("avance") or {}).get("reto") or {}).get("semana") == reto["semana"]
+                       and ((u.get("avance") or {}).get("reto") or {}).get("cumplido")]
+            self.l_reto.setText(f"🏆 Reto de la semana: {reto['titulo']} · "
+                                + (f"lo cumplen: {', '.join(cumplen)}" if cumplen else "aún nadie lo cumple"))
+        self.l_reto.setVisible(bool(reto))
         altos = [f.nombre for f in equipo if f.nivel == "alta"]
         if altos:
             self.l_alerta.setText(f"Carga alta: {', '.join(altos)}. «Sugerir balanceo» propone pasar tareas "

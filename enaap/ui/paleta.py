@@ -241,7 +241,86 @@ class Paleta(QWidget):
                                  claves="dashboard equipo carga supervisor balancear"))
             ops.insert(7, Opcion("Agenda del equipo", "equipo", lambda: a.abrir_panel("👥"),
                                  "Ver y reasignar tareas", "Ir a", claves="reasignar equipo usuarios"))
+        ops += [
+            Opcion("Mis notas", "resumen", lambda: a.abrir_notas(), "Notas rápidas; conviértelas en tarea",
+                   "Acciones", claves="notas apuntes libreta"),
+            Opcion("Plantillas de tareas", "tablero", lambda: a.abrir_plantillas_tareas(),
+                   "Procesos que se repiten (cierre de mes…) repartidos al equipo", "Crear",
+                   claves="plantilla tareas proceso cierre mes repartir"),
+            Opcion("Reto de la semana", "avance", lambda: a.abrir_retos(), "Tu avance y el del equipo", "Acciones",
+                   claves="reto desafio competencia premio campeon"),
+            Opcion("Plantillas de respuesta", "correo", lambda: a.abrir_plantillas_respuesta(),
+                   "Textos frecuentes con {nombre} y {fecha}", "Acciones", claves="plantilla respuesta correo texto"),
+        ]
+        texto = self._portapapeles()
+        if texto:
+            linea = texto.strip().splitlines()[0][:70]
+            ops.insert(0, Opcion("Crear desde lo copiado", "mas", lambda t=texto: self._crear_copiado(t),
+                                 f"«{linea}»", "Crear", claves="portapapeles copiado pegar clipboard"))
         return ops
+
+    @staticmethod
+    def _portapapeles() -> str:
+        from PySide6.QtWidgets import QApplication
+        t = (QApplication.clipboard().text() or "").strip()
+        return t if 3 <= len(t) <= 4000 else ""
+
+    def _crear_copiado(self, texto: str):
+        from ..lenguaje import interpretar
+        lineas = [x.strip() for x in texto.splitlines() if x.strip()]
+        i = interpretar(lineas[0][:160])
+        destinos = ["local"] + (["red"] if self.n.cfg.carpeta_red else [])
+        detalle = texto if len(lineas) > 1 or len(lineas[0]) > 160 else ""
+        self.n.crear(i.titulo[:160] or lineas[0][:160], destinos, prioridad=i.prioridad, repetir=i.repetir,
+                     fecha=i.fecha.isoformat() if i.fecha and i.con_hora else None, detalle=detalle[:4000])
+        self.app.overlay.decir(f"Creé el pendiente desde lo copiado: <b>{i.titulo[:60]}</b>"
+                               + (f" · {i.descripcion}" if i.descripcion else ""), 5)
+
+    def _globales(self) -> list[Opcion]:
+        """Busqueda global: notas, actas, avisos, correos ya atendidos y tareas hechas."""
+        a, n = self.app, self.n
+        ops = []
+        for nota in n.notas().items[:200]:
+            ops.append(Opcion(nota["texto"].splitlines()[0][:90], "resumen", lambda x=nota: a.abrir_notas(x["id"]),
+                              f"Nota · {nota['fecha'][8:10]}/{nota['fecha'][5:7]} · Enter la abre", "Notas",
+                              color="#7A4FC9", claves=nota["texto"]))
+        for acta in reversed(n.indice_actas().actas[-200:]):
+            ops.append(Opcion(f"Acta: {acta['titulo']}", "resumen", lambda x=acta: self._abrir_archivo(x["archivo"]),
+                              f"{acta['inicio'][8:10]}/{acta['inicio'][5:7]} · {len(acta.get('tareas', []))} tarea(s)",
+                              "Actas", color="#3E7CB1", claves="acta " + " ".join(t["titulo"] for t in acta.get("tareas", []))))
+        for av in list(getattr(n, "avisos_pendientes", [])) + list(getattr(n, "avisos_enviados", [])):
+            ops.append(Opcion(av["texto"][:90], "enviado", lambda x=av: a.overlay.decir(
+                f"<b>📣 {x.get('de_nombre', '')}</b><br>{x['texto']}", 10), f"Aviso de {av.get('de_nombre', '')} · "
+                f"{av.get('creado', '')[8:10]}/{av.get('creado', '')[5:7]}", "Avisos", color="#C6821E", claves="aviso"))
+        if n.cfg.puede("correo"):
+            pendientes = {c.id for c in n.correos_pendientes()}
+            for c in n.correos[:1500]:
+                if c.id in pendientes:
+                    continue
+                ops.append(Opcion(c.asunto or "(sin asunto)", "correo", lambda c=c: n.abrir_correo(c),
+                                  f"{c.remitente} · {c.recibido:%d/%m} · atendido", "Correos atendidos",
+                                  color=COLORS["text_muted"], claves=c.remitente))
+        for r in n.agenda.mis_recordatorios():
+            if r.estado == "hecho":
+                ops.append(Opcion(r.titulo, "check", lambda r=r: n.completar(r, False),
+                                  f"Hecho {(r.hecho_en or '')[8:10]}/{(r.hecho_en or '')[5:7]} · Enter lo reabre",
+                                  "Hechos", color=COLORS["text_muted"], claves=r.detalle or ""))
+        for p in n.plantillas_respuesta().items:
+            ops.append(Opcion(f"Plantilla: {p['nombre']}", "correo", lambda p=p: self._copiar_plantilla(p),
+                              "Enter la copia (con la fecha de hoy) para pegarla", "Plantillas", claves=p["texto"]))
+        return ops
+
+    def _copiar_plantilla(self, p):
+        from PySide6.QtWidgets import QApplication
+        from ..plantillas_respuesta import completar
+        QApplication.clipboard().setText(completar(p["texto"], None, self.n.cfg.nombre_visible))
+        self.app.overlay.decir(f"Copié la plantilla «{p['nombre']}»: pégala con Ctrl+V.", 4)
+
+    @staticmethod
+    def _abrir_archivo(ruta: str):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl.fromLocalFile(ruta))
 
     def _datos(self) -> list[Opcion]:
         """Pendientes, reuniones y correos para buscar por texto."""
@@ -308,6 +387,14 @@ class Paleta(QWidget):
 
     def _crear(self, texto: str) -> list[Opcion]:
         from ..lenguaje import interpretar
+        from ..notas import es_nota
+        nota = es_nota(texto)
+        if nota:
+            def guardar_nota():
+                self.n.notas().agregar(nota)
+                self.app.overlay.decir(f"📝 Nota guardada: <b>{nota[:60]}</b>", 3)
+            return [Opcion(f"Guardar nota «{nota[:60]}»", "resumen", guardar_nota, "Búscala luego en Ctrl+K", "Crear",
+                           color="#7A4FC9", atajo="Enter ↵")]
         i = interpretar(texto)
         if not i.titulo:
             return []
@@ -352,7 +439,7 @@ class Paleta(QWidget):
                 grupos["Pendientes"] = [(0, o) for o in pend]
         else:
             palabras = q.split()
-            for o in self._acciones() + self._datos() + self._disfraces():
+            for o in self._acciones() + self._datos() + self._disfraces() + self._globales():
                 heno = normalizar(f"{o.titulo} {o.detalle} {o.claves}")
                 if all(p in heno for p in palabras):
                     tit = normalizar(o.titulo)
@@ -370,7 +457,7 @@ class Paleta(QWidget):
                 else:
                     grupos = {"Crear": [(0, o) for o in crear]}
         orden = ["Crear", "Concentración", "Disfraces", "Esperando respuesta", "Ir a", "Pendientes", "Agenda",
-                 "Correos", "Acciones", "Enaap"]
+                 "Correos", "Notas", "Actas", "Avisos", "Plantillas", "Correos atendidos", "Hechos", "Acciones", "Enaap"]
         if q and "Crear" in grupos and len(grupos) > 1:
             orden = orden[1:] + ["Crear"]
         if not q:

@@ -159,6 +159,11 @@ class Config:
     ausencia_a: str = "auto"           # auto (repartir) | usuario que recibe todo
     ausencia_devolver: bool = True     # al volver, recuperar lo que siga pendiente
     ausencia_estado: str = ""          # "" | programada | activa
+    sonidos: bool = False              # sonidos opcionales (pop, campanita, alerta, yay)
+    sonido_volumen: int = 40           # 0-100
+    disfraces_ganados: list = field(default_factory=list)   # premios desbloqueados (retos)
+    retos_ganados: list = field(default_factory=list)       # semanas ganadas (AAAA-Snn)
+    reacciones_correo: bool = True     # Enaap reacciona a correos urgentes y a la bandeja en cero
     reporte_viernes: bool = True       # el viernes por la tarde, ofrecer el reporte semanal
     reporte_ultima: str = ""           # semana ISO del ultimo ofrecimiento (AAAA-Snn)
     sonido: bool = True

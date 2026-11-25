@@ -201,6 +201,15 @@ class FormAjustes(QWidget):
             self.e_pago = QLineEdit(", ".join(str(x) for x in cfg.dias_pago), placeholderText="15, 30")
             self.e_pago.setToolTip("Días del mes en que te pagan (30 = fin de mes). Enaap se pone «recién pagado».")
             f.addRow("Días de pago:", self.e_pago)
+            self.k_sonidos = QCheckBox("Sonidos (pop al tachar, campanita, alerta, ¡yay!)")
+            self.k_sonidos.setChecked(cfg.sonidos)
+            self.s_volumen = QSpinBox(minimum=5, maximum=100, singleStep=5, value=cfg.sonido_volumen, suffix=" %")
+            b_probar = _boton("Probar")
+            b_probar.clicked.connect(self._probar_sonido)
+            f.addRow("Sonidos:", _fila(self.k_sonidos, self.s_volumen, b_probar, "stretch"))
+            self.k_reacciones = QCheckBox("Reaccionar a correos urgentes y celebrar la bandeja en cero")
+            self.k_reacciones.setChecked(cfg.reacciones_correo)
+            f.addRow("", self.k_reacciones)
             self.k_inicio = QCheckBox("Iniciar con Windows")
             self.k_inicio.setChecked(_autoinicio_activo())
             self.k_inicio.setEnabled(sys.platform == "win32")
@@ -464,14 +473,22 @@ class FormAjustes(QWidget):
             self.e_cred.setText(f)
             self.b_google.setVisible(not self.asistente)
 
+    def _probar_sonido(self):
+        from types import SimpleNamespace
+        from .. import sonidos
+        if not sonidos.tocar(SimpleNamespace(sonidos=True, sonido_volumen=self.s_volumen.value()), "yay"):
+            QMessageBox.information(self, "Sonidos", "Los sonidos solo suenan en Windows.")
+
     # ------------------------------------------------------------------ disfraces
     def _llenar_temas(self, actual: str):
-        from .temas import modulos_disponibles, todos
+        from .temas import ganado, modulos_disponibles, todos
         nombres = modulos_disponibles()
         self.c_tema.clear()
         self.c_tema.addItem("Automático según la fecha", "auto")
         self.c_tema.addItem("Sin disfraz", "ninguno")
         for t in todos():
+            if not ganado(t, self.cfg):
+                continue
             extra = "" if t.modulo in ("fechas", "divertidos", "anime") else f"  [{nombres.get(t.modulo, '')}]"
             self.c_tema.addItem(f"{t.grupo} · {t.nombre}{extra}", t.clave)
         self.c_tema.setCurrentIndex(max(0, self.c_tema.findData(actual)))
@@ -564,6 +581,9 @@ class FormAjustes(QWidget):
             c.racha_fines_libres = self.k_fines.isChecked()
             c.foco_minutos = self.s_foco.value()
             c.tam_avatar = self.s_tam.value()
+            c.sonidos = self.k_sonidos.isChecked()
+            c.sonido_volumen = self.s_volumen.value()
+            c.reacciones_correo = self.k_reacciones.isChecked()
             c.tema_avatar = self.c_tema.currentData()
             c.modulos_inactivos = [self.l_modulos.item(i).data(Qt.UserRole) for i in range(self.l_modulos.count())
                                    if self.l_modulos.item(i).checkState() != Qt.Checked]

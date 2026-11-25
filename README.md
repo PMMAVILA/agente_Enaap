@@ -187,6 +187,27 @@ repiten se quedan contigo). En el Tablero apareces «ausente hasta…» y no rec
 Al volver te devuelve lo que siga pendiente y te cuenta cuántos resolvió el equipo.
 Necesita la carpeta compartida.
 
+## Más herramientas
+
+- **Plantillas de tareas** (Nuevo → Desde una plantilla, o Ctrl+K): procesos que se repiten
+  («Cierre de mes», «Ingreso de personal») con responsable (yo, una persona o automático según la
+  carga), día hábil relativo, hora y prioridad. Vista previa antes de crear; se pueden compartir.
+- **Retos semanales** (Tablero → Reto): el supervisor propone uno (cero vencidos el viernes,
+  meta toda la semana, bandeja en cero, 5 h concentrado, nada esperando respuesta). Quien lo
+  cumple aparece con 🏆 en el Tablero y desbloquea el disfraz **Campeón**.
+- **Plantillas de respuesta** con {nombre}, {asunto}, {fecha}, {manana}, {mi_nombre}:
+  Correos → **Responder con…**, o Ctrl+K «plantilla» para copiarla.
+- **Respuesta rápida**: cuando llega un correo urgente, Enaap se asusta y el globo ofrece
+  «Recibido, lo reviso hoy», «Pedir plazo» o «Abrir» (abre la respuesta lista y lo marca atendido).
+  Con la bandeja en cero, Enaap celebra.
+- **Crear desde lo copiado**: copia un texto y en Ctrl+K (o Ctrl+Alt+K) elige «Crear desde lo copiado».
+- **Subtareas**: doble clic en un pendiente → pasos con barra de avance; al completarlos todos,
+  te ofrece cerrar la tarea. En Hoy se ve «▰▰▱ 2/3 pasos».
+- **Notas rápidas**: Ctrl+K «nota: …» y Ctrl+K «Mis notas» para verlas o convertirlas en tarea.
+- **Búsqueda global en Ctrl+K**: también encuentra notas, actas, avisos, correos atendidos,
+  tareas hechas y plantillas.
+- **Sonidos** (apagados por defecto): Configuración → Avatar → Sonidos, con volumen y «Probar».
+
 ## Buscar o crear con Ctrl+K
 
 Una ventana flotante para ir a cualquier opción, encontrar un pendiente, una reunión o un
