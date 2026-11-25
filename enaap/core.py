@@ -125,6 +125,15 @@ class _Atendidos:
         if self.datos.pop(k, "∅") != "∅":
             self._guardar()
 
+    def varios(self, ids, atendido: bool = True):
+        hoy = date.today().isoformat()
+        for k in ids:
+            if atendido:
+                self.datos[k] = hoy
+            else:
+                self.datos.pop(k, None)
+        self._guardar()
+
     def de_hoy(self) -> set:
         hoy = date.today().isoformat()
         return {k for k, v in self.datos.items() if v == hoy}
@@ -1066,7 +1075,8 @@ class Nucleo(QObject):
     def _clasificar(self, correos) -> None:
         dirs, nombres = self.mis_direcciones(), self.mis_nombres()
         for c in correos:
-            priority.clasificar(c, dirs, nombres, self.cfg.exonerar_palabras, self.cfg.exonerar_remitentes)
+            priority.clasificar(c, dirs, nombres, self.cfg.exonerar_palabras, self.cfg.exonerar_remitentes,
+                                self.cfg.opcional_palabras, self.cfg.opcional_remitentes)
 
     def reclasificar_correos(self) -> None:
         """Tras cambiar mis direcciones o las exoneraciones en Configuración."""
@@ -1080,11 +1090,9 @@ class Nucleo(QObject):
 
     def correos_opcionales(self) -> list[Correo]:
         """En copia o enviados a un grupo: importantes pero secundarios (no cuentan como pendientes)."""
-        if not self.cfg.copia_opcional:
-            return []
         ocultos = self.pospuestos.ocultos(datetime.now())
         return [c for c in self.correos if c.id not in ocultos
-                and priority.es_opcional(c, self.cfg.asuntos, self.atendidos.datos)]
+                and priority.es_opcional(c, self.cfg.asuntos, self.atendidos.datos, self.cfg.copia_opcional)]
 
     def correos_exonerados(self) -> list[Correo]:
         return [c for c in self.correos if c.exonerado]
@@ -1144,6 +1152,21 @@ class Nucleo(QObject):
         self.correos_cambio.emit()
         self.datos_cambio.emit()
         return bool(volvieron)
+
+    def atender_correos(self, correos: list, atendido: bool = True) -> int:
+        """Marca varios a la vez (una sola escritura a disco y un solo redibujo)."""
+        cambian = [c for c in correos if (c.id in self.atendidos) != atendido]
+        if not cambian:
+            return 0
+        self.atendidos.varios([c.id for c in cambian], atendido)
+        self._logro(len(cambian) if atendido else -len(cambian), "correos")
+        if atendido and self.lector is not None and len(cambian) <= 50:
+            for c in cambian:
+                self._en_fondo(self.lector.marcar_leido, c.id, pool=self.pool_correo)
+        self._pendientes_cache = None
+        self.correos_cambio.emit()
+        self._cambio()
+        return len(cambian)
 
     def atender_correo(self, c: Correo, atendido: bool = True) -> None:
         if (c.id in self.atendidos) != atendido:

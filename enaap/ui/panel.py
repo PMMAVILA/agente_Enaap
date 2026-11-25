@@ -583,13 +583,15 @@ class Panel(QWidget):
             if opcionales:
                 filas_op = []
                 for c in opcionales[:30]:
-                    det = ("en copia" if c.rol == "copia" else "a un grupo") + (f" · {c.remitente}" if c.remitente else "")
+                    det = (c.opcional_por.replace("asunto ", "").replace("remitente ", "")
+                           if c.opcional_por else ("en copia" if c.rol == "copia" else "a un grupo")) \
+                        + (f" · {c.remitente}" if c.remitente else "")
                     filas_op.append({"tipo": "correo", "id": c.id, "titulo": c.asunto, "detalle": det,
                                      "prio": "baja" if c.prioridad in ("baja", "media") else c.prioridad,
                                      "hecho": False, "hora": _hace(c.recibido)})
                 if len(opcionales) > 30:
                     filas_op.append({"tipo": "nota", "titulo": f"… y {len(opcionales) - 30} más en Correos → «en copia»"})
-                secciones.append(("En copia (opcional)", filas_op, "no cuentan como pendientes"))
+                secciones.append(("En copia y comunicados (opcional)", filas_op, "no cuentan como pendientes"))
         seg = getattr(self.n, "seguimientos", [])
         if seg:
             filas = [{"tipo": "seguimiento", "id": x.id, "titulo": x.asunto, "prio": "espera", "hecho": False,
@@ -819,6 +821,12 @@ class Panel(QWidget):
             for p in self.n.plantillas_respuesta().items:
                 sub.addAction(p["nombre"], lambda n=p["nombre"]: self.n.responder_plantilla(c, n))
             m.addAction(icono_svg("check"), "Marcar atendido", lambda: self.n.atender_correo(c, True))
+            opcionales = self.n.correos_opcionales()
+            seccion = opcionales if c in opcionales else self.n.correos_pendientes()
+            nombre = "En copia y comunicados" if seccion is opcionales else "Correos por atender"
+            if len(seccion) > 1:
+                m.addAction(icono_svg("check"), f"Marcar los {len(seccion)} de «{nombre}» como atendidos",
+                            lambda: self._atender_lote(seccion, nombre))
         elif d["tipo"] == "rec":
             r = self._rec(d["id"])
             if not r:
@@ -834,6 +842,13 @@ class Panel(QWidget):
         elif d["tipo"] == "aviso":
             m.addAction(icono_svg("check"), "Entendido", lambda: self.n.confirmar_aviso(d["id"]))
         m.exec(pos)
+
+    def _atender_lote(self, correos: list, nombre: str):
+        if QMessageBox.question(self, "Atender", f"¿Marcar los {len(correos)} correos de «{nombre}» como atendidos?") \
+                != QMessageBox.Yes:
+            return
+        n = self.n.atender_correos(correos, True)
+        self.aviso.mostrar(f"{n} correo(s) atendido(s)", lambda: self.n.atender_correos(correos, False))
 
     def _rec_a_manana(self, r: Recordatorio):
         cuando = self.opciones_despues()[-1][1] if datetime.now().weekday() in (3, 4) else \
@@ -886,7 +901,7 @@ class Panel(QWidget):
         v = QVBoxLayout(w)
         self.c_ver = QComboBox()
         self.c_ver.addItem("Mostrar: solo pendientes", "pendientes")
-        self.c_ver.addItem("Mostrar: en copia (opcionales)", "copia")
+        self.c_ver.addItem("Mostrar: en copia y comunicados (opcionales)", "copia")
         self.c_ver.addItem("Mostrar: exonerados", "exonerados")
         self.c_ver.addItem("Mostrar: todos los correos", "todos")
         self.c_ver.setCurrentIndex(max(0, self.c_ver.findData(self.n.cfg.ver_correos)))
@@ -908,6 +923,7 @@ class Panel(QWidget):
         self.t_correos.verticalHeader().setDefaultSectionSize(26)
         self.t_correos.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.t_correos.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.t_correos.setSelectionMode(QAbstractItemView.ExtendedSelection)     # Ctrl/Shift + clic, Ctrl+A
         self.t_correos.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.t_correos.verticalHeader().hide()
         self.t_correos.setAlternatingRowColors(True)
@@ -938,10 +954,23 @@ class Panel(QWidget):
         b_diag.clicked.connect(self._diagnostico_correo)
         b_act.clicked.connect(self.n.revisar_correo)
         b_rec.clicked.connect(self._recordar_correo)
-        b_ok.clicked.connect(lambda: self._correo_sel() and self.n.atender_correo(self._correo_sel()))
+        b_ok.clicked.connect(self._atender_seleccionados)
+        b_ok.setToolTip("Marca como atendidos los correos seleccionados (Ctrl o Shift + clic para elegir varios)")
+        b_todos = _boton_ic("Atender todos", "check")
+        b_todos.setToolTip("Marca como atendidos todos los correos que ves con el filtro actual")
+        b_todos.clicked.connect(self._atender_visibles)
         b_abrir.clicked.connect(lambda: self._correo_sel() and self.n.abrir_correo(self._correo_sel()))
         self.l_correo_est = QLabel(objectName="sub", wordWrap=True)
-        v.addWidget(_fila(b_act, b_ok, b_abrir, b_despues, b_plant, b_rec, "stretch", b_excel, b_diag))
+        b_mas = _boton_ic("Más", "mas")
+        menu_mas = QMenu(b_mas)
+        menu_mas.addAction(icono_svg("recordatorio"), "Recordármelo en…", self._recordar_correo)
+        menu_mas.addAction(icono_svg("avance"), "Exportar a Excel", self._exportar_excel)
+        menu_mas.addAction(icono_svg("buscar"), "¿Falta un correo?", self._diagnostico_correo)
+        b_mas.setMenu(menu_mas)
+        b_ok.setText(" Atendido")
+        b_despues.setText(" Después")
+        b_plant.setText(" Responder")
+        v.addWidget(_fila(b_act, b_ok, b_todos, b_abrir, b_despues, b_plant, "stretch", b_mas))
         v.addWidget(self.l_correo_est)
         return w
 
@@ -964,6 +993,27 @@ class Panel(QWidget):
             self._menu_plant.addAction(p["nombre"], lambda n=p["nombre"], c=c: self.n.responder_plantilla(c, n))
         self._menu_plant.addSeparator()
         self._menu_plant.addAction("Editar plantillas…", self.pedir_plantillas.emit)
+
+    def _correos_sel(self) -> list[Correo]:
+        filas = sorted({i.row() for i in self.t_correos.selectionModel().selectedRows()})
+        return [c for c in (self.m_correos.correo(r) for r in filas) if c is not None]
+
+    def _atender_seleccionados(self):
+        cs = self._correos_sel()
+        if not cs:
+            return
+        n = self.n.atender_correos(cs, True)
+        self.aviso.mostrar(f"{n} correo(s) atendido(s)", lambda cs=cs: self.n.atender_correos(cs, False))
+
+    def _atender_visibles(self):
+        cs = [c for c in self._correos_visibles() if c.id not in self.n.atendidos]
+        if not cs:
+            return
+        if len(cs) > 1 and QMessageBox.question(
+                self, "Atender todos", f"¿Marcar como atendidos los {len(cs)} correos que estás viendo?") != QMessageBox.Yes:
+            return
+        n = self.n.atender_correos(cs, True)
+        self.aviso.mostrar(f"{n} correo(s) atendido(s)", lambda cs=cs: self.n.atender_correos(cs, False))
 
     def _correo_sel(self) -> Correo | None:
         i = self.t_correos.currentIndex()

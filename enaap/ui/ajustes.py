@@ -115,7 +115,7 @@ class FormAjustes(QWidget):
                               "se usan solas; agrega aquí alias u otras direcciones.")
         f.addRow("Mis direcciones:", self.e_mis)
         self.k_copia = QCheckBox("Los correos donde estoy en copia (o enviados a un grupo) no son pendientes: "
-                                 "van a «En copia (opcional)»")
+                                 "van a «opcional»")
         self.k_copia.setChecked(cfg.copia_opcional)
         f.addRow("", self.k_copia)
         self.e_exo_pal = QLineEdit(", ".join(cfg.exonerar_palabras), placeholderText="cumpleaños, comunicado, boletín…")
@@ -123,8 +123,14 @@ class FormAjustes(QWidget):
         self.e_exo_rem = QLineEdit(", ".join(cfg.exonerar_remitentes),
                                    placeholderText="noreply, comunicaciones@empresa.pe, @boletines.com…")
         self.e_exo_rem.setToolTip("Remitentes que no cuentan: una dirección, un dominio (@empresa.pe) o una parte (noreply)")
-        f.addRow("No contar asuntos con:", self.e_exo_pal)
-        f.addRow("No contar remitentes:", self.e_exo_rem)
+        self.e_opc_pal = QLineEdit(", ".join(cfg.opcional_palabras), placeholderText="comunicado, boletín, circular…")
+        self.e_opc_pal.setToolTip("Asuntos que no son pendientes pero no quieres perder: van a «opcional»")
+        self.e_opc_rem = QLineEdit(", ".join(cfg.opcional_remitentes), placeholderText="comunicaciones@empresa.pe, @rrhh…")
+        self.e_opc_rem.setToolTip("Remitentes que van a «opcional» en vez de pendientes")
+        f.addRow("Opcional (asuntos con):", self.e_opc_pal)
+        f.addRow("Opcional (remitentes):", self.e_opc_rem)
+        f.addRow("Ocultar (asuntos con):", self.e_exo_pal)
+        f.addRow("Ocultar (remitentes):", self.e_exo_rem)
         # seguimiento de enviados
         self.k_seg = QCheckBox("Avisarme si un correo que envié no tiene respuesta")
         self.k_seg.setChecked(cfg.seguimiento_activo)
@@ -610,6 +616,8 @@ class FormAjustes(QWidget):
         c.copia_opcional = self.k_copia.isChecked()
         c.exonerar_palabras = lista(self.e_exo_pal.text())
         c.exonerar_remitentes = [x.lower() for x in lista(self.e_exo_rem.text())]
+        c.opcional_palabras = lista(self.e_opc_pal.text())
+        c.opcional_remitentes = [x.lower() for x in lista(self.e_opc_rem.text())]
         c.seguimiento_activo = self.k_seg.isChecked()
         c.seguimiento_dias = self.s_seg.value()
         c.seguimiento_modo = self.c_seg.currentData()

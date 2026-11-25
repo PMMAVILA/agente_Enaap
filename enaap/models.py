@@ -139,7 +139,8 @@ class Correo:
     hilo: str = ""                           # conversacion de Outlook (ConversationID)
     cc: str = ""                             # con copia
     rol: str = ""                            # para (me nombran en Para) | copia | otro (lista/grupo) | "" sin datos
-    exonerado: str = ""                      # motivo si no cuenta (cumpleaños, comunicado, remitente…)
+    exonerado: str = ""                      # motivo si no cuenta nada (cumpleaños, remitente…)
+    opcional_por: str = ""                   # motivo si va a «opcional» (comunicado, boletín…)
     # calculados por el motor de prioridad
     prioridad: str = "baja"
     puntaje: float = 0.0

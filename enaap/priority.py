@@ -49,7 +49,10 @@ def evaluar_correo(c: Correo, asuntos: dict) -> Correo:
         motivos.append(f"{'sin leer' if not c.leido else 'sin atender'} hace {_horas(horas)}")
     if c.importante:
         motivos.append("marcado importante")
-    if c.rol in ("copia", "otro"):
+    if c.opcional_por:
+        puntaje *= 0.5
+        motivos.insert(0, f"opcional: {c.opcional_por}")
+    elif c.rol in ("copia", "otro"):
         puntaje *= 0.6
         motivos.insert(0, "estás en copia" if c.rol == "copia" else "enviado a un grupo")
     if c.exonerado:
@@ -68,16 +71,20 @@ def _relevante(c: Correo, asuntos: dict) -> bool:
 
 def es_pendiente(c: Correo, asuntos: dict, atendidos: set, copia_opcional: bool = True) -> bool:
     """Pendiente = dirigido a mi (o sin datos de destinatarios), relevante, no atendido ni exonerado."""
-    if c.id in atendidos or c.exonerado:
+    if c.id in atendidos or c.exonerado or c.opcional_por:
         return False
     if copia_opcional and c.rol in ("copia", "otro"):
         return False
     return _relevante(c, asuntos)
 
 
-def es_opcional(c: Correo, asuntos: dict, atendidos: set) -> bool:
-    """En copia (o por una lista/grupo): importante pero secundario."""
-    return c.id not in atendidos and not c.exonerado and c.rol in ("copia", "otro") and _relevante(c, asuntos)
+def es_opcional(c: Correo, asuntos: dict, atendidos: set, copia_opcional: bool = True) -> bool:
+    """En copia (o por una lista/grupo), o comunicados que no se quieren perder: secundarios."""
+    if c.id in atendidos or c.exonerado:
+        return False
+    if c.opcional_por:
+        return not c.leido or _relevante(c, asuntos)         # comunicados: mientras no los leas
+    return copia_opcional and c.rol in ("copia", "otro") and _relevante(c, asuntos)
 
 
 # ------------------------------------------------------------------ destinatarios y exoneraciones
@@ -107,8 +114,22 @@ def _me_nombran(destinatarios: str, mis_dirs: set, mis_nombres: list) -> bool:
     return False
 
 
-def clasificar(c: Correo, mis_dirs: set, mis_nombres: list, palabras: list, remitentes: list) -> Correo:
-    """Fija c.rol (para / copia / otro / "") y c.exonerado."""
+def _coincide(c: Correo, palabras: list, remitentes: list) -> str:
+    asunto = normalizar(c.asunto)
+    for p in palabras or []:
+        if normalizar(p).strip() and normalizar(p).strip() in asunto:
+            return f"asunto «{p.strip()}»"
+    rem = (c.remitente or "").lower()
+    for r in remitentes or []:
+        r = r.strip().lower()
+        if r and r in rem:
+            return f"remitente «{r}»"
+    return ""
+
+
+def clasificar(c: Correo, mis_dirs: set, mis_nombres: list, palabras: list, remitentes: list,
+               opc_palabras: list | None = None, opc_remitentes: list | None = None) -> Correo:
+    """Fija c.rol (para / copia / otro / ""), c.exonerado y c.opcional_por."""
     if mis_dirs or mis_nombres:
         if not (c.para or c.cc):
             c.rol = ""
@@ -120,19 +141,8 @@ def clasificar(c: Correo, mis_dirs: set, mis_nombres: list, palabras: list, remi
             c.rol = "otro"                                     # lista de distribucion, grupo o CCO
     else:
         c.rol = ""
-    c.exonerado = ""
-    asunto = normalizar(c.asunto)
-    for p in palabras or []:
-        if normalizar(p).strip() and normalizar(p).strip() in asunto:
-            c.exonerado = f"asunto «{p.strip()}»"
-            break
-    if not c.exonerado:
-        rem = (c.remitente or "").lower()
-        for r in remitentes or []:
-            r = r.strip().lower()
-            if r and r in rem:
-                c.exonerado = f"remitente «{r}»"
-                break
+    c.exonerado = _coincide(c, palabras, remitentes)
+    c.opcional_por = "" if c.exonerado else _coincide(c, opc_palabras, opc_remitentes)
     return c
 
 

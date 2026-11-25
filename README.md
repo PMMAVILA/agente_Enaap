@@ -211,9 +211,13 @@ Necesita la carpeta compartida.
   escalonados y los críticos primero). También en Ctrl+K «Cierre del día».
 - **Para mí / en copia / exonerados** (Configuración → Correo): los correos dirigidos a ti son
   pendientes; donde estás **en copia** (o llegan a un grupo) bajan de prioridad y van a Hoy →
-  **En copia (opcional)**, sin contar como pendientes. Con **No contar asuntos con** (cumpleaños,
-  comunicado…) y **No contar remitentes** (noreply, @boletines.com, una dirección) se exoneran.
-  En Correos → Mostrar: pendientes, en copia, exonerados o todos. Tus direcciones salen de tus
+  **En copia y comunicados (opcional)**, sin contar como pendientes. **Opcional (asuntos /
+  remitentes)**: comunicados, boletines… que no quieres perder (quedan en opcional mientras no los
+  leas). **Ocultar (asuntos / remitentes)**: cumpleaños, noreply… no aparecen.
+  En Correos → Mostrar: pendientes, en copia y comunicados, exonerados o todos.
+- **Atender varios a la vez**: en Correos selecciona varios (Ctrl o Shift + clic, Ctrl+A) y pulsa
+  **Atendido**, o **Atender todos** los que ves con el filtro. En Hoy, clic derecho en un correo →
+  «Marcar los N de la sección como atendidos». Siempre con Deshacer. Tus direcciones salen de tus
   cuentas; en **Mis direcciones** agregas alias. En Outlook también se reconoce tu nombre.
 - **Correo para después**: en Correos → **Para después**, o clic derecho en Hoy (en 1 hora, esta
   tarde, mañana 9:00, el lunes). El correo se esconde y vuelve a esa hora con un aviso.
