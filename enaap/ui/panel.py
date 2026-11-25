@@ -411,10 +411,20 @@ class Panel(QWidget):
         b_plan = _boton_ic("Plan del día", "agenda")
         b_plan.setToolTip("Enaap acomoda tus pendientes en los huecos libres de tu agenda")
         b_plan.clicked.connect(self.pedir_plan.emit)
+        from .modernos import Segmentos
+        opciones = [("todo", "Todo", ""), ("tareas", "Tareas", "")]
         if self.n.cfg.puede("correo"):
-            v.addWidget(_fila(b_plan, self.l_estado_hoy, "stretch", QLabel("Correos:", objectName="sub"), self.c_orden_hoy))
-        else:
-            v.addWidget(_fila(b_plan, "stretch"))
+            opciones += [("correos", "Correos", ""), ("opcionales", "Opcionales", ""), ("ocultos", "Ocultos", "")]
+        opciones.append(("hecho", "Hecho hoy", ""))
+        self.seg_hoy = Segmentos(opciones)
+        self.seg_hoy.botones["todo"].setToolTip("Tareas, reuniones y correos por atender (sin opcionales ni ocultos)")
+        if "opcionales" in self.seg_hoy.botones:
+            self.seg_hoy.botones["opcionales"].setToolTip("En copia, enviados a un grupo y comunicados")
+            self.seg_hoy.botones["ocultos"].setToolTip("Cumpleaños, noreply… (Configuración → Correo → Ocultar)")
+        self.seg_hoy.elegido.connect(self._cambiar_vista_hoy)
+        v.addWidget(_fila(self.seg_hoy, "stretch", b_plan))
+        if self.n.cfg.puede("correo"):
+            v.addWidget(_fila(self.l_estado_hoy, "stretch", QLabel("Correos:", objectName="sub"), self.c_orden_hoy))
         self.lista_hoy = ListaHoy()
         self.lista_hoy.marcado.connect(self._marcado_hoy)
         self.lista_hoy.abrir.connect(self._abrir_item_hoy)
@@ -605,12 +615,45 @@ class Panel(QWidget):
             filas += [{"tipo": "correo", "id": c.id, "titulo": c.asunto, "detalle": c.remitente, "prio": c.prioridad,
                        "hecho": True, "completado": True} for c in atendidos_hoy[:15]]
             secciones.append(("Completado hoy", filas, ""))
-        self.lista_hoy.poner(secciones)
+        # pestañas: cada seccion pertenece a una vista
+        grupo = {"Avisos del equipo": "tareas", "Tareas y reuniones": "tareas", "Esperando respuesta": "tareas",
+                 "Próximos días": "tareas", "Correos por atender": "correos",
+                 "En copia y comunicados (opcional)": "opcionales", "Completado hoy": "hecho"}
+        exo = [c for c in self.n.correos_exonerados() if c.id not in self.n.atendidos] \
+            if self.n.cfg.puede("correo") else []
+        if exo:
+            secciones.append(("Ocultos", [{"tipo": "correo", "id": c.id, "titulo": c.asunto, "prio": "baja",
+                                           "hecho": False, "hora": _hace(c.recibido),
+                                           "detalle": f"{c.exonerado} · {c.remitente}"} for c in exo[:50]],
+                              "no cuentan; los ocultas en Configuración"))
+            grupo["Ocultos"] = "ocultos"
+        cuenta = {}
+        for titulo, filas, _ in secciones:
+            g = grupo.get(titulo, "tareas")
+            cuenta[g] = cuenta.get(g, 0) + sum(1 for f in filas if f.get("tipo") != "nota")
+        vista = self.seg_hoy.actual
+        visibles = [x for x in secciones if vista == grupo.get(x[0], "tareas")
+                    or (vista == "todo" and grupo.get(x[0], "tareas") in ("tareas", "correos", "hecho"))]
+        if not visibles:
+            vacio = {"tareas": "No tienes tareas pendientes.", "correos": "No tienes correos por atender. ¡Bandeja al día!",
+                     "opcionales": "No hay correos en copia ni comunicados sin leer.", "ocultos": "No hay correos ocultos.",
+                     "hecho": "Todavía no completaste nada hoy."}.get(vista, "Nada por aquí.")
+            visibles = [(self.seg_hoy.textos.get(vista, ""), [{"tipo": "nota", "titulo": vacio}], "")]
+        self.lista_hoy.poner(visibles)
+        self.seg_hoy.poner_cuentas({"todo": len(pend) + len(avisos) + len(seg) + len(correos),
+                                    "tareas": len(pend) + len(avisos) + len(seg), "correos": len(correos),
+                                    "opcionales": cuenta.get("opcionales", 0), "ocultos": len(exo),
+                                    "hecho": cuenta.get("hecho", 0)})
         n_pend = len(pend) + len(correos)
         if self._claves and "hoy" in self._claves:
             self.lateral.poner_insignia(self._claves.index("hoy"), str(n_pend) if n_pend else "")
         if "correos" in self._claves:
             self.lateral.poner_insignia(self._claves.index("correos"), str(len(correos)) if correos else "")
+
+    def _cambiar_vista_hoy(self, _clave: str):
+        self.refrescar_hoy()
+        from .modernos import entrar
+        entrar(self.lista_hoy, 6, 160)
 
     def _marcado_hoy(self, d: dict, hecho: bool, punto):
         if d["tipo"] == "aviso":

@@ -221,6 +221,7 @@ Necesita la carpeta compartida.
   cuentas; en **Mis direcciones** agregas alias. En Outlook también se reconoce tu nombre.
 - **Correo para después**: en Correos → **Para después**, o clic derecho en Hoy (en 1 hora, esta
   tarde, mañana 9:00, el lunes). El correo se esconde y vuelve a esa hora con un aviso.
+- **Pestañas en Hoy**: Todo · Tareas · Correos · Opcionales · Ocultos · Hecho hoy, con contador.
 - **Clic derecho en Hoy**: abrir, para después, responder con plantilla, posponer, pasar a mañana…
 - **Jornada** en Configuración: entrada, salida, almuerzo y si quieres el plan y el cierre del día.
 - **Sonidos** (apagados por defecto): Configuración → Avatar → Sonidos, con volumen y «Probar».
