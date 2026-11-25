@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QCoreApplication  # noqa: E402
 
 from enaap.config import Config  # noqa: E402
-from enaap.models import Correo, Recordatorio  # noqa: E402
+from enaap.models import Correo  # noqa: E402
 from enaap.storage import AlmacenLocal  # noqa: E402
 
 _app = QCoreApplication.instance() or QCoreApplication([])
