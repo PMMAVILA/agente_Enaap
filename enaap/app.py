@@ -115,8 +115,8 @@ class App:
         self._cargar_modulos_disfraz()
         self.t_tema = QTimer(timeout=self._aplicar_tema, interval=10 * 60_000)   # cambia a medianoche, de noche…
         self.t_tema.start()
-        self.t_reporte = QTimer(timeout=lambda: (self._ofrecer_reporte(), self._ofrecer_plan()),
-                                interval=15 * 60_000)
+        self.t_reporte = QTimer(timeout=lambda: (self._ofrecer_reporte(), self._ofrecer_plan(), self._ofrecer_cierre()),
+                                interval=10 * 60_000)
         QTimer.singleShot(45_000, self._ofrecer_plan)
         self.t_reporte.start()
         self.t_charla = QTimer(timeout=self._charla, interval=15 * 60_000)
@@ -186,6 +186,7 @@ class App:
         n.aviso_recibido.connect(self._aviso_recibido)
         n.correos_cambio.connect(self._correos_cambio)
         n.reto_ganado.connect(self._reto_ganado)
+        n.correo_volvio.connect(self._correo_volvio)
         n.ofrecer_acta.connect(self._ofrecer_acta)
         ov.interaccion.connect(self._interaccion)
         ov.globo.accion.connect(self._accion_globo)
@@ -390,6 +391,48 @@ class App:
         from .ui.notas_plantillas import DialogoPlantillasRespuesta
         DialogoPlantillasRespuesta(self.n, parent).exec()
 
+    def _ofrecer_cierre(self, forzar: bool = False):
+        ahora = datetime.now()
+        hoy = ahora.date().isoformat()
+        try:
+            h, m = (int(x) for x in self.cfg.jornada_fin.split(":")[:2])
+        except ValueError:
+            h, m = 17, 30
+        fin = ahora.replace(hour=h, minute=m, second=0, microsecond=0)
+        if not forzar and (not self.cfg.cierre_activo or self.cfg.cierre_ultimo == hoy or ahora.weekday() >= 5
+                           or self.n.foco or self.cfg.ausencia_estado == "activa"
+                           or not (fin - timedelta(minutes=10) <= ahora <= fin + timedelta(minutes=90))):
+            return
+        self.cfg.cierre_ultimo = hoy
+        self.cfg.guardar()
+        r = self.n.resumen_cierre()
+        pend = r["pendientes"]
+        texto = (f"<b>🌙 Cierre del día</b><br>Hoy resolviste <b>{r['logros']}</b>"
+                 + (" — ¡meta cumplida! 🔥" if r["logros"] >= r["meta"] else f" (meta {r['meta']})"))
+        if r["foco_min"]:
+            texto += f" · {r['foco_min']} min concentrado"
+        if pend:
+            texto += f"<br>Quedan <b>{len(pend)}</b> para mañana" + (f", {r['vencidos']} vencido(s)" if r["vencidos"] else "") \
+                + ":" + "".join(f"<br>• {html.escape(x.titulo[:50])}" for x in pend[:3]) \
+                + (f"<br><small>… y {len(pend) - 3} más</small>" if len(pend) > 3 else "")
+        else:
+            texto += "<br>No te queda nada pendiente para hoy. ¡A descansar! 🎉"
+        if r["correos"]:
+            texto += f"<br><small>{r['correos']} correo(s) por atender</small>"
+        acciones = ([("cierre_manana", f"Pasarlos al {r['manana']:%d/%m}"), ("panel", "Ver"), ("cerrar", "Ok")]
+                    if pend else [("cerrar", "¡Hasta mañana!")])
+        if not pend:
+            self.overlay.celebrar()
+        self.overlay.decir(texto, 0, acciones)
+
+    def _correo_volvio(self, correos):
+        c = max(correos, key=lambda x: x.recibido)
+        self._correo_rapido = c
+        mas = f" <small>(y {len(correos) - 1} más)</small>" if len(correos) > 1 else ""
+        self._sonar("campana")
+        self.overlay.decir(f"<b>⏰ Volvió el correo que dejaste para después</b>{mas}<br>{html.escape(c.asunto[:90])}",
+                           0, [("q_abrir", "Abrir"), ("q_recibido", "Recibido, lo reviso hoy"), ("cerrar", "Ok")])
+
     def abrir_plan(self, parent=None):
         from .ui.plan_ausencia import DialogoPlan
         DialogoPlan(self.n, parent).exec()
@@ -492,6 +535,10 @@ class App:
                       f"Concentrarme {self.cfg.foco_minutos} min")
 
     def _accion_globo(self, clave):
+        if clave == "cierre_manana":
+            n = self.n.pasar_a_manana()
+            self.overlay.decir(f"Listo: pasé {n} pendiente(s) a mañana desde las {self.cfg.jornada_inicio}. ¡Descansa! 🌙", 5)
+            return
         if clave == "premio_poner":
             self.poner_tema("campeon")
             return

@@ -241,6 +241,31 @@ class FormAjustes(QWidget):
             lay.addWidget(g)
 
         if not asistente:
+            from PySide6.QtCore import QTime
+            from PySide6.QtWidgets import QTimeEdit
+            g = QGroupBox("Jornada (Plan del día y cierre)")
+            f = QFormLayout(g)
+
+            def hora(txt, defecto):
+                t = QTimeEdit(QTime.fromString(txt or defecto, "HH:mm"))
+                t.setDisplayFormat("HH:mm")
+                return t
+            self.t_ini = hora(cfg.jornada_inicio, "08:30")
+            self.t_fin = hora(cfg.jornada_fin, "17:30")
+            self.t_alm = hora(cfg.almuerzo, "13:00")
+            self.s_alm = QSpinBox(minimum=0, maximum=120, singleStep=15, value=cfg.almuerzo_min, suffix=" min")
+            self.s_alm.setSpecialValueText("sin almuerzo")
+            f.addRow("Entrada / salida:", _fila(self.t_ini, QLabel("a"), self.t_fin, "stretch"))
+            f.addRow("Almuerzo:", _fila(self.t_alm, self.s_alm, "stretch"))
+            self.k_plan = QCheckBox("Al empezar la jornada, proponerme el plan del día")
+            self.k_plan.setChecked(cfg.plan_matutino)
+            self.k_cierre = QCheckBox("Al terminar la jornada, mostrarme el cierre del día")
+            self.k_cierre.setChecked(cfg.cierre_activo)
+            f.addRow("", self.k_plan)
+            f.addRow("", self.k_cierre)
+            lay.addWidget(g)
+
+        if not asistente:
             g = QGroupBox("Racha de pendientes 🔥")
             f = QFormLayout(g)
             self.s_meta = QSpinBox(minimum=1, maximum=50, value=cfg.meta_diaria, suffix=" por día")
@@ -580,6 +605,14 @@ class FormAjustes(QWidget):
             c.meta_diaria = self.s_meta.value()
             c.racha_fines_libres = self.k_fines.isChecked()
             c.foco_minutos = self.s_foco.value()
+            c.jornada_inicio = self.t_ini.time().toString("HH:mm")
+            c.jornada_fin = self.t_fin.time().toString("HH:mm")
+            if c.jornada_fin <= c.jornada_inicio:                  # salida antes que entrada: se ignora
+                c.jornada_fin = "17:30" if c.jornada_inicio < "17:30" else "23:59"
+            c.almuerzo = self.t_alm.time().toString("HH:mm")
+            c.almuerzo_min = self.s_alm.value()
+            c.plan_matutino = self.k_plan.isChecked()
+            c.cierre_activo = self.k_cierre.isChecked()
             c.tam_avatar = self.s_tam.value()
             c.sonidos = self.k_sonidos.isChecked()
             c.sonido_volumen = self.s_volumen.value()

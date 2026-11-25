@@ -165,6 +165,7 @@ class ListaHoy(QListWidget):
     """Emite `marcado(datos, hecho)` cuando se marca/desmarca; la animacion corre antes."""
     marcado = Signal(dict, bool, object)        # datos, hecho, punto (para el "+1")
     abrir = Signal(dict)
+    menu = Signal(dict, object)                 # clic derecho: datos, posicion global
 
     def __init__(self):
         super().__init__()
@@ -178,6 +179,14 @@ class ListaHoy(QListWidget):
                            "QListWidget::item:hover, QListWidget::item:selected { background: transparent; }")
         self._anim: dict[str, float] = {}
         self.itemDoubleClicked.connect(lambda it: self.abrir.emit(it.data(ROL) or {}))
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._menu)
+
+    def _menu(self, pos):
+        it = self.itemAt(pos)
+        d = it.data(ROL) if it else None
+        if d and d.get("tipo") in ("rec", "correo", "seguimiento", "aviso") and not d.get("completado"):
+            self.menu.emit(d, self.viewport().mapToGlobal(pos))
 
     def poner(self, secciones: list[tuple[str, list[dict], str]]):
         """secciones: (titulo, filas, texto_derecha)."""

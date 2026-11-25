@@ -418,6 +418,7 @@ class Panel(QWidget):
         self.lista_hoy = ListaHoy()
         self.lista_hoy.marcado.connect(self._marcado_hoy)
         self.lista_hoy.abrir.connect(self._abrir_item_hoy)
+        self.lista_hoy.menu.connect(self._menu_item_hoy)
         v.addWidget(self.lista_hoy, 1)
         return w
 
@@ -764,6 +765,78 @@ class Panel(QWidget):
     def _correo(self, cid) -> Correo | None:
         return next((c for c in self.n.correos if c.id == cid), None)
 
+    @staticmethod
+    def opciones_despues() -> list[tuple[str, datetime]]:
+        """«Para después»: en 1 hora, esta tarde, mañana 9:00, el lunes 9:00."""
+        ahora = datetime.now().replace(second=0, microsecond=0)
+        manana = ahora.date() + timedelta(days=1)
+        while manana.weekday() >= 5:
+            manana += timedelta(days=1)
+        lunes = ahora.date() + timedelta(days=(7 - ahora.weekday()) % 7 or 7)
+        out = [("En 1 hora", ahora + timedelta(hours=1))]
+        if ahora.hour < 15:
+            out.append(("Esta tarde (15:00)", ahora.replace(hour=15, minute=0)))
+        out.append((f"Mañana 9:00 ({manana:%d/%m})", datetime.combine(manana, datetime.min.time()).replace(hour=9)))
+        if ahora.weekday() in (3, 4):
+            out.append(("El lunes 9:00", datetime.combine(lunes, datetime.min.time()).replace(hour=9)))
+        return out
+
+    def _menu_despues(self, menu: QMenu, c: Correo):
+        sub = menu.addMenu(icono_svg("recordatorio"), "Para después")
+        for texto, cuando in self.opciones_despues():
+            sub.addAction(texto, lambda c=c, cuando=cuando: (self.n.para_despues(c, cuando),
+                                                             self.aviso.mostrar(f"Vuelve {cuando:%d/%m %H:%M}",
+                                                                                lambda: self._volver_ya(c))))
+
+    def _volver_ya(self, c: Correo):
+        self.n.pospuestos.quitar(c.id)
+        self.n._pendientes_cache = None
+        self.n.correos_cambio.emit()
+        self.n.datos_cambio.emit()
+
+    def _menu_item_hoy(self, d: dict, pos):
+        m = QMenu(self)
+        if d["tipo"] == "correo":
+            c = self._correo(d["id"])
+            if not c:
+                return
+            m.addAction(icono_svg("abrir"), "Abrir", lambda: self.n.abrir_correo(c))
+            self._menu_despues(m, c)
+            sub = m.addMenu(icono_svg("correo"), "Responder con…")
+            for p in self.n.plantillas_respuesta().items:
+                sub.addAction(p["nombre"], lambda n=p["nombre"]: self.n.responder_plantilla(c, n))
+            m.addAction(icono_svg("check"), "Marcar atendido", lambda: self.n.atender_correo(c, True))
+        elif d["tipo"] == "rec":
+            r = self._rec(d["id"])
+            if not r:
+                return
+            m.addAction(icono_svg("hoy"), "Detalle y pasos", lambda: self.abrir_detalle(r))
+            m.addAction(icono_svg("recordatorio"), "Posponer 1 hora", lambda: self.n.posponer(r, 60))
+            m.addAction(icono_svg("agenda"), "Pasar a mañana", lambda: self._rec_a_manana(r))
+            m.addAction(icono_svg("check"), "Marcar hecho", lambda: self.n.completar(r, True))
+        elif d["tipo"] == "seguimiento":
+            m.addAction(icono_svg("enviado"), "Insistir", lambda: self.n.insistir(d["id"]))
+            m.addAction(icono_svg("recordatorio"), "Recordármelo en 2 días", lambda: self.n.posponer_seguimiento(d["id"], 2))
+            m.addAction(icono_svg("check"), "Ya respondieron", lambda: self.n.descartar_seguimiento(d["id"]))
+        elif d["tipo"] == "aviso":
+            m.addAction(icono_svg("check"), "Entendido", lambda: self.n.confirmar_aviso(d["id"]))
+        m.exec(pos)
+
+    def _rec_a_manana(self, r: Recordatorio):
+        cuando = self.opciones_despues()[-1][1] if datetime.now().weekday() in (3, 4) else \
+            next(c for t, c in self.opciones_despues() if t.startswith("Mañana"))
+        try:
+            h, mi = (int(x) for x in self.n.cfg.jornada_inicio.split(":")[:2])
+            cuando = cuando.replace(hour=h, minute=mi)
+        except ValueError:
+            pass
+        r.fecha = cuando.isoformat()
+        r.notificado = False
+        r.pospuesto_hasta = None
+        self.n.guardar(r)
+        self.n._cambio()
+        self.aviso.mostrar(f"«{r.titulo[:40]}» pasó al {cuando:%d/%m %H:%M}")
+
     def _abrir_item_hoy(self, d: dict):
         if d.get("tipo") == "aviso":
             a = next((x for x in self.n.avisos_pendientes if x["id"] == d["id"]), None)
@@ -832,6 +905,11 @@ class Panel(QWidget):
         b_rec = _boton_ic("Recordármelo", "recordatorio", False)
         b_ok = _boton_ic("Atendido", "check")
         b_abrir = _boton_ic("Abrir", "abrir")
+        b_despues = _boton_ic("Para después", "recordatorio")
+        b_despues.setToolTip("Esconde el correo y lo vuelve a mostrar a la hora que elijas")
+        self._menu_desp = QMenu(b_despues)
+        self._menu_desp.aboutToShow.connect(self._llenar_menu_despues)
+        b_despues.setMenu(self._menu_desp)
         b_plant = _boton_ic("Responder con…", "correo")
         b_plant.setToolTip("Abre una respuesta ya escrita con una plantilla y marca el correo como atendido")
         self._menu_plant = QMenu(b_plant)
@@ -848,9 +926,18 @@ class Panel(QWidget):
         b_ok.clicked.connect(lambda: self._correo_sel() and self.n.atender_correo(self._correo_sel()))
         b_abrir.clicked.connect(lambda: self._correo_sel() and self.n.abrir_correo(self._correo_sel()))
         self.l_correo_est = QLabel(objectName="sub", wordWrap=True)
-        v.addWidget(_fila(b_act, b_rec, b_ok, b_abrir, b_plant, "stretch", b_excel, b_diag))
+        v.addWidget(_fila(b_act, b_ok, b_abrir, b_despues, b_plant, b_rec, "stretch", b_excel, b_diag))
         v.addWidget(self.l_correo_est)
         return w
+
+    def _llenar_menu_despues(self):
+        self._menu_desp.clear()
+        c = self._correo_sel()
+        if c is None:
+            self._menu_desp.addAction("Elige un correo de la lista").setEnabled(False)
+            return
+        for texto, cuando in self.opciones_despues():
+            self._menu_desp.addAction(texto, lambda c=c, cuando=cuando: self.n.para_despues(c, cuando))
 
     def _llenar_menu_plantillas(self):
         self._menu_plant.clear()

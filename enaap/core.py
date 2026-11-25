@@ -49,6 +49,43 @@ class _Persistente:
         self.ruta.write_text(json.dumps(sorted(self.datos)), encoding="utf-8")
 
 
+class _Pospuestos:
+    """Correos dejados «para después»: {id: "AAAA-MM-DDTHH:MM"} (vuelven a esa hora)."""
+
+    def __init__(self, nombre: str):
+        self.ruta = dir_datos() / nombre
+        try:
+            self.datos: dict[str, str] = dict(json.loads(self.ruta.read_text(encoding="utf-8")))
+        except Exception:
+            self.datos = {}
+        self.version = 0
+
+    def _guardar(self):
+        self.version += 1
+        limite = (datetime.now() - timedelta(days=30)).isoformat()
+        self.datos = {k: v for k, v in self.datos.items() if v > limite}
+        try:
+            self.ruta.write_text(json.dumps(self.datos), encoding="utf-8")
+        except OSError:
+            pass
+
+    def poner(self, k: str, hasta: datetime):
+        self.datos[k] = hasta.isoformat(timespec="minutes")
+        self._guardar()
+
+    def quitar(self, k: str):
+        if self.datos.pop(k, None) is not None:
+            self._guardar()
+
+    def ocultos(self, ahora: datetime) -> set:
+        ya = ahora.isoformat(timespec="minutes")
+        return {k for k, v in self.datos.items() if v > ya}
+
+    def vencidos(self, ahora: datetime) -> list[str]:
+        ya = ahora.isoformat(timespec="minutes")
+        return [k for k, v in self.datos.items() if v <= ya]
+
+
 class _Atendidos:
     """Correos atendidos con la FECHA en que se atendieron: {id: "AAAA-MM-DD"}.
     (Antes solo se guardaba el id, y «Completado hoy» mostraba los de dias anteriores.)
@@ -113,6 +150,8 @@ class Nucleo(QObject):
     aviso_recibido = Signal(dict)          # aviso del supervisor para mostrar en el globo
     reto_cambio = Signal(object)           # reto de la semana (dict) o None
     reto_ganado = Signal(dict)             # ganaste el reto: premio desbloqueado
+    correo_volvio = Signal(list)           # correos dejados «para despues» que volvieron
+    cierre_dia = Signal(dict)              # resumen al terminar la jornada
     avisos_cambio = Signal()               # avisos enviados / confirmaciones de lectura actualizadas
     ofrecer_acta = Signal(dict)            # reunion que termino: ¿anotamos el acta?
     error = Signal(str)
@@ -125,6 +164,7 @@ class Nucleo(QObject):
         self.lector = None
         self.correos: list[Correo] = []
         self.atendidos = _Atendidos("correos_atendidos.json")
+        self.pospuestos = _Pospuestos("correos_pospuestos.json")
         from .racha import Historial
         self.historial = Historial(meta=cfg.meta_diaria, fines_libres=cfg.racha_fines_libres)
         self._aviso_racha = ""
@@ -328,6 +368,8 @@ class Nucleo(QObject):
                 self.recalcular_animo()
                 return          # uno a la vez; el resto en el siguiente ciclo
         if self._avisar_evento_externo(ahora):
+            return
+        if self._revisar_pospuestos(ahora):
             return
         if self._preparar_proxima(ahora):
             return
@@ -790,6 +832,41 @@ class Nucleo(QObject):
         return armar(self.agenda.pendientes(), self.reuniones_proximas(dias=1, atras_horas=12, incluir_hechas=False),
                      correos, self.cfg)
 
+    # ------------------------------------------------------------------ cierre del dia
+    def resumen_cierre(self) -> dict:
+        hoy = date.today()
+        mañana = hoy + timedelta(days=1)
+        while mañana.weekday() >= 5:
+            mañana += timedelta(days=1)
+        pend = [r for r in self.agenda.pendientes() if not r.es_reunion and (not r.dt or r.dt.date() <= hoy)]
+        correos = self.correos_pendientes() if self.cfg.puede("correo") else []
+        return {"logros": self.historial.logros(), "meta": self.historial.meta, "racha": self.historial.racha(),
+                "foco_min": self.minutos_foco_hoy(), "pendientes": pend, "correos": len(correos),
+                "vencidos": sum(1 for r in pend if r.vencido), "manana": mañana}
+
+    def pasar_a_manana(self) -> int:
+        """Reprograma para el siguiente dia habil (a la hora de inicio de la jornada, escalonadas)
+        los pendientes de hoy y los vencidos (no las reuniones ni los que se repiten)."""
+        r = self.resumen_cierre()
+        try:
+            h, m = (int(x) for x in self.cfg.jornada_inicio.split(":")[:2])
+        except ValueError:
+            h, m = 8, 30
+        base = datetime.combine(r["manana"], datetime.min.time()).replace(hour=h, minute=m)
+        n = 0
+        for rec in sorted(r["pendientes"], key=lambda x: ({"critica": 0, "alta": 1}.get(x.prioridad, 2),
+                                                          x.dt or datetime.max)):
+            if rec.repetir:
+                continue
+            rec.fecha = (base + timedelta(minutes=15 * min(n, 12))).isoformat()
+            rec.notificado = False
+            rec.pospuesto_hasta = None
+            rec.tocar("pasado a mañana", self.cfg.usuario)
+            self.guardar(rec)
+            n += 1
+        self._cambio()
+        return n
+
     def aplicar_plan(self, plan) -> int:
         """Pone aviso a la hora planificada a las tareas que no tenian hora. Devuelve cuantas."""
         propias = {r.id: r for r in self.agenda.mis_recordatorios()}
@@ -995,12 +1072,37 @@ class Nucleo(QObject):
 
     def correos_pendientes(self) -> list[Correo]:
         # memoizado: se llama muchas veces por segundo (animo, panel, avisos)
-        clave = (id(self.correos), len(self.correos), self.atendidos.version, id(self.cfg.asuntos))
+        ahora = datetime.now()
+        clave = (id(self.correos), len(self.correos), self.atendidos.version, id(self.cfg.asuntos),
+                 self.pospuestos.version, ahora.strftime("%Y%m%d%H%M"))
         if self._pendientes_cache and self._pendientes_cache[0] == clave:
             return self._pendientes_cache[1]
-        res = [c for c in self.correos if priority.es_pendiente(c, self.cfg.asuntos, self.atendidos.datos)]
+        ocultos = self.pospuestos.ocultos(ahora)
+        res = [c for c in self.correos if c.id not in ocultos
+               and priority.es_pendiente(c, self.cfg.asuntos, self.atendidos.datos)]
         self._pendientes_cache = (clave, res)
         return res
+
+    def para_despues(self, c: Correo, hasta: datetime) -> None:
+        """Esconde el correo hasta `hasta`; a esa hora vuelve como pendiente y Enaap avisa."""
+        self.pospuestos.poner(c.id, hasta)
+        self._pendientes_cache = None
+        self.correos_cambio.emit()
+        self.datos_cambio.emit()
+
+    def _revisar_pospuestos(self, ahora: datetime) -> bool:
+        ids = self.pospuestos.vencidos(ahora)
+        if not ids:
+            return False
+        for k in ids:
+            self.pospuestos.quitar(k)
+        volvieron = [c for c in self.correos if c.id in ids and c.id not in self.atendidos]
+        self._pendientes_cache = None
+        if volvieron:
+            self.correo_volvio.emit(volvieron)
+        self.correos_cambio.emit()
+        self.datos_cambio.emit()
+        return bool(volvieron)
 
     def atender_correo(self, c: Correo, atendido: bool = True) -> None:
         if (c.id in self.atendidos) != atendido:
