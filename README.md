@@ -209,6 +209,12 @@ Necesita la carpeta compartida.
 - **Cierre del día**: a la hora de salida, «Hoy resolviste 5, quedan 3 para mañana» con
   **Pasarlos al 26/11** (los reprograma al siguiente día hábil desde tu hora de entrada,
   escalonados y los críticos primero). También en Ctrl+K «Cierre del día».
+- **Para mí / en copia / exonerados** (Configuración → Correo): los correos dirigidos a ti son
+  pendientes; donde estás **en copia** (o llegan a un grupo) bajan de prioridad y van a Hoy →
+  **En copia (opcional)**, sin contar como pendientes. Con **No contar asuntos con** (cumpleaños,
+  comunicado…) y **No contar remitentes** (noreply, @boletines.com, una dirección) se exoneran.
+  En Correos → Mostrar: pendientes, en copia, exonerados o todos. Tus direcciones salen de tus
+  cuentas; en **Mis direcciones** agregas alias. En Outlook también se reconoce tu nombre.
 - **Correo para después**: en Correos → **Para después**, o clic derecho en Hoy (en 1 hora, esta
   tarde, mañana 9:00, el lunes). El correo se esconde y vuelve a esa hora con un aviso.
 - **Clic derecho en Hoy**: abrir, para después, responder con plantilla, posponer, pasar a mañana…

@@ -26,6 +26,13 @@ def _dt(v) -> datetime:
         return datetime.now()
 
 
+def _texto(it, prop: str) -> str:
+    try:
+        return str(getattr(it, prop) or "")
+    except Exception:
+        return ""
+
+
 def _conversacion(it) -> str:
     try:
         return str(it.ConversationID or "")
@@ -170,6 +177,8 @@ class LectorOutlook:
             convocatoria=conv,
             origen="outlook",
             hilo=_conversacion(it),
+            para=_texto(it, "To"),
+            cc=_texto(it, "CC"),
         )
 
     def enviados(self, dias: int = 14) -> list[Correo]:

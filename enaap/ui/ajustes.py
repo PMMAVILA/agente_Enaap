@@ -109,6 +109,22 @@ class FormAjustes(QWidget):
                                        "(no enviados, borradores, papelera, spam ni archivados)")
         self.k_subcarpetas.setChecked(cfg.todas_carpetas_correo)
         f.addRow("", self.k_subcarpetas)
+        # para mi / en copia / exonerados
+        self.e_mis = QLineEdit(", ".join(cfg.mis_correos), placeholderText="tu.correo@empresa.pe (además de tus cuentas)")
+        self.e_mis.setToolTip("Para saber si un correo es «para ti» o estás en copia. Las direcciones de tus cuentas "
+                              "se usan solas; agrega aquí alias u otras direcciones.")
+        f.addRow("Mis direcciones:", self.e_mis)
+        self.k_copia = QCheckBox("Los correos donde estoy en copia (o enviados a un grupo) no son pendientes: "
+                                 "van a «En copia (opcional)»")
+        self.k_copia.setChecked(cfg.copia_opcional)
+        f.addRow("", self.k_copia)
+        self.e_exo_pal = QLineEdit(", ".join(cfg.exonerar_palabras), placeholderText="cumpleaños, comunicado, boletín…")
+        self.e_exo_pal.setToolTip("Si el asunto tiene alguna de estas palabras, el correo no cuenta como pendiente")
+        self.e_exo_rem = QLineEdit(", ".join(cfg.exonerar_remitentes),
+                                   placeholderText="noreply, comunicaciones@empresa.pe, @boletines.com…")
+        self.e_exo_rem.setToolTip("Remitentes que no cuentan: una dirección, un dominio (@empresa.pe) o una parte (noreply)")
+        f.addRow("No contar asuntos con:", self.e_exo_pal)
+        f.addRow("No contar remitentes:", self.e_exo_rem)
         # seguimiento de enviados
         self.k_seg = QCheckBox("Avisarme si un correo que envié no tiene respuesta")
         self.k_seg.setChecked(cfg.seguimiento_activo)
@@ -589,6 +605,11 @@ class FormAjustes(QWidget):
         c.minutos_revision_correo = self.s_min.value()
         c.dias_correos = self.s_dias.value()
         c.todas_carpetas_correo = self.k_subcarpetas.isChecked()
+        lista = lambda txt: [x.strip() for x in txt.replace(";", ",").split(",") if x.strip()]   # noqa: E731
+        c.mis_correos = [x.lower() for x in lista(self.e_mis.text()) if "@" in x]
+        c.copia_opcional = self.k_copia.isChecked()
+        c.exonerar_palabras = lista(self.e_exo_pal.text())
+        c.exonerar_remitentes = [x.lower() for x in lista(self.e_exo_rem.text())]
         c.seguimiento_activo = self.k_seg.isChecked()
         c.seguimiento_dias = self.s_seg.value()
         c.seguimiento_modo = self.c_seg.currentData()

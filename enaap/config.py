@@ -138,6 +138,11 @@ class Config:
     cumpleanos: str = ""               # DD/MM, para el disfraz de cumpleaños
     dias_pago: list = field(default_factory=lambda: [15, 30])   # 30 = fin de mes
     modulos_inactivos: list = field(default_factory=list)      # modulos de disfraces que el usuario apago
+    mis_correos: list = field(default_factory=list)   # mis direcciones (ademas de las de las cuentas)
+    copia_opcional: bool = True        # los correos en copia no son pendientes: van a «En copia (opcional)»
+    exonerar_palabras: list = field(default_factory=lambda: ["cumpleaños", "comunicado", "boletín", "newsletter",
+                                                             "felicitaciones", "aniversario"])
+    exonerar_remitentes: list = field(default_factory=lambda: ["noreply", "no-reply", "no_responder"])
     seguimiento_activo: bool = True    # avisar si un correo enviado no tiene respuesta
     seguimiento_dias: int = 3          # dias habiles de espera antes de avisar
     seguimiento_modo: str = "vigilados"   # vigilados (asuntos vigilados) | todos

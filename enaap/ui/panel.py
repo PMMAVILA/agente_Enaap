@@ -579,6 +579,17 @@ class Panel(QWidget):
             if len(ordenados) > TOPE_CHECKLIST:
                 filas.append({"tipo": "nota", "titulo": f"… y {len(ordenados) - TOPE_CHECKLIST} más en la sección Correos"})
             secciones.append(("Correos por atender", filas, "doble clic abre el correo"))
+            opcionales = self._ordenar(self.n.correos_opcionales())
+            if opcionales:
+                filas_op = []
+                for c in opcionales[:30]:
+                    det = ("en copia" if c.rol == "copia" else "a un grupo") + (f" · {c.remitente}" if c.remitente else "")
+                    filas_op.append({"tipo": "correo", "id": c.id, "titulo": c.asunto, "detalle": det,
+                                     "prio": "baja" if c.prioridad in ("baja", "media") else c.prioridad,
+                                     "hecho": False, "hora": _hace(c.recibido)})
+                if len(opcionales) > 30:
+                    filas_op.append({"tipo": "nota", "titulo": f"… y {len(opcionales) - 30} más en Correos → «en copia»"})
+                secciones.append(("En copia (opcional)", filas_op, "no cuentan como pendientes"))
         seg = getattr(self.n, "seguimientos", [])
         if seg:
             filas = [{"tipo": "seguimiento", "id": x.id, "titulo": x.asunto, "prio": "espera", "hecho": False,
@@ -663,7 +674,9 @@ class Panel(QWidget):
     def _correos_visibles(self) -> list:
         """Lo que muestra la tabla (y lo que se exporta): Mostrar + filtro + orden."""
         from ..priority import normalizar
-        base = self.n.correos if self.n.cfg.ver_correos == "todos" else self.n.correos_pendientes()
+        ver = self.n.cfg.ver_correos
+        base = {"todos": lambda: self.n.correos, "copia": self.n.correos_opcionales,
+                "exonerados": self.n.correos_exonerados}.get(ver, self.n.correos_pendientes)()
         texto = normalizar(self.e_filtro.text().strip()) if hasattr(self, "e_filtro") else ""
         if texto:
             palabras = texto.split()
@@ -873,6 +886,8 @@ class Panel(QWidget):
         v = QVBoxLayout(w)
         self.c_ver = QComboBox()
         self.c_ver.addItem("Mostrar: solo pendientes", "pendientes")
+        self.c_ver.addItem("Mostrar: en copia (opcionales)", "copia")
+        self.c_ver.addItem("Mostrar: exonerados", "exonerados")
         self.c_ver.addItem("Mostrar: todos los correos", "todos")
         self.c_ver.setCurrentIndex(max(0, self.c_ver.findData(self.n.cfg.ver_correos)))
         self.c_ver.currentIndexChanged.connect(self._cambiar_ver)
@@ -1304,6 +1319,7 @@ class Panel(QWidget):
 
     def _ajustes_guardados(self, cfg):
         self.n.aplicar_config(cfg)
+        self.n.reclasificar_correos()
         self.ajustes_cambiados(cfg)
         QMessageBox.information(self, "Agente Enaap", "Configuración guardada.")
         self._construir_tabs()

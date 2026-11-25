@@ -481,6 +481,7 @@ def _analizar(crudo: bytes) -> Optional[Correo]:
         convocatoria=conv,
         origen="thunderbird",
         para=_cabecera_cruda(cab, b"To") or "",
+        cc=_cabecera_cruda(cab, b"Cc") or "",
         refs=" ".join(x for x in ((_cabecera_cruda(cab, b"In-Reply-To") or ""),
                                   (_cabecera_cruda(cab, b"References") or "")) if x)[:2000],
     )

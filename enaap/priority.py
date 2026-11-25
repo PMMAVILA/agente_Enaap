@@ -49,17 +49,91 @@ def evaluar_correo(c: Correo, asuntos: dict) -> Correo:
         motivos.append(f"{'sin leer' if not c.leido else 'sin atender'} hace {_horas(horas)}")
     if c.importante:
         motivos.append("marcado importante")
+    if c.rol in ("copia", "otro"):
+        puntaje *= 0.6
+        motivos.insert(0, "estás en copia" if c.rol == "copia" else "enviado a un grupo")
+    if c.exonerado:
+        puntaje = min(puntaje, 5)
+        motivos = [f"exonerado: {c.exonerado}"]
     c.puntaje = round(puntaje, 1)
     c.prioridad = nivel(puntaje)
     c.motivo = ", ".join(motivos)
     return c
 
 
-def es_pendiente(c: Correo, asuntos: dict, atendidos: set) -> bool:
-    if c.id in atendidos:
-        return False
+def _relevante(c: Correo, asuntos: dict) -> bool:
     peso, _ = peso_asunto(c.asunto, asuntos)
     return peso > 0 or (not c.leido and (c.importante or c.prioridad in ("critica", "alta")))
+
+
+def es_pendiente(c: Correo, asuntos: dict, atendidos: set, copia_opcional: bool = True) -> bool:
+    """Pendiente = dirigido a mi (o sin datos de destinatarios), relevante, no atendido ni exonerado."""
+    if c.id in atendidos or c.exonerado:
+        return False
+    if copia_opcional and c.rol in ("copia", "otro"):
+        return False
+    return _relevante(c, asuntos)
+
+
+def es_opcional(c: Correo, asuntos: dict, atendidos: set) -> bool:
+    """En copia (o por una lista/grupo): importante pero secundario."""
+    return c.id not in atendidos and not c.exonerado and c.rol in ("copia", "otro") and _relevante(c, asuntos)
+
+
+# ------------------------------------------------------------------ destinatarios y exoneraciones
+import re as _re
+
+_EMAIL = _re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _partes(destinatarios: str) -> list[str]:
+    """Outlook separa con «;» (y usa «Apellido, Nombre»); Thunderbird con «,» (nombres entre comillas)."""
+    texto = destinatarios or ""
+    if ";" in texto:
+        return [p.strip() for p in texto.split(";") if p.strip()]
+    if "@" not in texto:                       # Outlook con un solo destinatario: «Ávila Mendoza, Paola»
+        return [texto.strip()] if texto.strip() else []
+    return [p.strip() for p in _re.split(r',(?=(?:[^"]*"[^"]*")*[^"]*$)(?![^<]*>)', texto) if p.strip()]
+
+
+def _me_nombran(destinatarios: str, mis_dirs: set, mis_nombres: list) -> bool:
+    texto = (destinatarios or "").lower()
+    if any(d in texto for d in mis_dirs):
+        return True
+    for parte in _partes(destinatarios):
+        tokens = set(normalizar(_re.sub(r"<[^>]*>|[\"'(),]", " ", parte)).split())
+        if any(n and n <= tokens for n in mis_nombres):        # «Ávila, Paola» o «Paola Ávila»
+            return True
+    return False
+
+
+def clasificar(c: Correo, mis_dirs: set, mis_nombres: list, palabras: list, remitentes: list) -> Correo:
+    """Fija c.rol (para / copia / otro / "") y c.exonerado."""
+    if mis_dirs or mis_nombres:
+        if not (c.para or c.cc):
+            c.rol = ""
+        elif _me_nombran(c.para, mis_dirs, mis_nombres):
+            c.rol = "para"
+        elif _me_nombran(c.cc, mis_dirs, mis_nombres):
+            c.rol = "copia"
+        else:
+            c.rol = "otro"                                     # lista de distribucion, grupo o CCO
+    else:
+        c.rol = ""
+    c.exonerado = ""
+    asunto = normalizar(c.asunto)
+    for p in palabras or []:
+        if normalizar(p).strip() and normalizar(p).strip() in asunto:
+            c.exonerado = f"asunto «{p.strip()}»"
+            break
+    if not c.exonerado:
+        rem = (c.remitente or "").lower()
+        for r in remitentes or []:
+            r = r.strip().lower()
+            if r and r in rem:
+                c.exonerado = f"remitente «{r}»"
+                break
+    return c
 
 
 def ordenar_correos(correos: list[Correo]) -> list[Correo]:

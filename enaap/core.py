@@ -1049,7 +1049,48 @@ class Nucleo(QObject):
     def minutos_foco_hoy(self) -> int:
         return int(self.historial._dia().get("foco_min", 0))
 
+    def mis_direcciones(self) -> set:
+        """Mis correos: los escritos en Configuración + los de las cuentas elegidas."""
+        out = {d.strip().lower() for d in self.cfg.mis_correos if "@" in d}
+        for c in self.cfg.cuentas_correo:
+            for k in ("nombre", "id"):
+                for d in priority._EMAIL.findall(str(c.get(k, ""))):
+                    out.add(d.lower())
+        return out
+
+    def mis_nombres(self) -> list:
+        """Mi nombre en tokens (para «Ávila, Paola» o «Paola Ávila» en Para/CC de Outlook)."""
+        partes = priority.normalizar(self.cfg.nombre or "").split()
+        return [set(partes)] if len(partes) >= 2 else []
+
+    def _clasificar(self, correos) -> None:
+        dirs, nombres = self.mis_direcciones(), self.mis_nombres()
+        for c in correos:
+            priority.clasificar(c, dirs, nombres, self.cfg.exonerar_palabras, self.cfg.exonerar_remitentes)
+
+    def reclasificar_correos(self) -> None:
+        """Tras cambiar mis direcciones o las exoneraciones en Configuración."""
+        self._clasificar(self.correos)
+        for c in self.correos:
+            priority.evaluar_correo(c, self.cfg.asuntos)
+        self.correos = priority.ordenar_correos(self.correos)
+        self._pendientes_cache = None
+        self.correos_cambio.emit()
+        self.datos_cambio.emit()
+
+    def correos_opcionales(self) -> list[Correo]:
+        """En copia o enviados a un grupo: importantes pero secundarios (no cuentan como pendientes)."""
+        if not self.cfg.copia_opcional:
+            return []
+        ocultos = self.pospuestos.ocultos(datetime.now())
+        return [c for c in self.correos if c.id not in ocultos
+                and priority.es_opcional(c, self.cfg.asuntos, self.atendidos.datos)]
+
+    def correos_exonerados(self) -> list[Correo]:
+        return [c for c in self.correos if c.exonerado]
+
     def _publicar_correos(self, correos, primera: bool = False) -> None:
+        self._clasificar(correos)
         for c in correos:
             priority.evaluar_correo(c, self.cfg.asuntos)
         self.correos = priority.ordenar_correos(correos)
@@ -1074,12 +1115,12 @@ class Nucleo(QObject):
         # memoizado: se llama muchas veces por segundo (animo, panel, avisos)
         ahora = datetime.now()
         clave = (id(self.correos), len(self.correos), self.atendidos.version, id(self.cfg.asuntos),
-                 self.pospuestos.version, ahora.strftime("%Y%m%d%H%M"))
+                 self.pospuestos.version, ahora.strftime("%Y%m%d%H%M"), self.cfg.copia_opcional)
         if self._pendientes_cache and self._pendientes_cache[0] == clave:
             return self._pendientes_cache[1]
         ocultos = self.pospuestos.ocultos(ahora)
         res = [c for c in self.correos if c.id not in ocultos
-               and priority.es_pendiente(c, self.cfg.asuntos, self.atendidos.datos)]
+               and priority.es_pendiente(c, self.cfg.asuntos, self.atendidos.datos, self.cfg.copia_opcional)]
         self._pendientes_cache = (clave, res)
         return res
 

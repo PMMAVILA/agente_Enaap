@@ -137,6 +137,9 @@ class Correo:
     para: str = ""                           # destinatarios (para los enviados)
     refs: str = ""                           # Message-ID a los que responde (In-Reply-To + References)
     hilo: str = ""                           # conversacion de Outlook (ConversationID)
+    cc: str = ""                             # con copia
+    rol: str = ""                            # para (me nombran en Para) | copia | otro (lista/grupo) | "" sin datos
+    exonerado: str = ""                      # motivo si no cuenta (cumpleaños, comunicado, remitente…)
     # calculados por el motor de prioridad
     prioridad: str = "baja"
     puntaje: float = 0.0
