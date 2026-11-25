@@ -122,6 +122,10 @@ class App:
         self.t_reporte.start()
         self.t_charla = QTimer(timeout=self._charla, interval=15 * 60_000)
         self.t_charla.start()
+        self._alerta_bandeja = None
+        self.t_bandeja = QTimer(timeout=self._actualizar_bandeja, interval=30_000)   # punto de alerta en el icono
+        self.t_bandeja.start()
+        QTimer.singleShot(5_000, self._actualizar_bandeja)
         QTimer.singleShot(1200, self._saludo)
 
     # ------------------------------------------------------------------
@@ -173,6 +177,7 @@ class App:
         n.animo_cambio.connect(self._animo)
         n.resumen_listo.connect(self._resumen)
         n.asignados.connect(self._asignados)
+        n.comentados.connect(self._comentados)
         n.sugerir_google.connect(self._sugerir_google)
         n.racha_evento.connect(self._racha)
         n.google_url.connect(self._google_url)
@@ -693,6 +698,25 @@ class App:
                         for r in recs[:4])
         self.overlay.decir(f"<b>Te asignaron {len(recs)} tarea(s):</b>{lista}", 0,
                            [("panel", "Ver"), ("cerrar", "Ok")])
+
+    def _actualizar_bandeja(self):
+        from . import alerta_bandeja as AB
+        try:
+            equipo = self.n.equipo if self.n.cfg.permisos["ver_agenda_de"] else None
+            nivel, tip = AB.estado(self.n.recordatorios(), self.n.correos_pendientes(), equipo, self.n.agendas_equipo)
+        except Exception:              # nunca romper la app por la alerta
+            return
+        if nivel != self._alerta_bandeja:
+            self._alerta_bandeja = nivel
+            self.tray.setIcon(AB.icono_con_punto(self.icono, nivel))
+        self.tray.setToolTip(tip[:120])          # Windows corta el tooltip de la bandeja en ~128
+
+    def _comentados(self, items):
+        if self.n.foco:
+            return
+        lista = "".join(f"<br>• <b>{html.escape(c.get('por_nombre', ''))}</b> en «{html.escape(r.titulo[:40])}»: "
+                        f"{html.escape(c.get('texto', '')[:80])}" for r, c in items[:3])
+        self.overlay.decir(f"<b>Nuevo comentario en tus tareas:</b>{lista}", 0, [("panel", "Ver"), ("cerrar", "Ok")])
 
     def _error(self, msg):
         if msg != self._ultimo_error:

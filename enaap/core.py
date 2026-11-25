@@ -198,6 +198,7 @@ class Nucleo(QObject):
     correos_cambio = Signal()
     resumen_listo = Signal(object)         # dict de summary.resumir
     asignados = Signal(list)               # recordatorios que me reasignaron
+    comentados = Signal(list)              # [(rec, comentario)] que otros dejaron en mis tareas
     sugerir_google = Signal(list)          # convocatorias para agregar a Google con un clic
     google_conectado = Signal(bool, str)   # resultado de "Conectar con Google"
     google_url = Signal(str)               # pagina de permisos de Google para abrir
@@ -389,6 +390,28 @@ class Nucleo(QObject):
             self._repetir(rec)
         self._cambio()
 
+    def comentar(self, rec: Recordatorio, texto: str) -> Optional[dict]:
+        """Bitacora: agrega un comentario a una tarea (mia o de alguien de mi equipo)."""
+        texto = (texto or "").strip()
+        if not texto:
+            return None
+        c = {"fecha": datetime.now().isoformat(timespec="seconds"), "por": self.cfg.usuario,
+             "por_nombre": self.cfg.nombre_visible, "texto": texto[:2000]}
+        rec.bitacora = list(rec.bitacora or []) + [c]
+        if not rec.asignado_a or rec.asignado_a == self.cfg.usuario:
+            rec.tocar("comentario", self.cfg.usuario)
+            self.agenda.guardar_local(rec)
+            self._publicar(rec)
+            self._cambio()
+        else:                                               # tarea de otra persona: va a su agenda en red
+            def tarea():
+                if not self.agenda.red.disponible:
+                    raise OSError("Carpeta de red no disponible")
+                self.agenda.red.comentar(rec.asignado_a, rec.id, c)
+                self._refrescar_equipo()
+            self._en_fondo(tarea)
+        return c
+
     def _repetir(self, rec: Recordatorio) -> Optional[Recordatorio]:
         """Crea la siguiente ocurrencia de un recordatorio repetitivo (una sola vez por ocurrencia)."""
         from . import repetir
@@ -473,6 +496,10 @@ class Nucleo(QObject):
         self.red_ok = self.agenda.red.disponible
         if llegados:
             self.asignados.emit(llegados)
+        nuevos = getattr(self.agenda, "comentarios_nuevos", [])
+        if nuevos:
+            self.agenda.comentarios_nuevos = []
+            self.comentados.emit(nuevos)
         try:
             self._revisar_avisos()
         except OSError:
@@ -1141,7 +1168,8 @@ class Nucleo(QObject):
     def _clasificar(self, correos) -> None:
         dirs, nombres = self.mis_direcciones(), self.mis_nombres()
         for c in correos:
-            priority.clasificar(c, dirs, nombres, [], [], self.cfg.opcional_palabras, self.cfg.opcional_remitentes)
+            priority.clasificar(c, dirs, nombres, [], [], self.cfg.opcional_palabras, self.cfg.opcional_remitentes,
+                                self.cfg.remitentes_clave)
 
     def reclasificar_correos(self) -> None:
         """Tras cambiar mis direcciones o las exoneraciones en Configuración."""

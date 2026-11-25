@@ -49,7 +49,10 @@ def evaluar_correo(c: Correo, asuntos: dict) -> Correo:
         motivos.append(f"{'sin leer' if not c.leido else 'sin atender'} hace {_horas(horas)}")
     if c.importante:
         motivos.append("marcado importante")
-    if c.opcional_por:
+    if c.clave:
+        puntaje += 25
+        motivos.insert(0, f"remitente clave «{c.clave}»")
+    elif c.opcional_por:
         puntaje *= 0.5
         motivos.insert(0, f"opcional: {c.opcional_por}")
     elif c.rol in ("copia", "otro"):
@@ -73,7 +76,7 @@ def es_pendiente(c: Correo, asuntos: dict, atendidos: set, copia_opcional: bool 
     """Pendiente = dirigido a mi (o sin datos de destinatarios), relevante, no atendido ni exonerado."""
     if c.id in atendidos:
         return False
-    if c.compromiso:                                   # me comprometi: siempre es pendiente
+    if c.compromiso or c.clave:                        # me comprometi, o lo envia alguien clave
         return True
     if c.exonerado or c.opcional_por:
         return False
@@ -84,7 +87,7 @@ def es_pendiente(c: Correo, asuntos: dict, atendidos: set, copia_opcional: bool 
 
 def es_opcional(c: Correo, asuntos: dict, atendidos: set, copia_opcional: bool = True) -> bool:
     """En copia (o por una lista/grupo), o comunicados que no se quieren perder: secundarios."""
-    if c.id in atendidos or c.exonerado or c.compromiso:
+    if c.id in atendidos or c.exonerado or c.compromiso or c.clave:
         return False
     if c.opcional_por:
         return not c.leido or _relevante(c, asuntos)         # comunicados: mientras no los leas
@@ -131,9 +134,23 @@ def _coincide(c: Correo, palabras: list, remitentes: list) -> str:
     return ""
 
 
+def es_clave(remitente: str, claves: list) -> str:
+    """Remitente clave por direccion, dominio (@gerencia.pe) o nombre («Juan Pérez»)."""
+    rem = (remitente or "").lower()
+    rem_n = normalizar(remitente)
+    for k in claves or []:
+        k = k.strip()
+        if not k:
+            continue
+        if ("@" in k and k.lower() in rem) or ("@" not in k and normalizar(k) in rem_n):
+            return k
+    return ""
+
+
 def clasificar(c: Correo, mis_dirs: set, mis_nombres: list, palabras: list, remitentes: list,
-               opc_palabras: list | None = None, opc_remitentes: list | None = None) -> Correo:
-    """Fija c.rol (para / copia / otro / ""), c.exonerado y c.opcional_por."""
+               opc_palabras: list | None = None, opc_remitentes: list | None = None,
+               claves: list | None = None) -> Correo:
+    """Fija c.rol (para / copia / otro / ""), c.exonerado, c.opcional_por y c.clave."""
     if mis_dirs or mis_nombres:
         if not (c.para or c.cc):
             c.rol = ""
@@ -145,8 +162,9 @@ def clasificar(c: Correo, mis_dirs: set, mis_nombres: list, palabras: list, remi
             c.rol = "otro"                                     # lista de distribucion, grupo o CCO
     else:
         c.rol = ""
-    c.exonerado = _coincide(c, palabras, remitentes)
-    c.opcional_por = "" if c.exonerado else _coincide(c, opc_palabras, opc_remitentes)
+    c.clave = es_clave(c.remitente, claves)
+    c.exonerado = "" if c.clave else _coincide(c, palabras, remitentes)
+    c.opcional_por = "" if (c.exonerado or c.clave) else _coincide(c, opc_palabras, opc_remitentes)
     return c
 
 

@@ -125,6 +125,12 @@ class FormAjustes(QWidget):
         self.e_opc_rem = QLineEdit(", ".join(remitentes), placeholderText="noreply, comunicaciones@empresa.pe, @rrhh…")
         self.e_opc_rem.setToolTip("Remitentes que van a «Opcionales»: una dirección, un dominio (@empresa.pe) "
                                   "o una parte (noreply)")
+        self.e_clave = QLineEdit(", ".join(cfg.remitentes_clave), placeholderText="jefe@empresa.pe, @gerencia.pe, Juan Pérez")
+        self.e_clave.setToolTip("Sus correos suben de prioridad y siempre son pendientes, aunque estés en copia")
+        f.addRow("Remitentes clave:", self.e_clave)
+        self.k_hilos = QCheckBox("Agrupar los correos de una misma conversación (cuentan como un pendiente)")
+        self.k_hilos.setChecked(cfg.agrupar_hilos)
+        f.addRow("", self.k_hilos)
         f.addRow("Opcional (asuntos con):", self.e_opc_pal)
         f.addRow("Opcional (remitentes):", self.e_opc_rem)
         # seguimiento de enviados
@@ -612,6 +618,8 @@ class FormAjustes(QWidget):
         c.copia_opcional = self.k_copia.isChecked()
         c.exonerar_palabras, c.exonerar_remitentes = [], []
         c.opcional_palabras = lista(self.e_opc_pal.text())
+        c.remitentes_clave = lista(self.e_clave.text())
+        c.agrupar_hilos = self.k_hilos.isChecked()
         c.opcional_remitentes = [x.lower() for x in lista(self.e_opc_rem.text())]
         c.seguimiento_activo = self.k_seg.isChecked()
         c.seguimiento_dias = self.s_seg.value()

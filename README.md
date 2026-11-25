@@ -168,6 +168,22 @@ Enaap lo ofrece solo. Hojas: **Mi semana** (logros por día con gráfico, meta, 
 concentración), y para supervisor/ejecutivo **Equipo** (carga, vencidos, correos, sin respuesta),
 **Actas** (acuerdos y tareas cumplidas/pendientes) y **Avisos** (quién los leyó).
 
+## Bitácora de cada tarea
+
+En el detalle de una tarea (doble clic) hay dos pestañas: **Pasos** y **Bitácora**. En la bitácora
+anotas avances, acuerdos o bloqueos; cada comentario queda con fecha y autor. En *Hoy* se ve el
+último comentario bajo la tarea. El supervisor abre con doble clic una tarea en **Agenda del
+equipo** y comenta ahí: el comentario se escribe en la agenda de esa persona en la carpeta de red y
+a ella le aparece un globo «Nuevo comentario en tus tareas». Los comentarios nunca se pierden al
+sincronizar: se unen las dos versiones.
+
+## Alerta en el icono de la bandeja
+
+El icono de Enaap junto al reloj de Windows muestra un **punto rojo** si tienes tareas vencidas o
+críticas, o si alguien de tu equipo (supervisor/ejecutivo) tiene vencidos o carga alta, y un
+**punto ámbar** con correos críticos o carga media en el equipo. Al pasar el mouse, el tooltip dice
+quién y cuántos. Se actualiza cada 30 segundos.
+
 ## Plan del día
 
 Al empezar la jornada (o con **Plan del día** en Hoy, Nuevo o Ctrl+K) Enaap acomoda tus
@@ -373,6 +389,16 @@ recuerdan para las siguientes búsquedas.
 - Niveles: Crítica ≥ 45, Alta ≥ 28, Media ≥ 12.
 
 Los correos críticos o altos sin atender se recuerdan cada 30 minutos.
+
+**Remitentes clave.** En *Configuración → Correo → Remitentes clave* anotas direcciones, dominios
+(`@gerencia.pe`) o nombres («Rosa Quispe»). Sus correos suman +25 puntos, muestran el motivo
+«remitente clave» y **siempre** cuentan como pendientes, aunque solo estés en copia o el asunto
+parezca un comunicado.
+
+**Agrupar por conversación.** Con la opción marcada (viene así), en *Hoy* las respuestas de un
+mismo hilo (por `In-Reply-To`/`References`, la conversación de Outlook o el asunto sin «RE:» cuando
+hay respuestas) se muestran en **una sola fila** con «💬 N en la conversación». Al marcarla se
+atienden todos los correos del hilo, y los contadores cuentan conversaciones, no correos.
 
 ## Google Calendar (perfil Ejecutivo)
 

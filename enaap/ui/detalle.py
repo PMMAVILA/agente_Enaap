@@ -29,16 +29,17 @@ def _boton(texto, sec=True, ic=None):
 
 
 class DialogoDetalle(QDialog):
-    def __init__(self, nucleo, rec, cuando: str = "", parent=None):
+    def __init__(self, nucleo, rec, cuando: str = "", parent=None, ajena: bool = False):
         super().__init__(parent)
-        self.n, self.rec = nucleo, rec
+        self.n, self.rec, self.ajena = nucleo, rec, ajena
         self.setWindowTitle(rec.titulo)
         self.setStyleSheet(QSS)
         self.resize(560, 560)
         v = QVBoxLayout(self)
         v.addWidget(QLabel(f"<b style='font-size:17px'>{rec.titulo}</b><br><span style='color:#4A7560'>"
                            f"{cuando or 'sin hora'} · prioridad {NOMBRE_PRIORIDAD[rec.prioridad].lower()}"
-                           + (f" · creado por {rec.creado_por_nombre}" if rec.creado_por_nombre else "") + "</span>",
+                           + (f" · creado por {rec.creado_por_nombre}" if rec.creado_por_nombre else "")
+                           + (f" · de {rec.asignado_a_nombre or rec.asignado_a}" if ajena else "") + "</span>",
                            wordWrap=True))
         from PySide6.QtCore import QDate
         from PySide6.QtWidgets import QCheckBox, QDateEdit
@@ -63,18 +64,29 @@ class DialogoDetalle(QDialog):
         self.e_detalle = QPlainTextEdit(rec.detalle, placeholderText="Notas de la tarea…")
         self.e_detalle.setMaximumHeight(100)
         v.addWidget(self.e_detalle)
+        from PySide6.QtWidgets import QStackedWidget, QWidget
+        from .modernos import Segmentos
+        self.seg = Segmentos([("pasos", "Pasos", "#188A5C"), ("bitacora", "Bitácora", "#188A5C")])
+        self.pest = QStackedWidget()
+        self.seg.elegido.connect(lambda k: self.pest.setCurrentIndex(0 if k == "pasos" else 1))
+        fila_seg = QHBoxLayout()
+        fila_seg.addWidget(self.seg)
+        fila_seg.addStretch(1)
+        v.addLayout(fila_seg)
+        w_pasos = QWidget()
+        vp = QVBoxLayout(w_pasos)
+        vp.setContentsMargins(0, 6, 0, 0)
         cab = QHBoxLayout()
-        cab.addWidget(QLabel("<b>Pasos</b>"))
         self.barra = QProgressBar(textVisible=True)
         self.barra.setFixedHeight(18)
         self.barra.setStyleSheet("QProgressBar { background: #EDF3EE; border: none; border-radius: 9px; color: #16301F;"
                                  " font-size: 11px; font-weight: 600; text-align: center; }"
                                  "QProgressBar::chunk { background: #188A5C; border-radius: 9px; }")
         cab.addWidget(self.barra, 1)
-        v.addLayout(cab)
+        vp.addLayout(cab)
         self.lista = QListWidget()
         self.lista.itemChanged.connect(self._cambio)
-        v.addWidget(self.lista, 1)
+        vp.addWidget(self.lista, 1)
         fila = QHBoxLayout()
         self.e_paso = QLineEdit(placeholderText="Nuevo paso y Enter (p. ej. «Pedir datos a contabilidad»)")
         self.e_paso.returnPressed.connect(self._agregar)
@@ -82,7 +94,27 @@ class DialogoDetalle(QDialog):
         b_quitar.clicked.connect(self._quitar)
         fila.addWidget(self.e_paso, 1)
         fila.addWidget(b_quitar)
-        v.addLayout(fila)
+        vp.addLayout(fila)
+        self.pest.addWidget(w_pasos)
+        # bitacora: comentarios con fecha y autor (tuyos y de tu equipo)
+        w_bit = QWidget()
+        vb = QVBoxLayout(w_bit)
+        vb.setContentsMargins(0, 6, 0, 0)
+        self.l_bit = QListWidget()
+        self.l_bit.setWordWrap(True)
+        self.l_bit.setSelectionMode(QListWidget.NoSelection)
+        vb.addWidget(self.l_bit, 1)
+        fb = QHBoxLayout()
+        self.e_com = QLineEdit(placeholderText="Escribe un avance o comentario y Enter (p. ej. «Ya pedí la firma»)")
+        self.e_com.returnPressed.connect(self._comentar)
+        b_com = _boton("Comentar", False, "check")
+        b_com.clicked.connect(self._comentar)
+        fb.addWidget(self.e_com, 1)
+        fb.addWidget(b_com)
+        vb.addLayout(fb)
+        self.pest.addWidget(w_bit)
+        v.addWidget(self.pest, 1)
+        self._llenar_bitacora()
         abajo = QHBoxLayout()
         self.b_hecho = _boton("Marcar tarea como hecha" if rec.pendiente else "Reabrir tarea", True, "check")
         self.b_hecho.clicked.connect(self._alternar_hecho)
@@ -97,6 +129,42 @@ class DialogoDetalle(QDialog):
             self._item(p["texto"], p.get("hecho", False))
         self._llenando = False
         self._barra()
+        if ajena:                                   # tarea de otra persona: solo se comenta
+            self.e_detalle.setReadOnly(True)
+            for w in (self.k_comp, self.e_comp, self.e_paso, b_quitar, self.b_hecho, b_guardar):
+                w.setVisible(False)
+            self.lista.setEnabled(False)
+            self.seg.elegir("bitacora")
+            self.e_com.setFocus()
+
+    def _llenar_bitacora(self):
+        from datetime import datetime
+        self.l_bit.clear()
+        for c in reversed(self.rec.bitacora or []):
+            try:
+                f = datetime.fromisoformat(c["fecha"]).strftime("%d/%m %H:%M")
+            except (KeyError, ValueError):
+                f = ""
+            quien = "Tú" if c.get("por") == self.n.cfg.usuario else (c.get("por_nombre") or c.get("por") or "")
+            it = QListWidgetItem(f"{f} · {quien}\n{c.get('texto', '')}")
+            self.l_bit.addItem(it)
+        if not self.rec.bitacora:
+            it = QListWidgetItem("Sin comentarios todavía. Anota avances, acuerdos o bloqueos: quedan con fecha y autor.")
+            it.setFlags(Qt.NoItemFlags)
+            self.l_bit.addItem(it)
+        n = len(self.rec.bitacora or [])
+        self.seg.poner_cuentas({"pasos": len(self.rec.pasos) or None, "bitacora": n or None})
+
+    def _comentar(self):
+        t = self.e_com.text().strip()
+        if not t:
+            return
+        if not self.ajena:                      # no perder lo editado en pasos/notas
+            self.rec.pasos = self._pasos()
+            self.rec.detalle = self.e_detalle.toPlainText().strip()
+        self.n.comentar(self.rec, t)
+        self.e_com.clear()
+        self._llenar_bitacora()
 
     def _item(self, texto, hecho=False):
         it = QListWidgetItem(texto)

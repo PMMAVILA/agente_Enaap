@@ -526,6 +526,10 @@ class Panel(QWidget):
         if r.repetir:
             from ..repetir import describir
             extra.append(f"↻ {describir(r.repetir)}")
+        if r.bitacora:                                   # ultimo comentario de la bitacora
+            u = r.bitacora[-1]
+            quien = "tú" if u.get("por") == self.n.cfg.usuario else (u.get("por_nombre") or "").split(" ")[0]
+            extra.append(f"💬 {quien}: {u.get('texto', '')[:60]}")
         if r.detalle and not extra:
             extra.append(r.detalle.splitlines()[0][:80])
         from ..compromiso import texto as comp_txt
@@ -573,6 +577,7 @@ class Panel(QWidget):
         self.mos_correos.poner(str(len(correos)))
 
         secciones = []
+        n_corr = len(correos)
         avisos = getattr(self.n, "avisos_pendientes", [])
         if avisos:
             secciones.append(("Avisos del equipo", [
@@ -584,9 +589,21 @@ class Panel(QWidget):
         if self.n.cfg.puede("correo"):
             varias = self._varias_cuentas()          # una sola vez (antes: por cada correo)
             ordenados = self._ordenar(correos)
+            self._hilos_hoy = {}
+            if self.n.cfg.agrupar_hilos:                       # una fila por conversacion
+                from ..hilos import agrupar
+                grupos = agrupar(ordenados)
+                for g in grupos:
+                    self._hilos_hoy[g[0].id] = g
+                ordenados = [g[0] for g in grupos]
+            n_corr = len(ordenados)
+            self.mos_correos.poner(str(n_corr))
             filas = []
             for c in ordenados[:TOPE_CHECKLIST]:
                 det = f"{c.remitente} · {c.motivo}" if c.remitente else c.motivo
+                n_hilo = len(self._hilos_hoy.get(c.id, [c]))
+                if n_hilo > 1:
+                    det = f"💬 {n_hilo} en la conversación · " + det
                 if c.cuenta and varias:
                     det += f" · {c.cuenta}"
                 from ..compromiso import texto as comp_txt, vencido as comp_venc
@@ -598,6 +615,12 @@ class Panel(QWidget):
                 filas.append({"tipo": "nota", "titulo": f"… y {len(ordenados) - TOPE_CHECKLIST} más en la sección Correos"})
             secciones.append(("Correos por atender", filas, "doble clic abre el correo"))
             opcionales = self._ordenar(self.n.correos_opcionales())
+            if opcionales and self.n.cfg.agrupar_hilos:
+                from ..hilos import agrupar
+                grupos_op = agrupar(opcionales)
+                for g in grupos_op:
+                    self._hilos_hoy[g[0].id] = g
+                opcionales = [g[0] for g in grupos_op]
             if opcionales:
                 filas_op = []
                 for c in opcionales[:30]:
@@ -640,15 +663,16 @@ class Panel(QWidget):
                      "hecho": "Todavía no completaste nada hoy."}.get(vista, "Nada por aquí.")
             visibles = [(self.seg_hoy.textos.get(vista, ""), [{"tipo": "nota", "titulo": vacio}], "")]
         self.lista_hoy.poner(visibles)
-        self.seg_hoy.poner_cuentas({"todo": len(pend) + len(avisos) + len(seg) + len(correos),
-                                    "tareas": len(pend) + len(avisos) + len(seg), "correos": len(correos),
+        self.seg_hoy.poner_cuentas({"todo": len(pend) + len(avisos) + len(seg) + n_corr,
+                                    "tareas": len(pend) + len(avisos) + len(seg),
+                                    "correos": n_corr,
                                     "opcionales": cuenta.get("opcionales", 0),
                                     "hecho": cuenta.get("hecho", 0)})
-        n_pend = len(pend) + len(correos)
+        n_pend = len(pend) + n_corr
         if self._claves and "hoy" in self._claves:
             self.lateral.poner_insignia(self._claves.index("hoy"), str(n_pend) if n_pend else "")
         if "correos" in self._claves:
-            self.lateral.poner_insignia(self._claves.index("correos"), str(len(correos)) if correos else "")
+            self.lateral.poner_insignia(self._claves.index("correos"), str(n_corr) if n_corr else "")
 
     def _cambiar_vista_hoy(self, _clave: str):
         self.refrescar_hoy()
@@ -665,6 +689,12 @@ class Panel(QWidget):
             self.n.descartar_seguimiento(d["id"], hecho)
             if hecho:
                 self.aviso.mostrar("Listo, ya no lo sigo", lambda: self.n.descartar_seguimiento(d["id"], False))
+            return
+        hilo = getattr(self, "_hilos_hoy", {}).get(d["id"], []) if d["tipo"] == "correo" else []
+        if len(hilo) > 1:                                     # la conversacion entera
+            n = self.n.atender_correos(hilo, hecho)
+            if hecho:
+                self.aviso.mostrar(f"Conversación atendida ({n} correos)", lambda: self.n.atender_correos(hilo, False))
             return
         objeto = self._rec(d["id"]) if d["tipo"] == "rec" else self._correo(d["id"])
         if objeto is None:
@@ -1346,6 +1376,8 @@ class Panel(QWidget):
         self.t_equipo.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.t_equipo.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.t_equipo.verticalHeader().hide()
+        self.t_equipo.setToolTip("Doble clic: ver detalle y comentar en su bitácora")
+        self.t_equipo.cellDoubleClicked.connect(lambda f, _c: self._detalle_equipo(f))
         dv.addWidget(self.t_equipo)
         b_re = _boton_ic("Reasignar a…", "abrir", False)
         b_nuevo = _boton_ic("Nueva tarea para este usuario", "mas")
@@ -1421,12 +1453,27 @@ class Panel(QWidget):
         self._recs_equipo = recs
         self.t_equipo.setRowCount(len(recs))
         for i, r in enumerate(recs):
-            for j, val in enumerate([r.titulo, _fecha_txt(r) or "—", NOMBRE_PRIORIDAD[r.prioridad],
-                                     "vencido" if r.vencido else r.estado, r.creado_por_nombre]):
+            n_com = len(r.bitacora or [])
+            for j, val in enumerate([r.titulo + (f"  💬{n_com}" if n_com else ""), _fecha_txt(r) or "—",
+                                     NOMBRE_PRIORIDAD[r.prioridad], "vencido" if r.vencido else r.estado,
+                                     r.creado_por_nombre]):
                 it = QTableWidgetItem(val)
+                if n_com and j == 0:
+                    u_c = r.bitacora[-1]
+                    it.setToolTip(f"Último comentario ({u_c.get('por_nombre', '')}): {u_c.get('texto', '')}")
                 if j == 2:
                     it.setForeground(QColor(COLOR_PRIORIDAD[r.prioridad]))
                 self.t_equipo.setItem(i, j, it)
+
+    def _detalle_equipo(self, fila: int):
+        recs = getattr(self, "_recs_equipo", [])
+        if not (0 <= fila < len(recs)):
+            return
+        r = recs[fila]
+        from .detalle import DialogoDetalle
+        ajena = bool(r.asignado_a and r.asignado_a != self.n.cfg.usuario)
+        DialogoDetalle(self.n, r, _fecha_txt(r), self, ajena=ajena).exec()
+        self.refrescar_agenda_usuario()
 
     def _elegir_destino(self, excluir: str = "") -> dict | None:
         opciones = [u for u in self.n.usuarios_red if u["usuario"] != excluir and

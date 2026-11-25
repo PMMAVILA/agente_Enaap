@@ -100,8 +100,23 @@ def _fusionar(base: list[Recordatorio], nuevos: Iterable[Recordatorio]) -> list[
     for r in nuevos:
         act = por_id.get(r.id)
         if act is None or _version(r) >= _version(act):
+            if act is not None:
+                r.bitacora = _unir_bitacora(act.bitacora, r.bitacora)
             por_id[r.id] = r
+        else:
+            act.bitacora = _unir_bitacora(act.bitacora, r.bitacora)
     return list(por_id.values())
+
+
+def _unir_bitacora(a: list, b: list) -> list:
+    """Los comentarios nunca se pierden: union de ambas versiones, en orden de fecha."""
+    vistos, out = set(), []
+    for c in list(a or []) + list(b or []):
+        clave = (c.get("fecha"), c.get("por"), c.get("texto"))
+        if clave not in vistos:
+            vistos.add(clave)
+            out.append(c)
+    return sorted(out, key=lambda c: c.get("fecha") or "")
 
 
 # ---------------------------------------------------------------------------
@@ -263,6 +278,20 @@ class CarpetaCompartida:
     def upsert(self, rec: Recordatorio) -> str:
         self.modificar_agenda(rec.asignado_a, lambda items: _fusionar(items, [rec]))
         return str(self._agenda(rec.asignado_a))
+
+    def comentar(self, usuario: str, rec_id: str, comentario: dict) -> bool:
+        """Agrega un comentario a la bitacora de una tarea de otra persona (bajo bloqueo)."""
+        hecho = []
+
+        def cambiar(items):
+            for r in items:
+                if r.id == rec_id:
+                    r.bitacora = _unir_bitacora(r.bitacora, [comentario])
+                    r.tocar("comentario de " + comentario.get("por_nombre", ""), comentario.get("por", ""))
+                    hecho.append(r)
+            return items
+        self.modificar_agenda(usuario, cambiar)
+        return bool(hecho)
 
     def reasignar(self, rec: Recordatorio, a_usuario: str, a_nombre: str, por: str) -> Recordatorio:
         """Mueve un recordatorio de la agenda de su dueno a la de otro usuario.
@@ -435,6 +464,16 @@ class Agenda:
             locales = self.local.todos()
             ids_locales = {r.id for r in locales}
             llegados = [r for r in remotos if r.id not in ids_locales and r.pendiente]
+            por_id = {r.id: r for r in locales}
+            self.comentarios_nuevos = []           # comentarios de otros en mis tareas
+            for r in remotos:
+                previo = por_id.get(r.id)
+                if previo is None:
+                    continue
+                vistos = {(c.get("fecha"), c.get("por"), c.get("texto")) for c in previo.bitacora or []}
+                for c in r.bitacora or []:
+                    if c.get("por") != self.cfg.usuario and (c.get("fecha"), c.get("por"), c.get("texto")) not in vistos:
+                        self.comentarios_nuevos.append((r, c))
             fusion = _fusionar(locales, remotos)
             self.local.guardar_todos(fusion)
         ids_remotos = {r.id: r for r in remotos}

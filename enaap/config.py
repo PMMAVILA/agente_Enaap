@@ -139,6 +139,8 @@ class Config:
     dias_pago: list = field(default_factory=lambda: [15, 30])   # 30 = fin de mes
     modulos_inactivos: list = field(default_factory=list)      # modulos de disfraces que el usuario apago
     mis_correos: list = field(default_factory=list)   # mis direcciones (ademas de las de las cuentas)
+    remitentes_clave: list = field(default_factory=list)   # jefe, gerencia…: suben de prioridad siempre
+    agrupar_hilos: bool = True         # varios correos de la misma conversacion = un pendiente
     copia_opcional: bool = True        # los correos en copia no son pendientes: van a «En copia (opcional)»
     exonerar_palabras: list = field(default_factory=list)      # (obsoleto: se fusiona con opcional_*)
     exonerar_remitentes: list = field(default_factory=list)

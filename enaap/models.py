@@ -60,6 +60,7 @@ class Recordatorio:
     acta: str = ""                         # id del acta de la que salio la tarea
     pasos: list = field(default_factory=list)   # subtareas: [{"texto": str, "hecho": bool}]
     compromiso: Optional[str] = None       # fecha comprometida (AAAA-MM-DD o con hora), aparte del aviso
+    bitacora: list = field(default_factory=list)   # comentarios: [{"fecha", "por", "por_nombre", "texto"}]
 
     # ---------------------------------------------------------------------
     def tocar(self, accion: str = "", por: str = "") -> None:
@@ -120,6 +121,7 @@ class Recordatorio:
         campos = cls.__dataclass_fields__
         r = cls(**{k: v for k, v in d.items() if k in campos})
         r.pasos = [dict(p) for p in (r.pasos or []) if isinstance(p, dict) and p.get("texto")]
+        r.bitacora = [dict(c) for c in (r.bitacora or []) if isinstance(c, dict) and c.get("texto")]
         if r.prioridad not in PRIORIDADES:
             r.prioridad = "media"
         return r
@@ -146,6 +148,7 @@ class Correo:
     exonerado: str = ""                      # motivo si no cuenta nada (cumpleaños, remitente…)
     opcional_por: str = ""                   # motivo si va a «opcional» (comunicado, boletín…)
     compromiso: str = ""                     # fecha en que me comprometi a atenderlo
+    clave: str = ""                          # remitente clave (jefe, gerencia…) que lo hizo subir
     # calculados por el motor de prioridad
     prioridad: str = "baja"
     puntaje: float = 0.0
