@@ -227,6 +227,14 @@ class Nucleo(QObject):
     # ------------------------------------------------------------------ config
     def aplicar_config(self, cfg: Config) -> None:
         self.cfg = cfg
+        if cfg.exonerar_palabras or cfg.exonerar_remitentes:      # «Ocultar» ahora es parte de «Opcional»
+            cfg.opcional_palabras = list(dict.fromkeys(list(cfg.opcional_palabras) + list(cfg.exonerar_palabras)))
+            cfg.opcional_remitentes = list(dict.fromkeys(list(cfg.opcional_remitentes) + list(cfg.exonerar_remitentes)))
+            cfg.exonerar_palabras, cfg.exonerar_remitentes = [], []
+            try:
+                cfg.guardar()
+            except Exception:
+                pass
         self.agenda.reconfigurar(cfg)
         self.google = None
         if cfg.puede("google"):
@@ -1075,8 +1083,7 @@ class Nucleo(QObject):
     def _clasificar(self, correos) -> None:
         dirs, nombres = self.mis_direcciones(), self.mis_nombres()
         for c in correos:
-            priority.clasificar(c, dirs, nombres, self.cfg.exonerar_palabras, self.cfg.exonerar_remitentes,
-                                self.cfg.opcional_palabras, self.cfg.opcional_remitentes)
+            priority.clasificar(c, dirs, nombres, [], [], self.cfg.opcional_palabras, self.cfg.opcional_remitentes)
 
     def reclasificar_correos(self) -> None:
         """Tras cambiar mis direcciones o las exoneraciones en Configuración."""

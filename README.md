@@ -212,16 +212,16 @@ Necesita la carpeta compartida.
 - **Para mí / en copia / exonerados** (Configuración → Correo): los correos dirigidos a ti son
   pendientes; donde estás **en copia** (o llegan a un grupo) bajan de prioridad y van a Hoy →
   **En copia y comunicados (opcional)**, sin contar como pendientes. **Opcional (asuntos /
-  remitentes)**: comunicados, boletines… que no quieres perder (quedan en opcional mientras no los
-  leas). **Ocultar (asuntos / remitentes)**: cumpleaños, noreply… no aparecen.
-  En Correos, pestañas con contador: **Pendientes · Opcionales · Ocultos · Todos**.
+  remitentes)**: comunicados, boletines, cumpleaños, noreply… no son pendientes pero no se pierden
+  (quedan en Opcionales mientras no los leas).
+  En Correos, pestañas con contador: **Pendientes · Opcionales · Todos**.
 - **Atender varios a la vez**: en Correos selecciona varios (Ctrl o Shift + clic, Ctrl+A) y pulsa
   **Atendido**, o **Atender todos** los que ves con el filtro. En Hoy, clic derecho en un correo →
   «Marcar los N de la sección como atendidos». Siempre con Deshacer. Tus direcciones salen de tus
   cuentas; en **Mis direcciones** agregas alias. En Outlook también se reconoce tu nombre.
 - **Correo para después**: en Correos → **Para después**, o clic derecho en Hoy (en 1 hora, esta
   tarde, mañana 9:00, el lunes). El correo se esconde y vuelve a esa hora con un aviso.
-- **Pestañas en Hoy**: Todo · Tareas · Correos · Opcionales · Ocultos · Hecho hoy, con contador.
+- **Pestañas en Hoy**: Todo · Tareas · Correos · Opcionales · Hecho hoy, con contador.
 - **Clic derecho en Hoy**: abrir, para después, responder con plantilla, posponer, pasar a mañana…
 - **Jornada** en Configuración: entrada, salida, almuerzo y si quieres el plan y el cierre del día.
 - **Sonidos** (apagados por defecto): Configuración → Avatar → Sonidos, con volumen y «Probar».

@@ -118,19 +118,15 @@ class FormAjustes(QWidget):
                                  "van a «opcional»")
         self.k_copia.setChecked(cfg.copia_opcional)
         f.addRow("", self.k_copia)
-        self.e_exo_pal = QLineEdit(", ".join(cfg.exonerar_palabras), placeholderText="cumpleaños, comunicado, boletín…")
-        self.e_exo_pal.setToolTip("Si el asunto tiene alguna de estas palabras, el correo no cuenta como pendiente")
-        self.e_exo_rem = QLineEdit(", ".join(cfg.exonerar_remitentes),
-                                   placeholderText="noreply, comunicaciones@empresa.pe, @boletines.com…")
-        self.e_exo_rem.setToolTip("Remitentes que no cuentan: una dirección, un dominio (@empresa.pe) o una parte (noreply)")
-        self.e_opc_pal = QLineEdit(", ".join(cfg.opcional_palabras), placeholderText="comunicado, boletín, circular…")
-        self.e_opc_pal.setToolTip("Asuntos que no son pendientes pero no quieres perder: van a «opcional»")
-        self.e_opc_rem = QLineEdit(", ".join(cfg.opcional_remitentes), placeholderText="comunicaciones@empresa.pe, @rrhh…")
-        self.e_opc_rem.setToolTip("Remitentes que van a «opcional» en vez de pendientes")
+        palabras = list(dict.fromkeys(list(cfg.opcional_palabras) + list(cfg.exonerar_palabras)))
+        remitentes = list(dict.fromkeys(list(cfg.opcional_remitentes) + list(cfg.exonerar_remitentes)))
+        self.e_opc_pal = QLineEdit(", ".join(palabras), placeholderText="comunicado, boletín, cumpleaños…")
+        self.e_opc_pal.setToolTip("Asuntos que no son pendientes pero no quieres perder: van a «Opcionales»")
+        self.e_opc_rem = QLineEdit(", ".join(remitentes), placeholderText="noreply, comunicaciones@empresa.pe, @rrhh…")
+        self.e_opc_rem.setToolTip("Remitentes que van a «Opcionales»: una dirección, un dominio (@empresa.pe) "
+                                  "o una parte (noreply)")
         f.addRow("Opcional (asuntos con):", self.e_opc_pal)
         f.addRow("Opcional (remitentes):", self.e_opc_rem)
-        f.addRow("Ocultar (asuntos con):", self.e_exo_pal)
-        f.addRow("Ocultar (remitentes):", self.e_exo_rem)
         # seguimiento de enviados
         self.k_seg = QCheckBox("Avisarme si un correo que envié no tiene respuesta")
         self.k_seg.setChecked(cfg.seguimiento_activo)
@@ -614,8 +610,7 @@ class FormAjustes(QWidget):
         lista = lambda txt: [x.strip() for x in txt.replace(";", ",").split(",") if x.strip()]   # noqa: E731
         c.mis_correos = [x.lower() for x in lista(self.e_mis.text()) if "@" in x]
         c.copia_opcional = self.k_copia.isChecked()
-        c.exonerar_palabras = lista(self.e_exo_pal.text())
-        c.exonerar_remitentes = [x.lower() for x in lista(self.e_exo_rem.text())]
+        c.exonerar_palabras, c.exonerar_remitentes = [], []
         c.opcional_palabras = lista(self.e_opc_pal.text())
         c.opcional_remitentes = [x.lower() for x in lista(self.e_opc_rem.text())]
         c.seguimiento_activo = self.k_seg.isChecked()

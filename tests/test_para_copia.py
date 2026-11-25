@@ -84,17 +84,26 @@ def test_nucleo_separa_y_usa_direcciones_de_las_cuentas(tmp_path, monkeypatch):
                          _c("Comunicado: nuevo horario", para="todos@empresa.pe"),
                          _c("¡Feliz cumpleaños, Ana!", para="paola@empresa.pe")], primera=True)
     assert [c.asunto for c in n.correos_pendientes()] == ["URGENTE a mí"]
-    assert sorted(c.asunto for c in n.correos_opcionales()) == ["Comunicado: nuevo horario", "URGENTE en copia"]
-    assert [c.asunto for c in n.correos_exonerados()] == ["¡Feliz cumpleaños, Ana!"]
+    assert sorted(c.asunto for c in n.correos_opcionales()) == \
+        ["Comunicado: nuevo horario", "URGENTE en copia", "¡Feliz cumpleaños, Ana!"]       # ya no hay «ocultos»
+    assert not n.correos_exonerados()
     com = next(c for c in n.correos if c.asunto.startswith("Comunicado"))
     assert com.motivo.startswith("opcional: asunto «comunicado»")
-    n.cfg.exonerar_palabras = []
-    n.reclasificar_correos()
-    assert sorted(c.asunto for c in n.correos_pendientes()) == ["URGENTE a mí"]
-    assert not n.correos_exonerados()
     # atender varios a la vez y deshacer
     varios = n.correos_opcionales()
-    assert n.atender_correos(varios, True) == 2 and not n.correos_opcionales()
-    assert n.historial.logros() == 2
-    assert n.atender_correos(varios, False) == 2 and len(n.correos_opcionales()) == 2
+    assert n.atender_correos(varios, True) == 3 and not n.correos_opcionales()
+    assert n.historial.logros() == 3
+    assert n.atender_correos(varios, False) == 3 and len(n.correos_opcionales()) == 3
     assert n.historial.logros() == 0
+
+
+def test_la_lista_ocultar_antigua_se_pasa_a_opcional(tmp_path, monkeypatch):
+    import enaap.config as cfgmod
+    from enaap.core import Nucleo
+    monkeypatch.setattr(cfgmod, "dir_datos", lambda: tmp_path)
+    cfg = Config(usuario="p", nombre="Paola", perfil="agente", carpeta_red="")
+    cfg.exonerar_palabras, cfg.exonerar_remitentes = ["cumpleaños", "rifa"], ["@promos.pe"]
+    cfg.guardar = lambda: None
+    n = Nucleo(cfg)
+    assert "rifa" in n.cfg.opcional_palabras and "@promos.pe" in n.cfg.opcional_remitentes
+    assert n.cfg.exonerar_palabras == [] and n.cfg.exonerar_remitentes == []

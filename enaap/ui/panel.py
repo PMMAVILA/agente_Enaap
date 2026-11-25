@@ -414,13 +414,12 @@ class Panel(QWidget):
         from .modernos import Segmentos
         opciones = [("todo", "Todo", ""), ("tareas", "Tareas", "")]
         if self.n.cfg.puede("correo"):
-            opciones += [("correos", "Correos", ""), ("opcionales", "Opcionales", ""), ("ocultos", "Ocultos", "")]
+            opciones += [("correos", "Correos", ""), ("opcionales", "Opcionales", "")]
         opciones.append(("hecho", "Hecho hoy", ""))
         self.seg_hoy = Segmentos(opciones)
-        self.seg_hoy.botones["todo"].setToolTip("Tareas, reuniones y correos por atender (sin opcionales ni ocultos)")
+        self.seg_hoy.botones["todo"].setToolTip("Tareas, reuniones y correos por atender (sin opcionales)")
         if "opcionales" in self.seg_hoy.botones:
-            self.seg_hoy.botones["opcionales"].setToolTip("En copia, enviados a un grupo y comunicados")
-            self.seg_hoy.botones["ocultos"].setToolTip("Cumpleaños, noreply… (Configuración → Correo → Ocultar)")
+            self.seg_hoy.botones["opcionales"].setToolTip("En copia, enviados a un grupo, comunicados, cumpleaños…")
         self.seg_hoy.elegido.connect(self._cambiar_vista_hoy)
         v.addWidget(_fila(self.seg_hoy, "stretch", b_plan))
         if self.n.cfg.puede("correo"):
@@ -619,14 +618,6 @@ class Panel(QWidget):
         grupo = {"Avisos del equipo": "tareas", "Tareas y reuniones": "tareas", "Esperando respuesta": "tareas",
                  "Próximos días": "tareas", "Correos por atender": "correos",
                  "En copia y comunicados (opcional)": "opcionales", "Completado hoy": "hecho"}
-        exo = [c for c in self.n.correos_exonerados() if c.id not in self.n.atendidos] \
-            if self.n.cfg.puede("correo") else []
-        if exo:
-            secciones.append(("Ocultos", [{"tipo": "correo", "id": c.id, "titulo": c.asunto, "prio": "baja",
-                                           "hecho": False, "hora": _hace(c.recibido),
-                                           "detalle": f"{c.exonerado} · {c.remitente}"} for c in exo[:50]],
-                              "no cuentan; los ocultas en Configuración"))
-            grupo["Ocultos"] = "ocultos"
         cuenta = {}
         for titulo, filas, _ in secciones:
             g = grupo.get(titulo, "tareas")
@@ -636,13 +627,13 @@ class Panel(QWidget):
                     or (vista == "todo" and grupo.get(x[0], "tareas") in ("tareas", "correos", "hecho"))]
         if not visibles:
             vacio = {"tareas": "No tienes tareas pendientes.", "correos": "No tienes correos por atender. ¡Bandeja al día!",
-                     "opcionales": "No hay correos en copia ni comunicados sin leer.", "ocultos": "No hay correos ocultos.",
+                     "opcionales": "No hay correos en copia ni comunicados sin leer.",
                      "hecho": "Todavía no completaste nada hoy."}.get(vista, "Nada por aquí.")
             visibles = [(self.seg_hoy.textos.get(vista, ""), [{"tipo": "nota", "titulo": vacio}], "")]
         self.lista_hoy.poner(visibles)
         self.seg_hoy.poner_cuentas({"todo": len(pend) + len(avisos) + len(seg) + len(correos),
                                     "tareas": len(pend) + len(avisos) + len(seg), "correos": len(correos),
-                                    "opcionales": cuenta.get("opcionales", 0), "ocultos": len(exo),
+                                    "opcionales": cuenta.get("opcionales", 0),
                                     "hecho": cuenta.get("hecho", 0)})
         n_pend = len(pend) + len(correos)
         if self._claves and "hoy" in self._claves:
@@ -720,8 +711,7 @@ class Panel(QWidget):
         """Lo que muestra la tabla (y lo que se exporta): Mostrar + filtro + orden."""
         from ..priority import normalizar
         ver = self.n.cfg.ver_correos
-        base = {"todos": lambda: self.n.correos, "copia": self.n.correos_opcionales,
-                "exonerados": self.n.correos_exonerados}.get(ver, self.n.correos_pendientes)()
+        base = {"todos": lambda: self.n.correos, "copia": self.n.correos_opcionales}.get(ver, self.n.correos_pendientes)()
         texto = normalizar(self.e_filtro.text().strip()) if hasattr(self, "e_filtro") else ""
         if texto:
             palabras = texto.split()
@@ -780,8 +770,8 @@ class Panel(QWidget):
                                               "Libro de Excel (*.xlsx)")
         if not ruta:
             return
-        partes = [{"pendientes": "pendientes", "copia": "opcionales (en copia y comunicados)",
-                   "exonerados": "ocultos"}.get(self.n.cfg.ver_correos, "todos los correos"),
+        partes = [{"pendientes": "pendientes", "copia": "opcionales (en copia y comunicados)"}.get(
+            self.n.cfg.ver_correos, "todos los correos"),
                   dict(ORDENES_CORREO)[self.n.cfg.orden_correos].replace("Ordenar: ", "orden: ")]
         if self.e_filtro.text().strip():
             partes.insert(0, f"filtro «{self.e_filtro.text().strip()}»")
@@ -947,10 +937,10 @@ class Panel(QWidget):
         v = QVBoxLayout(w)
         from .modernos import Segmentos
         self.seg_ver = Segmentos([("pendientes", "Pendientes", "#188A5C"), ("copia", "Opcionales", "#3E7CB1"),
-                                  ("exonerados", "Ocultos", "#8AA898"), ("todos", "Todos", "#3D5F4C")])
+                                  ("todos", "Todos", "#3D5F4C")])
         self.seg_ver.botones["pendientes"].setToolTip("Dirigidos a ti y por atender")
-        self.seg_ver.botones["copia"].setToolTip("En copia, enviados a un grupo y comunicados: secundarios")
-        self.seg_ver.botones["exonerados"].setToolTip("Cumpleaños, noreply… (Configuración → Correo → Ocultar)")
+        self.seg_ver.botones["copia"].setToolTip("En copia, enviados a un grupo, comunicados, cumpleaños, noreply…: "
+                                                 "secundarios")
         self.seg_ver.botones["todos"].setToolTip("Todos los correos leídos del periodo")
         ver = self.n.cfg.ver_correos if self.n.cfg.ver_correos in self.seg_ver.botones else "pendientes"
         self.seg_ver.elegir(ver, False)
@@ -1091,8 +1081,7 @@ class Panel(QWidget):
         sel = self._correo_sel()
         self.m_correos.poner(cs, set(self.n.atendidos.datos))     # tabla virtual: instantaneo
         self.seg_ver.poner_cuentas({"pendientes": len(self.n.correos_pendientes()),
-                                    "copia": len(self.n.correos_opcionales()),
-                                    "exonerados": len(self.n.correos_exonerados()), "todos": len(self.n.correos)})
+                                    "copia": len(self.n.correos_opcionales()), "todos": len(self.n.correos)})
         if sel is not None:
             fila = next((i for i, c in enumerate(cs) if c.id == sel.id), -1)
             if fila >= 0:
