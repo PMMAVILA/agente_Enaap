@@ -438,3 +438,51 @@ class Mosaico(QFrame):
     def poner(self, valor: str):
         self.l_val.setText(valor)
 
+
+
+# --------------------------------------------------------------------------- pestañas (segmentos)
+class Segmentos(QFrame):
+    """Pestañas tipo «píldora» con contador: Pendientes 12 | Opcionales 4 | Ocultos 9 | Todos 80."""
+    elegido = Signal(str)
+
+    def __init__(self, opciones: list[tuple[str, str, str]]):
+        """opciones: (clave, texto, color del contador)."""
+        super().__init__()
+        self.setObjectName("segmentos")
+        self.setStyleSheet(
+            "QFrame#segmentos { background: #EDF3EE; border-radius: 14px; }"
+            "QPushButton#seg { background: transparent; border: none; border-radius: 11px; padding: 7px 14px;"
+            " color: #3D5F4C; font-weight: 600; }"
+            "QPushButton#seg:hover { color: #0D5A3C; background: #E3EEE6; }"
+            "QPushButton#seg:checked { background: #FFFFFF; color: #0D5A3C; }")
+        h = QHBoxLayout(self)
+        h.setContentsMargins(4, 4, 4, 4)
+        h.setSpacing(2)
+        self.botones: dict[str, QPushButton] = {}
+        self.textos = {}
+        self.colores = {}
+        for clave, texto, color in opciones:
+            b = QPushButton(texto)
+            b.setObjectName("seg")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, k=clave: self.elegir(k, True))
+            h.addWidget(b)
+            self.botones[clave], self.textos[clave], self.colores[clave] = b, texto, color
+        self.actual = opciones[0][0]
+        self.elegir(self.actual, False)
+
+    def elegir(self, clave: str, emitir: bool = True):
+        if clave not in self.botones:
+            return
+        self.actual = clave
+        for k, b in self.botones.items():
+            b.setChecked(k == clave)
+        if emitir:
+            self.elegido.emit(clave)
+
+    def poner_cuentas(self, cuentas: dict):
+        for k, b in self.botones.items():
+            n = cuentas.get(k)
+            b.setText(self.textos[k] if n is None else f"{self.textos[k]}  {n}")
+            b.setMinimumWidth(b.sizeHint().width())

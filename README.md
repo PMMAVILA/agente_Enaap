@@ -214,7 +214,7 @@ Necesita la carpeta compartida.
   **En copia y comunicados (opcional)**, sin contar como pendientes. **Opcional (asuntos /
   remitentes)**: comunicados, boletines… que no quieres perder (quedan en opcional mientras no los
   leas). **Ocultar (asuntos / remitentes)**: cumpleaños, noreply… no aparecen.
-  En Correos → Mostrar: pendientes, en copia y comunicados, exonerados o todos.
+  En Correos, pestañas con contador: **Pendientes · Opcionales · Ocultos · Todos**.
 - **Atender varios a la vez**: en Correos selecciona varios (Ctrl o Shift + clic, Ctrl+A) y pulsa
   **Atendido**, o **Atender todos** los que ves con el filtro. En Hoy, clic derecho en un correo →
   «Marcar los N de la sección como atendidos». Siempre con Deshacer. Tus direcciones salen de tus

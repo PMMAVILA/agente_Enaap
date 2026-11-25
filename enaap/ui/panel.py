@@ -737,7 +737,8 @@ class Panel(QWidget):
                                               "Libro de Excel (*.xlsx)")
         if not ruta:
             return
-        partes = ["solo pendientes" if self.n.cfg.ver_correos != "todos" else "todos los correos",
+        partes = [{"pendientes": "pendientes", "copia": "opcionales (en copia y comunicados)",
+                   "exonerados": "ocultos"}.get(self.n.cfg.ver_correos, "todos los correos"),
                   dict(ORDENES_CORREO)[self.n.cfg.orden_correos].replace("Ordenar: ", "orden: ")]
         if self.e_filtro.text().strip():
             partes.insert(0, f"filtro «{self.e_filtro.text().strip()}»")
@@ -763,16 +764,18 @@ class Panel(QWidget):
         if not hasattr(self, "e_filtro"):
             return
         self.ir_a("correos")
-        i = self.c_ver.findData("todos")
-        if i >= 0 and self.c_ver.currentIndex() != i:
-            self.c_ver.setCurrentIndex(i)
+        if self.seg_ver.actual != "todos":
+            self.seg_ver.elegir("todos", False)
+            self.n.cfg.ver_correos = "todos"
         self.e_filtro.setText(texto)
         self.refrescar_correos()
 
-    def _cambiar_ver(self):
-        self.n.cfg.ver_correos = self.c_ver.currentData()
+    def _cambiar_ver(self, clave: str):
+        self.n.cfg.ver_correos = clave
         self.n.cfg.guardar()
         self.refrescar_correos()
+        from .modernos import entrar
+        entrar(self.t_correos, 6, 160)
 
     def _rec(self, rid) -> Recordatorio | None:
         return next((r for r in self.n.agenda.mis_recordatorios() if r.id == rid), None)
@@ -899,21 +902,26 @@ class Panel(QWidget):
     def _tab_correos(self):
         w = QWidget()
         v = QVBoxLayout(w)
-        self.c_ver = QComboBox()
-        self.c_ver.addItem("Mostrar: solo pendientes", "pendientes")
-        self.c_ver.addItem("Mostrar: en copia y comunicados (opcionales)", "copia")
-        self.c_ver.addItem("Mostrar: exonerados", "exonerados")
-        self.c_ver.addItem("Mostrar: todos los correos", "todos")
-        self.c_ver.setCurrentIndex(max(0, self.c_ver.findData(self.n.cfg.ver_correos)))
-        self.c_ver.currentIndexChanged.connect(self._cambiar_ver)
+        from .modernos import Segmentos
+        self.seg_ver = Segmentos([("pendientes", "Pendientes", "#188A5C"), ("copia", "Opcionales", "#3E7CB1"),
+                                  ("exonerados", "Ocultos", "#8AA898"), ("todos", "Todos", "#3D5F4C")])
+        self.seg_ver.botones["pendientes"].setToolTip("Dirigidos a ti y por atender")
+        self.seg_ver.botones["copia"].setToolTip("En copia, enviados a un grupo y comunicados: secundarios")
+        self.seg_ver.botones["exonerados"].setToolTip("Cumpleaños, noreply… (Configuración → Correo → Ocultar)")
+        self.seg_ver.botones["todos"].setToolTip("Todos los correos leídos del periodo")
+        ver = self.n.cfg.ver_correos if self.n.cfg.ver_correos in self.seg_ver.botones else "pendientes"
+        self.seg_ver.elegir(ver, False)
+        self.seg_ver.elegido.connect(self._cambiar_ver)
         self.c_orden_correos = self._combo_orden()
         self.e_filtro = QLineEdit(placeholderText="Filtrar por asunto o remitente…")
         self.e_filtro.addAction(icono_svg("buscar", "#6B8A78", 16), QLineEdit.LeadingPosition)
         self.e_filtro.setClearButtonEnabled(True)
+        self.e_filtro.setMinimumWidth(220)
         from PySide6.QtCore import QTimer
         self._t_filtro = QTimer(self, singleShot=True, interval=220, timeout=self.refrescar_correos)
         self.e_filtro.textChanged.connect(lambda _: self._t_filtro.start())   # espera a que termines de escribir
-        v.addWidget(_fila(self.e_filtro, self.c_ver, self.c_orden_correos))
+        v.addWidget(_fila(self.seg_ver, "stretch"))
+        v.addWidget(_fila(self.e_filtro, self.c_orden_correos))
         from PySide6.QtWidgets import QTableView
         from .modelo_correos import ModeloCorreos
         self.m_correos = ModeloCorreos(self)
@@ -1039,6 +1047,9 @@ class Panel(QWidget):
         cs = self._correos_visibles()
         sel = self._correo_sel()
         self.m_correos.poner(cs, set(self.n.atendidos.datos))     # tabla virtual: instantaneo
+        self.seg_ver.poner_cuentas({"pendientes": len(self.n.correos_pendientes()),
+                                    "copia": len(self.n.correos_opcionales()),
+                                    "exonerados": len(self.n.correos_exonerados()), "todos": len(self.n.correos)})
         if sel is not None:
             fila = next((i for i, c in enumerate(cs) if c.id == sel.id), -1)
             if fila >= 0:
