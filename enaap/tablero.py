@@ -130,7 +130,8 @@ def sugerir_balanceo(fs: list[Fila], maximo: int = 5) -> list[Sugerencia]:
             break
         ya = {id(s.rec) for s in out}
         movibles = [r for r in mas.pendientes if id(r) not in ya and not r.es_reunion
-                    and r.prioridad != "critica" and r.origen != "externo"]
+                    and r.prioridad != "critica" and r.origen != "externo"
+                    and not getattr(r, "bloqueado_por", "") and not getattr(r, "cron_inicio", None)]
         if not movibles:
             break
         # primero lo vencido y lo mas antiguo: es lo que mas alivia
@@ -139,4 +140,27 @@ def sugerir_balanceo(fs: list[Fila], maximo: int = 5) -> list[Sugerencia]:
         cargas[mas.usuario] -= peso
         cargas[menos.usuario] += peso
         out.append(Sugerencia(r, mas, menos))
+    return out
+
+
+def reparto_rojo(fs: list[Fila], por_persona: int = 2) -> list[Sugerencia]:
+    """Para quien esta en rojo: 1-2 tareas que conviene pasar a quien tiene menos carga (que no este en rojo)."""
+    personas = [f for f in fs if not f.soy_yo and not f.ausente]
+    rojos = [f for f in personas if f.nivel == "alta"]
+    receptores = [f for f in personas if f.nivel != "alta"]
+    if not rojos or not receptores:
+        return []
+    cargas = {f.usuario: f.carga for f in personas}
+    out: list[Sugerencia] = []
+    for de in sorted(rojos, key=lambda f: -f.carga):
+        movibles = sorted([r for r in de.pendientes if not r.es_reunion and r.prioridad != "critica"
+                           and r.origen != "externo" and not getattr(r, "bloqueado_por", "")
+                           and not getattr(r, "cron_inicio", None)],
+                          key=lambda r: (not r.vencido, r.dt or datetime.max))
+        for r in movibles[:por_persona]:
+            a = min(receptores, key=lambda f: (not f.en_linea, cargas[f.usuario]))
+            peso = 1 + (2 if r.vencido else 0)
+            cargas[de.usuario] -= peso
+            cargas[a.usuario] += peso
+            out.append(Sugerencia(r, de, a))
     return out

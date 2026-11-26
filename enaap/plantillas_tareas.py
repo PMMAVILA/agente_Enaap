@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 from pathlib import Path
 
 DEFECTO = [
@@ -42,14 +42,8 @@ class Asignacion:
 
 def _dia_habil(d: date, dias: int) -> date:
     """`dias` dias habiles despues de d (0 = el mismo dia, o el siguiente habil si cae en fin de semana)."""
-    while d.weekday() >= 5:
-        d += timedelta(days=1)
-    n = 0
-    while n < dias:
-        d += timedelta(days=1)
-        if d.weekday() < 5:
-            n += 1
-    return d
+    from .feriados import siguiente_habil, sumar_habiles
+    return sumar_habiles(siguiente_habil(d, incluir=True), dias)
 
 
 def planificar(plantilla: dict, base: date, personas: list[dict], cargas: dict, yo: tuple[str, str]) -> list[Asignacion]:

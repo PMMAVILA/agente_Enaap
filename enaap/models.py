@@ -61,6 +61,13 @@ class Recordatorio:
     pasos: list = field(default_factory=list)   # subtareas: [{"texto": str, "hecho": bool}]
     compromiso: Optional[str] = None       # fecha comprometida (AAAA-MM-DD o con hora), aparte del aviso
     bitacora: list = field(default_factory=list)   # comentarios: [{"fecha", "por", "por_nombre", "texto"}]
+    proyecto: str = ""                     # proyecto / etiqueta («Cierre 2026», «Auditoría»)
+    bloqueado_por: str = ""                # esperando a alguien o algo: no cuenta como atraso
+    bloqueado_desde: Optional[str] = None
+    bloqueado_aviso: Optional[str] = None  # ultimo recordatorio de seguimiento
+    tiempo_seg: int = 0                    # tiempo trabajado (cronometro)
+    cron_inicio: Optional[str] = None      # cronometro en marcha desde
+    delegado: dict = field(default_factory=dict)   # {"usuario", "nombre", "rec_id"} si lo delegue
 
     # ---------------------------------------------------------------------
     def tocar(self, accion: str = "", por: str = "") -> None:
@@ -97,6 +104,14 @@ class Recordatorio:
         return parse_iso(self.fin)
 
     @property
+    def segundos_trabajados(self) -> int:
+        extra = 0
+        ini = parse_iso(self.cron_inicio)
+        if ini:
+            extra = max(0, int((datetime.now() - ini).total_seconds()))
+        return int(self.tiempo_seg or 0) + extra
+
+    @property
     def avance_pasos(self) -> tuple[int, int]:
         return sum(1 for p in self.pasos if p.get("hecho")), len(self.pasos)
 
@@ -107,6 +122,8 @@ class Recordatorio:
     @property
     def vencido(self) -> bool:
         # una reunion vence cuando termina (su `fecha` es solo el momento del aviso)
+        if self.bloqueado_por:                               # esperando a otros: no es atraso propio
+            return False
         if self.compromiso and self.pendiente:              # con compromiso, vence la fecha comprometida
             from .compromiso import vencido
             return vencido(self.compromiso)
@@ -121,6 +138,8 @@ class Recordatorio:
         campos = cls.__dataclass_fields__
         r = cls(**{k: v for k, v in d.items() if k in campos})
         r.pasos = [dict(p) for p in (r.pasos or []) if isinstance(p, dict) and p.get("texto")]
+        if not isinstance(r.delegado, dict):
+            r.delegado = {}
         r.bitacora = [dict(c) for c in (r.bitacora or []) if isinstance(c, dict) and c.get("texto")]
         if r.prioridad not in PRIORIDADES:
             r.prioridad = "media"
@@ -149,6 +168,8 @@ class Correo:
     opcional_por: str = ""                   # motivo si va a «opcional» (comunicado, boletín…)
     compromiso: str = ""                     # fecha en que me comprometi a atenderlo
     clave: str = ""                          # remitente clave (jefe, gerencia…) que lo hizo subir
+    plazo: str = ""                          # fecha que pide el correo («para el viernes») AAAA-MM-DD
+    plazo_frase: str = ""
     # calculados por el motor de prioridad
     prioridad: str = "baja"
     puntaje: float = 0.0

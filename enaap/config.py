@@ -159,6 +159,13 @@ class Config:
     jornada_fin: str = "17:30"
     almuerzo: str = "13:00"
     almuerzo_min: int = 60
+    dias_no_laborables: list = field(default_factory=list)   # ["24/12/2026", ...] ademas de los feriados
+    silencio_reuniones: bool = True    # el avatar no habla durante las reuniones
+    bloqueo_dias: int = 3              # cada cuantos dias habiles recordar una tarea bloqueada
+    tiempos_reales: bool = True        # el plan del dia usa lo que realmente te toman las tareas
+    respaldo_activo: bool = True       # copia de seguridad diaria de los datos locales
+    respaldo_copias: int = 14
+    respaldo_ultimo: str = ""
     plan_matutino: bool = True         # ofrecer el plan del dia al empezar la jornada
     plan_ultimo: str = ""              # dia en que se ofrecio por ultima vez
     cierre_activo: bool = True         # resumen al terminar la jornada

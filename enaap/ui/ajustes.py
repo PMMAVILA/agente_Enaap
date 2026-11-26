@@ -281,6 +281,24 @@ class FormAjustes(QWidget):
             self.s_alm.setSpecialValueText("sin almuerzo")
             f.addRow("Entrada / salida:", _fila(self.t_ini, QLabel("a"), self.t_fin, "stretch"))
             f.addRow("Almuerzo:", _fila(self.t_alm, self.s_alm, "stretch"))
+            self.e_no_lab = QLineEdit(", ".join(cfg.dias_no_laborables), placeholderText="24/12/2026, 31/12/2026")
+            self.e_no_lab.setToolTip("Además de los feriados nacionales del Perú (ya incluidos), días que tu "
+                                     "institución no trabaja. No cuentan como días hábiles.")
+            f.addRow("Días no laborables:", self.e_no_lab)
+            from ..feriados import proximos
+            prox = proximos(dias=60)
+            if prox:
+                f.addRow("", QLabel("Próximos feriados: " + ", ".join(f"{d:%d/%m} {n}" for d, n in prox[:4]),
+                                    objectName="sub", wordWrap=True))
+            self.k_silencio = QCheckBox("Durante mis reuniones, el avatar no habla (me resume al salir)")
+            self.k_silencio.setChecked(cfg.silencio_reuniones)
+            self.k_tiempos = QCheckBox("El plan del día usa lo que realmente me toman las tareas (cronómetro)")
+            self.k_tiempos.setChecked(cfg.tiempos_reales)
+            self.s_bloq = QSpinBox(minimum=1, maximum=15, value=cfg.bloqueo_dias, suffix=" días hábiles")
+            self.s_bloq.setMaximumWidth(180)
+            f.addRow("", self.k_silencio)
+            f.addRow("", self.k_tiempos)
+            f.addRow("Tareas bloqueadas: recordar cada", self.s_bloq)
             self.k_plan = QCheckBox("Al empezar la jornada, proponerme el plan del día")
             self.k_plan.setChecked(cfg.plan_matutino)
             self.k_cierre = QCheckBox("Al terminar la jornada, mostrarme el cierre del día")
@@ -302,6 +320,29 @@ class FormAjustes(QWidget):
             self.s_foco = QSpinBox(minimum=5, maximum=240, singleStep=5, value=cfg.foco_minutos, suffix=" min")
             self.s_foco.setToolTip("Duración por defecto de «Concentrarme» (Ctrl+K, barra rápida o bandeja)")
             f.addRow("Bloque de concentración:", self.s_foco)
+            lay.addWidget(g)
+
+            g = QGroupBox("Copia de seguridad")
+            f = QFormLayout(g)
+            self.k_resp = QCheckBox("Hacer una copia diaria de mis tareas, ajustes, historial y bitácoras")
+            self.k_resp.setChecked(cfg.respaldo_activo)
+            self.s_resp = QSpinBox(minimum=3, maximum=90, value=cfg.respaldo_copias, suffix=" copias")
+            self.s_resp.setMaximumWidth(180)
+            self.l_resp = QLabel(objectName="sub", wordWrap=True)
+            b_crear = QPushButton("Crear copia ahora")
+            b_rest = QPushButton("Restaurar…")
+            b_carp = QPushButton("Abrir carpeta")
+            for b in (b_crear, b_rest, b_carp):
+                b.setProperty("secundario", True)
+                b.setCursor(Qt.PointingHandCursor)
+            b_crear.clicked.connect(self._respaldo_ahora)
+            b_rest.clicked.connect(self._restaurar)
+            b_carp.clicked.connect(self._abrir_respaldos)
+            f.addRow("", self.k_resp)
+            f.addRow("Conservar las últimas:", self.s_resp)
+            f.addRow("", _fila(b_crear, b_rest, b_carp, "stretch"))
+            f.addRow("", self.l_resp)
+            self._pintar_respaldo()
             lay.addWidget(g)
 
         self.b_guardar = QPushButton("Comenzar" if asistente else "Guardar cambios")
@@ -599,6 +640,63 @@ class FormAjustes(QWidget):
                                 "y edita modulo.json.")
         self._abrir_carpeta_disfraces()
 
+    # ------------------------------------------------------------------ copia de seguridad
+    def _pintar_respaldo(self):
+        from .. import respaldo
+        from ..config import dir_datos
+        try:
+            lista = respaldo.listar(dir_datos())
+        except OSError:
+            lista = []
+        if lista:
+            u = lista[0]
+            self.l_resp.setText(f"Última copia: {u['fecha']:%d/%m/%Y %H:%M} · {len(lista)} guardada(s) en "
+                                f"{respaldo.carpeta(dir_datos())}")
+        else:
+            self.l_resp.setText("Todavía no hay copias.")
+
+    def _respaldo_ahora(self):
+        from .. import respaldo
+        from ..config import dir_datos
+        try:
+            respaldo.crear(dir_datos(), copias=self.s_resp.value())
+        except OSError as e:
+            QMessageBox.warning(self, "Copia de seguridad", f"No pude crear la copia: {e}")
+        self._pintar_respaldo()
+
+    def _abrir_respaldos(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        from .. import respaldo
+        from ..config import dir_datos
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(respaldo.carpeta(dir_datos()))))
+
+    def _restaurar(self):
+        from PySide6.QtWidgets import QInputDialog
+        from .. import respaldo
+        from ..config import dir_datos
+        lista = respaldo.listar(dir_datos())
+        if not lista:
+            QMessageBox.information(self, "Restaurar", "Todavía no hay copias de seguridad.")
+            return
+        etiquetas = [f"{x['fecha']:%d/%m/%Y %H:%M} · {x['nombre'].replace('_', ' ')} · {x['kb']} KB" for x in lista]
+        elec, ok = QInputDialog.getItem(self, "Restaurar copia", "¿Qué copia restauro?", etiquetas, 0, False)
+        if not ok:
+            return
+        x = lista[etiquetas.index(elec)]
+        if QMessageBox.question(self, "Restaurar copia",
+                                f"Se reemplazarán tus datos actuales por los del {x['fecha']:%d/%m/%Y %H:%M}.\n"
+                                "Antes guardo una copia de cómo están ahora, por si te arrepientes.\n\n"
+                                "Enaap se reiniciará. ¿Continuar?") != QMessageBox.Yes:
+            return
+        respaldo.programar_restauracion(dir_datos(), x["ruta"])
+        from PySide6.QtWidgets import QApplication
+        app = getattr(QApplication.instance(), "_enaap", None)
+        if app is not None and hasattr(app, "reiniciar"):
+            app.reiniciar()
+        else:
+            QMessageBox.information(self, "Restaurar copia", "Listo: la copia se aplicará al volver a abrir Enaap.")
+
     def leer(self) -> Config:
         c = self.cfg
         c.nombre = self.e_nombre.text().strip()
@@ -637,12 +735,18 @@ class FormAjustes(QWidget):
             c.meta_diaria = self.s_meta.value()
             c.racha_fines_libres = self.k_fines.isChecked()
             c.foco_minutos = self.s_foco.value()
+            c.respaldo_activo = self.k_resp.isChecked()
+            c.respaldo_copias = self.s_resp.value()
             c.jornada_inicio = self.t_ini.time().toString("HH:mm")
             c.jornada_fin = self.t_fin.time().toString("HH:mm")
             if c.jornada_fin <= c.jornada_inicio:                  # salida antes que entrada: se ignora
                 c.jornada_fin = "17:30" if c.jornada_inicio < "17:30" else "23:59"
             c.almuerzo = self.t_alm.time().toString("HH:mm")
             c.almuerzo_min = self.s_alm.value()
+            c.dias_no_laborables = [x.strip() for x in self.e_no_lab.text().replace(";", ",").split(",") if x.strip()]
+            c.silencio_reuniones = self.k_silencio.isChecked()
+            c.tiempos_reales = self.k_tiempos.isChecked()
+            c.bloqueo_dias = self.s_bloq.value()
             c.plan_matutino = self.k_plan.isChecked()
             c.cierre_activo = self.k_cierre.isChecked()
             c.tam_avatar = self.s_tam.value()

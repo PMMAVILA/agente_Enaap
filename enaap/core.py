@@ -198,6 +198,7 @@ class Nucleo(QObject):
     correos_cambio = Signal()
     resumen_listo = Signal(object)         # dict de summary.resumir
     asignados = Signal(list)               # recordatorios que me reasignaron
+    delegados_listos = Signal(list)        # seguimientos cerrados porque la otra persona termino
     comentados = Signal(list)              # [(rec, comentario)] que otros dejaron en mis tareas
     sugerir_google = Signal(list)          # convocatorias para agregar a Google con un clic
     google_conectado = Signal(bool, str)   # resultado de "Conectar con Google"
@@ -290,6 +291,8 @@ class Nucleo(QObject):
                 cfg.guardar()
             except Exception:
                 pass
+        from . import feriados
+        feriados.poner_extra(cfg.dias_no_laborables, getattr(self, "_feriados_red", []))
         self.agenda.reconfigurar(cfg)
         self.google = None
         if cfg.puede("google"):
@@ -382,6 +385,10 @@ class Nucleo(QObject):
 
     def completar(self, rec: Recordatorio, hecho: bool = True) -> None:
         era_pendiente = rec.pendiente
+        if hecho and rec.cron_inicio:                     # el cronometro se detiene al terminar
+            self._parar_cron(rec)
+        if hecho and rec.bloqueado_por:
+            rec.bloqueado_por = ""
         self.agenda.completar(rec, hecho, publicar=False)     # primero en local: la sincronizacion
         self._publicar(rec)                                  # que dispara el logro ya ve el cambio
         if era_pendiente == hecho:            # solo cuenta el cambio real de estado
@@ -389,6 +396,152 @@ class Nucleo(QObject):
         if hecho and era_pendiente and rec.repetir:
             self._repetir(rec)
         self._cambio()
+
+    # ------------------------------------------------------------------ copia de seguridad
+    def respaldar(self, forzar: bool = False):
+        from . import respaldo
+        if not forzar and (not self.cfg.respaldo_activo or not respaldo.hace_falta(self.cfg.respaldo_ultimo)):
+            return None
+        try:
+            ruta = respaldo.crear(dir_datos(), copias=self.cfg.respaldo_copias)
+        except OSError as e:
+            self.error.emit(f"No pude crear la copia de seguridad: {e}")
+            return None
+        self.cfg.respaldo_ultimo = datetime.now().strftime("%Y-%m-%d")
+        self.cfg.guardar()
+        return ruta
+
+    # ------------------------------------------------------------------ bloqueadas
+    def bloquear(self, rec: Recordatorio, por: str) -> None:
+        """La tarea espera a alguien o algo: no cuenta como atraso y se recuerda darle seguimiento."""
+        por = (por or "").strip()
+        rec.bloqueado_por = por
+        rec.bloqueado_desde = datetime.now().isoformat(timespec="seconds") if por else None
+        rec.bloqueado_aviso = None
+        self.guardar(rec)
+        if por:
+            rec.bitacora = list(rec.bitacora or []) + [{"fecha": rec.bloqueado_desde, "por": self.cfg.usuario,
+                                                        "por_nombre": self.cfg.nombre_visible,
+                                                        "texto": f"Bloqueada: esperando a {por}"}]
+            self.agenda.guardar_local(rec)
+
+    def desbloquear(self, rec: Recordatorio) -> None:
+        if rec.bloqueado_por:
+            rec.bitacora = list(rec.bitacora or []) + [{"fecha": datetime.now().isoformat(timespec="seconds"),
+                                                        "por": self.cfg.usuario, "por_nombre": self.cfg.nombre_visible,
+                                                        "texto": f"Desbloqueada (esperaba a {rec.bloqueado_por})"}]
+        self.bloquear(rec, "")
+
+    def bloqueadas(self) -> list[Recordatorio]:
+        return [r for r in self.agenda.pendientes() if r.bloqueado_por]
+
+    def _revisar_bloqueadas(self, ahora: datetime) -> bool:
+        from .feriados import es_habil, habiles_entre
+        if not es_habil(ahora) or ahora.hour < 9:
+            return False
+        for r in self.bloqueadas():
+            ultimo = parse_iso(r.bloqueado_aviso) or parse_iso(r.bloqueado_desde)
+            if not ultimo or habiles_entre(ultimo, ahora) < max(1, self.cfg.bloqueo_dias):
+                continue
+            r.bloqueado_aviso = ahora.isoformat(timespec="seconds")
+            self.agenda.guardar_local(r)
+            desde = parse_iso(r.bloqueado_desde) or ultimo
+            dias = habiles_entre(desde, ahora)
+            self.decir.emit(f"«{r.titulo}» sigue esperando a {r.bloqueado_por} desde el {desde:%d/%m} "
+                            f"({dias} día{'s' if dias != 1 else ''} hábil{'es' if dias != 1 else ''}). "
+                            "¿Le escribes para destrabarla?", 12)
+            return True
+        return False
+
+    # ------------------------------------------------------------------ cronometro
+    def cron_activo(self) -> Optional[Recordatorio]:
+        return next((r for r in self.agenda.pendientes() if r.cron_inicio), None)
+
+    def iniciar_cron(self, rec: Recordatorio) -> None:
+        otro = self.cron_activo()
+        if otro and otro.id != rec.id:
+            self._parar_cron(otro)
+            self.agenda.guardar_local(otro)
+        if not rec.cron_inicio:
+            rec.cron_inicio = datetime.now().isoformat(timespec="seconds")
+            self.agenda.guardar_local(rec)
+        self._cambio()
+
+    def _parar_cron(self, rec: Recordatorio) -> None:
+        ini = parse_iso(rec.cron_inicio)
+        if ini:
+            rec.tiempo_seg = int(rec.tiempo_seg or 0) + max(0, int((datetime.now() - ini).total_seconds()))
+        rec.cron_inicio = None
+
+    def detener_cron(self, rec: Recordatorio) -> None:
+        self._parar_cron(rec)
+        rec.tocar("", self.cfg.usuario)
+        self.agenda.guardar_local(rec)
+        self._publicar(rec)
+        self._cambio()
+
+    # ------------------------------------------------------------------ proyectos
+    def proyectos(self) -> list[tuple[str, int, int]]:
+        """[(proyecto, hechas, total)] de mis tareas (sin las reasignadas), por nombre."""
+        cuenta: dict = {}
+        for r in self.agenda.mis_recordatorios():
+            if r.proyecto and r.estado != "reasignado":
+                h, t = cuenta.get(r.proyecto, (0, 0))
+                cuenta[r.proyecto] = (h + (0 if r.pendiente else 1), t + 1)
+        return sorted(((p, h, t) for p, (h, t) in cuenta.items()), key=lambda x: x[0].lower())
+
+    # ------------------------------------------------------------------ delegar un correo
+    def personas_delegables(self) -> list[dict]:
+        lista = self.usuarios_red or getattr(self, "directorio", [])
+        return [u for u in lista if u.get("usuario") and u["usuario"] != self.cfg.usuario]
+
+    def delegar_correo(self, c: Correo, usuario: str, nombre: str, nota: str = "",
+                       compromiso: Optional[str] = None) -> Recordatorio:
+        """Crea la tarea en la agenda de la otra persona y me deja un seguimiento bloqueado hasta que la cierre."""
+        detalle = (f"Delegado por {self.cfg.nombre_visible} desde un correo.\nDe: {c.remitente}\n"
+                   f"Recibido: {c.recibido:%d/%m/%Y %H:%M}" + (f"\nCuenta: {c.cuenta}" if c.cuenta else "")
+                   + (f"\n\n{nota.strip()}" if nota.strip() else "")
+                   + (f"\n\n—\n{c.cuerpo.strip()[:1500]}" if c.cuerpo else ""))
+        prio = c.prioridad if c.prioridad in ("critica", "alta", "media") else "media"
+        suyo = self.asignar_nuevo(usuario, nombre, c.asunto, detalle=detalle, prioridad=prio, correo_id=c.id,
+                                  compromiso=compromiso)
+        mio = self.crear(f"Seguimiento: {c.asunto}", ["local"], prioridad=prio, correo_id=c.id, origen="correo",
+                         detalle=f"Delegado a {nombre}" + (f": {nota.strip()}" if nota.strip() else ""),
+                         bloqueado_por=nombre, bloqueado_desde=datetime.now().isoformat(timespec="seconds"),
+                         delegado={"usuario": usuario, "nombre": nombre, "rec_id": suyo.id}, compromiso=compromiso)
+        self.atender_correo(c, True)
+        return mio
+
+    def _revisar_delegados(self) -> None:
+        """(hilo de red) Si la persona ya cerro lo que le delegue, cierro mi seguimiento."""
+        mios = [r for r in self.agenda.pendientes() if r.delegado.get("rec_id")]
+        if not mios:
+            return
+        agendas: dict = {}
+        listos = []
+        for r in mios:
+            u = r.delegado.get("usuario", "")
+            if u not in agendas:
+                try:
+                    agendas[u] = {x.id: x for x in self.agenda.red.agenda(u)}
+                except OSError:
+                    agendas[u] = {}
+            suyo = agendas[u].get(r.delegado["rec_id"])
+            if suyo is None:
+                continue
+            from .storage import _unir_bitacora
+            nueva = _unir_bitacora(r.bitacora, [c for c in suyo.bitacora if c.get("por") != self.cfg.usuario])
+            cambio = len(nueva) != len(r.bitacora or [])
+            r.bitacora = nueva
+            if not suyo.pendiente and suyo.estado != "reasignado":
+                r.bloqueado_por = ""
+                r.marcar_hecho(True, self.cfg.usuario)
+                listos.append(r)
+                cambio = True
+            if cambio:
+                self.agenda.guardar_local(r)
+        if listos:
+            self.delegados_listos.emit(listos)
 
     def comentar(self, rec: Recordatorio, texto: str) -> Optional[dict]:
         """Bitacora: agrega un comentario a una tarea (mia o de alguien de mi equipo)."""
@@ -467,11 +620,14 @@ class Nucleo(QObject):
             return
         if self._avisar_compromisos(ahora):
             return
+        if self._revisar_bloqueadas(ahora):
+            return
         if self._preparar_proxima(ahora):
             return
         if self._ofrecer_acta(ahora):
             return
         self._revisar_ausencia(ahora.date())
+        self.respaldar()
         self.revisar_racha()
         # recordatorio periodico de correos criticos sin atender
         crit = [c for c in self.correos_pendientes() if c.prioridad in ("critica", "alta")]
@@ -496,6 +652,18 @@ class Nucleo(QObject):
         self.red_ok = self.agenda.red.disponible
         if llegados:
             self.asignados.emit(llegados)
+        try:                                              # dias no laborables del equipo
+            from . import feriados
+            from .storage import _leer_json
+            self._feriados_red = _leer_json(self.agenda.red.raiz / "feriados.json", []) or []
+            feriados.poner_extra(self.cfg.dias_no_laborables, self._feriados_red)
+        except (OSError, TypeError, AttributeError):
+            pass
+        try:
+            self.directorio = self.agenda.red.usuarios()      # para delegar (cualquier perfil)
+            self._revisar_delegados()
+        except OSError:
+            pass
         nuevos = getattr(self.agenda, "comentarios_nuevos", [])
         if nuevos:
             self.agenda.comentarios_nuevos = []
@@ -843,6 +1011,14 @@ class Nucleo(QObject):
                         "lugar": ev.get("lugar", ""), "fuente": fuente, "uid": ev.get("uid", "")})
         return sorted(out, key=lambda r: r["inicio"])
 
+    def reunion_en_curso(self, ahora: datetime | None = None) -> Optional[dict]:
+        ahora = ahora or datetime.now()
+        for r in self.reuniones_proximas(dias=0.01, atras_horas=10):
+            fin = r.get("fin") or r["inicio"] + timedelta(hours=1)
+            if r["inicio"] <= ahora < fin:
+                return dict(r, fin=fin)
+        return None
+
     def preparar(self, titulo: str, uid: str = ""):
         """Correos relacionados con una reunion (para el boton de Mi agenda)."""
         from .preparar import relacionados
@@ -929,15 +1105,18 @@ class Nucleo(QObject):
     def plan_del_dia(self):
         from .plan import armar
         correos = self.correos_pendientes() if self.cfg.puede("correo") else []
+        dur = None
+        if self.cfg.tiempos_reales:
+            from .tiempos import reales
+            dur = reales(self.agenda.mis_recordatorios())
         return armar(self.agenda.pendientes(), self.reuniones_proximas(dias=1, atras_horas=12, incluir_hechas=False),
-                     correos, self.cfg)
+                     correos, self.cfg, duraciones=dur)
 
     # ------------------------------------------------------------------ cierre del dia
     def resumen_cierre(self) -> dict:
         hoy = date.today()
-        mañana = hoy + timedelta(days=1)
-        while mañana.weekday() >= 5:
-            mañana += timedelta(days=1)
+        from .feriados import siguiente_habil
+        mañana = siguiente_habil(hoy)
         from .compromiso import a_dt
         pend = [r for r in self.agenda.pendientes() if not r.es_reunion and (not r.dt or r.dt.date() <= hoy
                                                                             or (a_dt(r.compromiso) or datetime.max).date() <= hoy)]
@@ -1192,8 +1371,14 @@ class Nucleo(QObject):
 
     def _publicar_correos(self, correos, primera: bool = False) -> None:
         self._clasificar(correos)
+        from .plazos import detectar
+        cache = self.__dict__.setdefault("_plazos_cache", {})
         for c in correos:
             c.compromiso = self.compromisos.datos.get(c.id, "")
+            if c.id not in cache:
+                p = detectar(f"{c.asunto}\n{c.cuerpo}", c.recibido)
+                cache[c.id] = (p[0].isoformat(), p[1]) if p else ("", "")
+            c.plazo, c.plazo_frase = cache[c.id]
         for c in correos:
             priority.evaluar_correo(c, self.cfg.asuntos)
         self.correos = priority.ordenar_correos(correos)
@@ -1259,7 +1444,8 @@ class Nucleo(QObject):
 
     def _avisar_compromisos(self, ahora: datetime) -> bool:
         hoy = ahora.date().isoformat()
-        if self.cfg.compromisos_ultimo == hoy or ahora.weekday() >= 5:
+        from .feriados import es_habil
+        if self.cfg.compromisos_ultimo == hoy or not es_habil(ahora):
             return False
         try:
             h, m = (int(x) for x in self.cfg.jornada_inicio.split(":")[:2])
@@ -1615,14 +1801,14 @@ class Nucleo(QObject):
 
     def nueva_reunion(self, titulo: str, inicio: datetime, fin: datetime, aviso_min: int,
                       destinos, lugar: str = "", detalle: str = "", prioridad: str = "alta",
-                      repetir: str = "") -> Recordatorio:
+                      repetir: str = "", proyecto: str = "") -> Recordatorio:
         """Reunion / sesion: avisa `aviso_min` antes de `inicio`. Destinos: local, red,
         google y/o thunderbird (este ultimo se importa con un clic en Thunderbird)."""
         return self.crear(titulo, list(destinos) or ["local"], detalle=detalle, lugar=lugar,
                           prioridad=prioridad,
                           fecha=(inicio - timedelta(minutes=aviso_min)).replace(second=0, microsecond=0).isoformat(),
                           inicio=inicio.replace(second=0, microsecond=0).isoformat(),
-                          fin=fin.replace(second=0, microsecond=0).isoformat(), repetir=repetir)
+                          fin=fin.replace(second=0, microsecond=0).isoformat(), repetir=repetir, proyecto=proyecto)
 
     def abrir_en_google(self, recs: list[Recordatorio]) -> None:
         from .gcal import MARCA_NAVEGADOR, enlace_de_recordatorio

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+from .feriados import es_habil
 import random
 import sys
 from datetime import datetime, timedelta
@@ -76,6 +77,10 @@ class App:
 
         self.n = Nucleo(self.cfg)
         self.overlay = Overlay(self.cfg.tam_avatar)
+        self._reunion_actual = None                 # silencio durante reuniones
+        self._cola_reunion: list[str] = []
+        self._decir_original = self.overlay.decir
+        self.overlay.decir = self._decir_filtrado
         self.panel = Panel(self.n, self.icono)
         self.panel.ajustes_cambiados = self._ajustes_cambiados
         self._ultimo_estado = None
@@ -178,6 +183,7 @@ class App:
         n.resumen_listo.connect(self._resumen)
         n.asignados.connect(self._asignados)
         n.comentados.connect(self._comentados)
+        n.delegados_listos.connect(self._delegados_listos)
         n.sugerir_google.connect(self._sugerir_google)
         n.racha_evento.connect(self._racha)
         n.google_url.connect(self._google_url)
@@ -224,7 +230,7 @@ class App:
         self._sonar("campana")
         self._rec_actual = rec
         self.overlay.llamar_atencion()
-        urgente = rec.prioridad in ("critica", "alta")
+        urgente = rec.prioridad in ("critica", "alta") or rec.es_reunion or rec.origen == "externo"
         if rec.origen == "externo":            # evento de Google / Outlook / Thunderbird
             ini = rec.inicio_dt
             self.overlay.decir(
@@ -375,7 +381,7 @@ class App:
         except ValueError:
             h, m = 8, 30
         inicio = datetime.combine(ahora.date(), _time(h, m))
-        if (not self.cfg.plan_matutino or self.cfg.plan_ultimo == hoy or ahora.weekday() >= 5 or self.n.foco
+        if (not self.cfg.plan_matutino or self.cfg.plan_ultimo == hoy or not es_habil(ahora) or self.n.foco
                 or self.cfg.ausencia_estado == "activa" or ahora < inicio - timedelta(minutes=45)
                 or ahora.hour >= 12):
             return
@@ -406,7 +412,7 @@ class App:
         except ValueError:
             h, m = 17, 30
         fin = ahora.replace(hour=h, minute=m, second=0, microsecond=0)
-        if not forzar and (not self.cfg.cierre_activo or self.cfg.cierre_ultimo == hoy or ahora.weekday() >= 5
+        if not forzar and (not self.cfg.cierre_activo or self.cfg.cierre_ultimo == hoy or not es_habil(ahora)
                            or self.n.foco or self.cfg.ausencia_estado == "activa"
                            or not (fin - timedelta(minutes=10) <= ahora <= fin + timedelta(minutes=90))):
             return
@@ -587,6 +593,13 @@ class App:
                 from .ui.avisos_acta import responder_aviso
                 responder_aviso(self.n, a)
             return
+        if clave == "reparto_ver":
+            self.abrir_panel()
+            if hasattr(self.panel, "tablero"):
+                self.panel.ir_a("tablero")
+                self.panel.tablero.refrescar()
+                self.panel.tablero.reparto_sugerido()
+            return
         if clave == "plan_ver":
             self.abrir_plan()
             return
@@ -699,17 +712,81 @@ class App:
         self.overlay.decir(f"<b>Te asignaron {len(recs)} tarea(s):</b>{lista}", 0,
                            [("panel", "Ver"), ("cerrar", "Ok")])
 
+    def _decir_filtrado(self, texto: str, segundos: int = 6, acciones=None, urgente: bool = False):
+        """Durante una reunion el avatar no habla: guarda lo que iba a decir y lo resume al salir."""
+        if self._reunion_actual and self.cfg.silencio_reuniones and not urgente:
+            import re as _re
+            plano = _re.sub(r"<[^>]+>", " ", texto.replace("<br>", " · "))
+            plano = " ".join(html.unescape(plano).split())
+            if plano and plano not in self._cola_reunion:
+                self._cola_reunion.append(plano)
+            return
+        self._decir_original(texto, segundos, acciones, urgente)
+
+    def _revisar_reunion(self):
+        if not self.cfg.silencio_reuniones:
+            self._reunion_actual = None
+            return
+        try:
+            r = self.n.reunion_en_curso()
+        except Exception:
+            r = None
+        previa = self._reunion_actual
+        self._reunion_actual = r
+        if previa and not r:                                  # termino: resumen de lo que paso
+            desde = previa["inicio"]
+            nuevos = [c for c in self.n.correos_pendientes() if c.recibido >= desde]
+            cola, self._cola_reunion = self._cola_reunion, []
+            if not nuevos and not cola:
+                return
+            partes = []
+            if nuevos:
+                partes.append(f"{len(nuevos)} correo(s) por atender nuevos")
+            if cola:
+                partes.append(f"{len(cola)} aviso(s) que guardé")
+            lista = "".join(f"<br>• {html.escape(x[:90])}" for x in cola[:3])
+            self._decir_original(f"<b>Saliste de «{html.escape(previa['titulo'][:40])}».</b> Mientras tanto: "
+                                 + " y ".join(partes) + "." + lista, 0, [("panel", "Ver"), ("cerrar", "Ok")])
+
     def _actualizar_bandeja(self):
+        self._revisar_reunion()
         from . import alerta_bandeja as AB
         try:
             equipo = self.n.equipo if self.n.cfg.permisos["ver_agenda_de"] else None
             nivel, tip = AB.estado(self.n.recordatorios(), self.n.correos_pendientes(), equipo, self.n.agendas_equipo)
         except Exception:              # nunca romper la app por la alerta
             return
+        self._ofrecer_reparto(equipo)
         if nivel != self._alerta_bandeja:
             self._alerta_bandeja = nivel
             self.tray.setIcon(AB.icono_con_punto(self.icono, nivel))
+        if self._reunion_actual and self.cfg.silencio_reuniones:
+            tip = "Agente Enaap · en reunión (silencio)\n" + tip.split("\n", 1)[-1]
         self.tray.setToolTip(tip[:120])          # Windows corta el tooltip de la bandeja en ~128
+
+    def _ofrecer_reparto(self, equipo):
+        """Supervisor: una vez al dia, si alguien esta en rojo, ofrecer el reparto sugerido."""
+        from datetime import date as _date
+        from . import tablero as T
+        hoy = _date.today().isoformat()
+        if not equipo or getattr(self, "_reparto_ofrecido", "") == hoy or self.n.foco or not es_habil(_date.today()):
+            return
+        sug = T.reparto_rojo(T.filas(equipo, self.n.agendas_equipo))
+        if not sug:
+            return
+        self._reparto_ofrecido = hoy
+        rojos = sorted({s.de.nombre.split(" ")[0] for s in sug})
+        s = sug[0]
+        self.overlay.decir(f"<b>{', '.join(rojos)} {'está' if len(rojos) == 1 else 'están'} en rojo.</b><br>"
+                           f"¿Paso «{html.escape(s.rec.titulo[:50])}» a {html.escape(s.a.nombre.split(' ')[0])}"
+                           + (f" y {len(sug) - 1} más" if len(sug) > 1 else "") + "?", 0,
+                           [("reparto_ver", "Ver propuesta"), ("cerrar", "Luego")])
+
+    def _delegados_listos(self, recs):
+        self.overlay.celebrar()
+        lista = "".join(f"<br>• {html.escape(r.titulo.replace('Seguimiento: ', '')[:60])} "
+                        f"<small>({html.escape(r.delegado.get('nombre', ''))})</small>" for r in recs[:4])
+        self.overlay.decir(f"<b>Ya cerraron lo que delegaste:</b>{lista}", 0, [("panel", "Ver"), ("cerrar", "Ok")])
 
     def _comentados(self, items):
         if self.n.foco:
@@ -852,6 +929,14 @@ class App:
         self.cfg.tam_avatar = self.overlay.tam
         self.cfg.guardar()
 
+    def reiniciar(self):
+        """Cierra y vuelve a abrir Enaap (p. ej. para restaurar una copia de seguridad)."""
+        from PySide6.QtCore import QProcess
+        extra = [a for a in sys.argv[1:] if a != "--reinicio"] + ["--reinicio"]
+        args = extra if getattr(sys, "frozen", False) else ["-m", "enaap.app"] + extra
+        self.salir()
+        QProcess.startDetached(sys.executable, args)
+
     def salir(self):
         self._guardar_posicion()
         self.atajos.detener()
@@ -890,10 +975,15 @@ def main():
     qapp = QApplication(sys.argv)
     qapp.setApplicationName("Agente Enaap")
     lock = QLockFile(str(dir_datos() / "instancia.lock"))
-    if not lock.tryLock(100):
+    if not lock.tryLock(15_000 if "--reinicio" in sys.argv else 100):   # al reiniciar, esperar a que cierre
         QMessageBox.information(None, "Agente Enaap", "Enaap ya está abierto (busca el ícono en la bandeja).")
         return 0
+    from . import respaldo
+    restaurados = respaldo.restaurar_pendiente(dir_datos())      # restauracion pedida desde Configuracion
     qapp._enaap = App(qapp)     # mantener referencia viva
+    if restaurados:
+        qapp._enaap.tray.showMessage("Agente Enaap", f"Se restauró la copia de seguridad ({restaurados} archivos).",
+                                     qapp._enaap.icono, 8000)
     return qapp.exec()
 
 

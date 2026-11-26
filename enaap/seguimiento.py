@@ -28,13 +28,14 @@ def asunto_base(asunto: str) -> str:
 
 
 def dias_habiles(desde: datetime, hasta: datetime) -> int:
-    """Dias habiles (lunes a viernes) completos entre dos momentos."""
+    """Dias habiles (lunes a viernes, sin feriados) completos entre dos momentos."""
+    from .feriados import es_habil
     if hasta <= desde:
         return 0
     d, n = desde.date(), 0
     while d < hasta.date():
         d += timedelta(days=1)
-        if d.weekday() < 5:
+        if es_habil(d):
             n += 1
     return n
 

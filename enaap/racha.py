@@ -79,7 +79,8 @@ class Historial:
     def cumplido(self, d: date) -> bool | None:
         """True cumplido, False no cumplido, None neutro (fin de semana sin actividad / sin datos)."""
         x = self.dias.get(d.isoformat())
-        libre = self.fines_libres and d.weekday() >= 5
+        from .feriados import feriado
+        libre = (self.fines_libres and d.weekday() >= 5) or bool(feriado(d))
         if not x:
             return None if (libre or d == date.today()) else False
         if self.logros(d) >= self.meta or x.get("pendientes") == 0:
@@ -133,6 +134,32 @@ class Historial:
         vals = [x["cumplido"] for x in self.serie(dias) if x["cumplido"] is not None]
         return round(100 * sum(1 for v in vals if v) / len(vals)) if vals else None
 
+    def semanas(self, n: int = 8) -> list[dict]:
+        """Ultimas n semanas (lunes ISO): completados, correos, vencidos al cierre y % de dias cumplidos."""
+        hoy = date.today()
+        lunes = hoy - timedelta(days=hoy.weekday())
+        out = []
+        for i in range(n - 1, -1, -1):
+            ini = lunes - timedelta(weeks=i)
+            comp = corr = 0
+            venc = None
+            vals = []
+            for k in range(7):
+                d = ini + timedelta(days=k)
+                if d > hoy:
+                    break
+                x = self.dias.get(d.isoformat(), {})
+                comp += int(x.get("completados", 0) or 0)
+                corr += int(x.get("correos", 0) or 0)
+                if x.get("pendientes") is not None:
+                    venc = int(x.get("vencidos", 0) or 0)          # la ultima foto de la semana
+                c = self.cumplido(d)
+                if c is not None:
+                    vals.append(c)
+            out.append({"semana": ini.isoformat(), "completados": comp, "correos": corr, "vencidos": venc or 0,
+                        "cumplimiento": round(100 * sum(1 for v in vals if v) / len(vals)) if vals else None})
+        return out
+
     def medallas(self) -> list[tuple]:
         mejor = self.mejor_racha()
         return [(n, icono, texto, mejor >= n) for n, icono, texto in MEDALLAS]
@@ -144,5 +171,5 @@ class Historial:
         return {"racha": self.racha(), "mejor_racha": self.mejor_racha(), "meta": self.meta,
                 "hoy": self.logros(), "logros_7d": sum(x["logros"] for x in semana),
                 "pendientes": hoy.get("pendientes"), "vencidos": hoy.get("vencidos", 0),
-                "cumplimiento_7d": self.cumplimiento(7),
+                "cumplimiento_7d": self.cumplimiento(7), "semanas": self.semanas(8),
                 "actualizado": datetime.now().replace(microsecond=0).isoformat()}

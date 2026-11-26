@@ -51,9 +51,8 @@ def siguiente(regla: str, desde: datetime, ahora: datetime | None = None) -> dat
         if tipo == "diario":
             d = d + timedelta(days=1)
         elif tipo == "laborables":
-            d = d + timedelta(days=1)
-            while d.weekday() >= 5:
-                d += timedelta(days=1)
+            from .feriados import siguiente_habil
+            d = siguiente_habil(d)
         elif tipo == "semanal":
             dias = {int(x) for x in arg.split(",") if x.strip().isdigit()} or {desde.weekday()}
             d = d + timedelta(days=1)
@@ -83,7 +82,7 @@ def primera(regla: str, hora: tuple[int, int], ahora: datetime) -> datetime:
     candidato = hoy if hoy > ahora else None
     tipo, _, arg = regla.partition(":")
     if candidato:
-        ok = (tipo == "diario" or (tipo == "laborables" and hoy.weekday() < 5)
+        ok = (tipo == "diario" or (tipo == "laborables" and _habil(hoy))
               or (tipo == "semanal" and str(hoy.weekday()) in arg.split(","))
               or (tipo == "mensual" and arg.isdigit() and hoy.day == min(int(arg), _ultimo(hoy.year, hoy.month)))
               or (tipo == "fin_de_mes" and hoy.day == _ultimo(hoy.year, hoy.month)))
@@ -111,3 +110,8 @@ def describir(regla: str) -> str:
     if tipo == "anual":
         return "cada año"
     return ""
+
+
+def _habil(d) -> bool:
+    from .feriados import es_habil
+    return es_habil(d)

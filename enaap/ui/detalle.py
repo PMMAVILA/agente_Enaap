@@ -34,7 +34,7 @@ class DialogoDetalle(QDialog):
         self.n, self.rec, self.ajena = nucleo, rec, ajena
         self.setWindowTitle(rec.titulo)
         self.setStyleSheet(QSS)
-        self.resize(560, 560)
+        self.resize(600, 660)
         v = QVBoxLayout(self)
         v.addWidget(QLabel(f"<b style='font-size:17px'>{rec.titulo}</b><br><span style='color:#4A7560'>"
                            f"{cuando or 'sin hora'} · prioridad {NOMBRE_PRIORIDAD[rec.prioridad].lower()}"
@@ -61,6 +61,30 @@ class DialogoDetalle(QDialog):
         fila_c.addWidget(self.l_comp)
         fila_c.addStretch(1)
         v.addLayout(fila_c)
+        # proyecto, bloqueo y cronometro
+        from PySide6.QtWidgets import QComboBox
+        fila_p = QHBoxLayout()
+        self.c_proy = QComboBox(editable=True)
+        self.c_proy.addItem("")
+        for p, _h, _t in nucleo.proyectos():
+            self.c_proy.addItem(p)
+        self.c_proy.setCurrentText(rec.proyecto)
+        self.c_proy.lineEdit().setPlaceholderText("Proyecto (opcional)")
+        self.c_proy.setMinimumWidth(170)
+        self.e_bloq = QLineEdit(rec.bloqueado_por, placeholderText="Bloqueada: esperando a… (vacío = no)")
+        fila_p.addWidget(QLabel("Proyecto:"))
+        fila_p.addWidget(self.c_proy)
+        fila_p.addWidget(self.e_bloq, 1)
+        v.addLayout(fila_p)
+        fila_t = QHBoxLayout()
+        self.l_cron = QLabel(objectName="sub")
+        self.b_cron = _boton("", True, "recordatorio")
+        self.b_cron.clicked.connect(self._alternar_cron)
+        fila_t.addWidget(self.b_cron)
+        fila_t.addWidget(self.l_cron)
+        fila_t.addStretch(1)
+        v.addLayout(fila_t)
+        self._pintar_cron()
         self.e_detalle = QPlainTextEdit(rec.detalle, placeholderText="Notas de la tarea…")
         self.e_detalle.setMaximumHeight(100)
         v.addWidget(self.e_detalle)
@@ -131,11 +155,29 @@ class DialogoDetalle(QDialog):
         self._barra()
         if ajena:                                   # tarea de otra persona: solo se comenta
             self.e_detalle.setReadOnly(True)
-            for w in (self.k_comp, self.e_comp, self.e_paso, b_quitar, self.b_hecho, b_guardar):
+            for w in (self.k_comp, self.e_comp, self.e_paso, b_quitar, self.b_hecho, b_guardar, self.b_cron):
                 w.setVisible(False)
+            self.c_proy.setEnabled(False)
+            self.e_bloq.setReadOnly(True)
             self.lista.setEnabled(False)
             self.seg.elegir("bitacora")
             self.e_com.setFocus()
+
+    def _pintar_cron(self):
+        from ..tiempos import texto
+        r = self.rec
+        self.b_cron.setText(" Detener cronómetro" if r.cron_inicio else " Iniciar cronómetro")
+        seg = r.segundos_trabajados
+        self.l_cron.setText((f"⏱ {texto(seg)} trabajados" if seg >= 60 else "Sin tiempo registrado")
+                            + (" · en marcha" if r.cron_inicio else ""))
+        self.b_cron.setVisible(r.pendiente and not r.es_reunion and not self.ajena)
+
+    def _alternar_cron(self):
+        if self.rec.cron_inicio:
+            self.n.detener_cron(self.rec)
+        else:
+            self.n.iniciar_cron(self.rec)
+        self._pintar_cron()
 
     def _llenar_bitacora(self):
         from datetime import datetime
@@ -225,6 +267,13 @@ class DialogoDetalle(QDialog):
         self.rec.pasos = self._pasos()
         self.rec.detalle = self.e_detalle.toPlainText().strip()
         self.rec.compromiso = self.e_comp.date().toString("yyyy-MM-dd") if self.k_comp.isChecked() else None
+        self.rec.proyecto = self.c_proy.currentText().strip().lstrip("#")[:40]
+        bloq = self.e_bloq.text().strip()
+        if bloq != (self.rec.bloqueado_por or ""):
+            if bloq:
+                self.n.bloquear(self.rec, bloq)
+            else:
+                self.n.desbloquear(self.rec)
         self.n.guardar(self.rec)
         self.n._cambio()
         if cerrar:

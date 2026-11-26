@@ -27,6 +27,7 @@ class Interpretacion:
     prioridad: str
     descripcion: str            # texto para mostrar: «mañana 10:00 · reunión de 1 h»
     repetir: str = ""           # regla de repeticion (repetir.py) si dice «todos los lunes», «cada mes»…
+    proyecto: str = ""          # «#cierre» al escribir
 
 
 def _sin_tildes(t: str) -> str:
@@ -35,6 +36,11 @@ def _sin_tildes(t: str) -> str:
 
 def interpretar(texto: str, ahora: datetime | None = None) -> Interpretacion:
     ahora = ahora or datetime.now()
+    proyecto = ""
+    m_p = re.search(r"(?<!\S)#([^\s#]{1,40})", texto)
+    if m_p:
+        proyecto = m_p.group(1).strip(".,;:")
+        texto = texto[:m_p.start()] + texto[m_p.end():]
     original = " ".join(texto.split())
     t = _sin_tildes(original.lower())
     quitar: list[tuple[int, int]] = []
@@ -188,4 +194,7 @@ def interpretar(texto: str, ahora: datetime | None = None) -> Interpretacion:
     if repetir:
         from .repetir import describir
         partes.append(f"↻ {describir(repetir)}")
-    return Interpretacion(titulo, fecha, hora is not None, es_reunion, prioridad, " · ".join(partes), repetir)
+    if proyecto:
+        partes.append(f"#{proyecto}")
+    return Interpretacion(titulo, fecha, hora is not None, es_reunion, prioridad, " · ".join(partes), repetir,
+                          proyecto)

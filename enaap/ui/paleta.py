@@ -409,13 +409,14 @@ class Paleta(QWidget):
 
         def crear_rec():
             fecha = i.fecha.isoformat() if i.fecha and i.con_hora else None
-            self.n.crear(i.titulo, destinos, prioridad=i.prioridad, fecha=fecha, repetir=i.repetir)
+            self.n.crear(i.titulo, destinos, prioridad=i.prioridad, fecha=fecha, repetir=i.repetir, proyecto=i.proyecto)
             self.app.overlay.decir(f"Anotado: <b>{i.titulo}</b>" + (f" · {i.descripcion}" if i.descripcion else ""), 4)
 
         def crear_reunion():
             ini = i.fecha if i.fecha and i.con_hora else (datetime.now() + timedelta(hours=1)).replace(minute=0)
             self.n.nueva_reunion(i.titulo, ini, ini + timedelta(hours=1), 15, destinos,
-                                 prioridad=i.prioridad if i.prioridad != "media" else "alta", repetir=i.repetir)
+                                 prioridad=i.prioridad if i.prioridad != "media" else "alta", repetir=i.repetir,
+                                 proyecto=i.proyecto)
             self.app.overlay.decir(f"Reunión creada: <b>{i.titulo}</b> · {ini:%d/%m %H:%M}", 4)
 
         desc = i.descripcion or "pendiente de hoy"

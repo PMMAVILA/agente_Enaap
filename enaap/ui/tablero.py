@@ -86,8 +86,15 @@ class TableroEquipo(QWidget):
         self.l_alerta = QLabel(wordWrap=True)
         self.l_alerta.setStyleSheet("background: #FBF0DA; color: #7A5010; border-radius: 12px; padding: 10px 14px;"
                                     " font-weight: 600;")
-        self.l_alerta.hide()
-        v.addWidget(self.l_alerta)
+        self.caja_alerta = QWidget()
+        ha = QHBoxLayout(self.caja_alerta)
+        ha.setContentsMargins(0, 0, 0, 0)
+        ha.addWidget(self.l_alerta, 1)
+        self.b_reparto = _boton("Ver reparto sugerido", "equipo", False)
+        self.b_reparto.clicked.connect(self.reparto_sugerido)
+        ha.addWidget(self.b_reparto)
+        self.caja_alerta.hide()
+        v.addWidget(self.caja_alerta)
         self.l_reto = QLabel(wordWrap=True)
         self.l_reto.setStyleSheet("background: #EFE8FB; color: #4B2E8C; border-radius: 12px; padding: 10px 14px;"
                                   " font-weight: 600;")
@@ -118,8 +125,8 @@ class TableroEquipo(QWidget):
 
         fila = QHBoxLayout()
         b_agenda = _boton("Ver su agenda", "agenda")
-        b_tarea = _boton("Asignarle una tarea", "mas")
-        b_bal = _boton("Sugerir balanceo", "equipo", False)
+        b_tarea = _boton("Asignar tarea", "mas")
+        b_bal = _boton("Balancear", "equipo", False)
         b_aviso = _boton("Enviar aviso", "enviado")
         b_aviso.clicked.connect(self._aviso)
         b_reto = _boton("Reto", "avance")
@@ -128,6 +135,9 @@ class TableroEquipo(QWidget):
         b_rep = _boton("Reporte semanal", "avance")
         b_rep.setToolTip("Excel con el equipo, las actas y los avisos de la semana")
         b_rep.clicked.connect(self.pedir_reporte.emit)
+        b_tend = _boton("Tendencias", "avance")
+        b_tend.setToolTip("Últimas 8 semanas por persona: completadas, correos, vencidos y cumplimiento")
+        b_tend.clicked.connect(self._tendencias)
         b_act = _boton("", "refrescar")
         b_act.setToolTip("Actualizar")
         b_agenda.clicked.connect(self._ver_agenda)
@@ -135,7 +145,15 @@ class TableroEquipo(QWidget):
         b_bal.clicked.connect(self._balancear)
         b_act.clicked.connect(self.n.refrescar_equipo)
         self.l_est = QLabel(objectName="sub")
-        for w in (b_agenda, b_tarea, b_aviso, b_reto, b_rep, b_bal):
+        from PySide6.QtWidgets import QMenu
+        from .iconos import icono as icono_svg
+        b_mas = _boton("Más", "mas")
+        menu = QMenu(b_mas)
+        menu.addAction(icono_svg("avance"), "Tendencias (8 semanas)", self._tendencias)
+        menu.addAction(icono_svg("avance"), "Reporte semanal (Excel)", self.pedir_reporte.emit)
+        menu.addAction(icono_svg("avance"), "Reto de la semana", self.pedir_retos.emit)
+        b_mas.setMenu(menu)
+        for w in (b_agenda, b_tarea, b_aviso, b_mas, b_bal):
             fila.addWidget(w)
         fila.addStretch(1)
         fila.addWidget(self.l_est)
@@ -195,10 +213,14 @@ class TableroEquipo(QWidget):
                                 + (f"lo cumplen: {', '.join(cumplen)}" if cumplen else "aún nadie lo cumple"))
         self.l_reto.setVisible(bool(reto))
         altos = [f.nombre for f in equipo if f.nivel == "alta"]
+        self._reparto = T.reparto_rojo(self._filas)
         if altos:
-            self.l_alerta.setText(f"Carga alta: {', '.join(altos)}. «Sugerir balanceo» propone pasar tareas "
-                                  "a quien tiene menos.")
+            self.l_alerta.setText(f"🔴 En rojo: {', '.join(altos)}."
+                                  + (f" Te propongo mover {len(self._reparto)} tarea(s) a quien tiene menos carga."
+                                     if self._reparto else " Nadie tiene espacio para recibir tareas ahora."))
+        self.b_reparto.setVisible(bool(self._reparto))
         self.l_alerta.setVisible(bool(altos))
+        self.caja_alerta.setVisible(bool(altos))
         if self.n.red_ok is False:
             self.l_est.setText(f"La carpeta {self.n.cfg.carpeta_red} no responde")
         elif self.n.equipo_actualizado:
@@ -232,6 +254,23 @@ class TableroEquipo(QWidget):
         f = self._sel()
         DialogoAviso(self.n, self, [f.usuario] if f and not f.soy_yo else None).exec()
 
+    def _tendencias(self):
+        from .tendencias import DialogoTendencias
+        DialogoTendencias(self.n, self).exec()
+
+    def reparto_sugerido(self):
+        sug = getattr(self, "_reparto", None) or T.reparto_rojo(self._filas)
+        if not sug:
+            QMessageBox.information(self, "Reparto", "Nadie está en rojo ahora mismo.")
+            return
+        d = DialogoBalanceo(sug, self, "Reparto sugerido",
+                            "<b>Para aliviar a quien está en rojo</b> te propongo pasar estas tareas a quien tiene "
+                            "menos carga. Desmarca las que no quieras mover.")
+        if d.exec():
+            for s in d.elegidas():
+                self.n.reasignar(s.rec, s.a.usuario, s.a.nombre)
+            self.l_est.setText(f"Reasignando {len(d.elegidas())} tarea(s)…")
+
     def _balancear(self):
         sug = T.sugerir_balanceo(self._filas)
         if not sug:
@@ -245,14 +284,14 @@ class TableroEquipo(QWidget):
 
 
 class DialogoBalanceo(QDialog):
-    def __init__(self, sug: list, parent=None):
+    def __init__(self, sug: list, parent=None, titulo: str = "Sugerir balanceo", intro: str = ""):
         super().__init__(parent)
-        self.setWindowTitle("Sugerir balanceo")
+        self.setWindowTitle(titulo)
         self.setStyleSheet(QSS)
         self.resize(560, 120 + 44 * len(sug))
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b>Te propongo pasar estas tareas</b> de quien tiene más carga a quien tiene menos. "
-                           "Desmarca las que no quieras mover.", wordWrap=True))
+        v.addWidget(QLabel(intro or "<b>Te propongo pasar estas tareas</b> de quien tiene más carga a quien tiene "
+                           "menos. Desmarca las que no quieras mover.", wordWrap=True))
         self.cajas = []
         for s in sug:
             txt = (f"«{s.rec.titulo}» — de {s.de.nombre} a {s.a.nombre}"

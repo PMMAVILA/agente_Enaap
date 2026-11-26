@@ -425,9 +425,17 @@ class Panel(QWidget):
         b_hist = _boton_ic("Historial", "resumen")
         b_hist.setToolTip("Correos atendidos y tareas terminadas, día por día")
         b_hist.clicked.connect(self.pedir_historial.emit)
+        self.c_proy = QComboBox()
+        self.c_proy.setToolTip("Ver solo las tareas de un proyecto")
+        self.c_proy.currentIndexChanged.connect(lambda *_: self.refrescar_hoy())
+        self.c_proy.hide()
+        self.c_proy.setMinimumWidth(220)
         v.addWidget(_fila(self.seg_hoy, "stretch", b_hist, b_plan))
         if self.n.cfg.puede("correo"):
-            v.addWidget(_fila(self.l_estado_hoy, "stretch", QLabel("Correos:", objectName="sub"), self.c_orden_hoy))
+            v.addWidget(_fila(self.c_proy, self.l_estado_hoy, "stretch", QLabel("Correos:", objectName="sub"),
+                              self.c_orden_hoy))
+        else:
+            v.addWidget(_fila(self.c_proy, "stretch"))
         self.lista_hoy = ListaHoy()
         self.lista_hoy.marcado.connect(self._marcado_hoy)
         self.lista_hoy.abrir.connect(self._abrir_item_hoy)
@@ -452,12 +460,12 @@ class Panel(QWidget):
         prioridad = i.prioridad if i.prioridad != "media" else self.c_rapido.currentData()
         if i.es_reunion and i.fecha and i.con_hora:
             self.n.nueva_reunion(i.titulo, i.fecha, i.fecha + timedelta(hours=1), 15, destinos, prioridad=prioridad,
-                                 repetir=i.repetir)
+                                 repetir=i.repetir, proyecto=i.proyecto)
             txt = f"Reunión creada · {i.descripcion}"
         else:
             fecha = i.fecha.isoformat() if i.fecha and i.con_hora else (
                 i.fecha.replace(hour=9).isoformat() if i.fecha and i.fecha.date() > date.today() else None)
-            self.n.crear(i.titulo, destinos, prioridad=prioridad, fecha=fecha, repetir=i.repetir)
+            self.n.crear(i.titulo, destinos, prioridad=prioridad, fecha=fecha, repetir=i.repetir, proyecto=i.proyecto)
             txt = "Agregado" + (f" · {i.descripcion}" if i.descripcion else " a tus pendientes de hoy")
         self.e_rapido.clear()
         self.aviso.mostrar(txt)
@@ -526,6 +534,16 @@ class Panel(QWidget):
         if r.repetir:
             from ..repetir import describir
             extra.append(f"↻ {describir(r.repetir)}")
+        if r.proyecto:
+            extra.insert(0, f"#{r.proyecto}")
+        if r.bloqueado_por:
+            desde = parse_iso(r.bloqueado_desde)
+            extra.insert(0, f"⛔ esperando a {r.bloqueado_por}" + (f" desde el {desde:%d/%m}" if desde else ""))
+        from ..tiempos import texto as t_txt
+        if r.cron_inicio:
+            extra.insert(0, f"⏱ {t_txt(r.segundos_trabajados)} en marcha")
+        elif (r.tiempo_seg or 0) >= 60:
+            extra.append(f"⏱ {t_txt(r.tiempo_seg)}")
         if r.bitacora:                                   # ultimo comentario de la bitacora
             u = r.bitacora[-1]
             quien = "tú" if u.get("por") == self.n.cfg.usuario else (u.get("por_nombre") or "").split(" ")[0]
@@ -538,12 +556,31 @@ class Panel(QWidget):
                 "prio": r.prioridad, "hecho": completado, "completado": completado,
                 "hora": hora, "vencido": r.vencido and not completado}
 
+    def _llenar_proyectos(self):
+        proyectos = self.n.proyectos()
+        actual = self.c_proy.currentData()
+        self.c_proy.blockSignals(True)
+        self.c_proy.clear()
+        self.c_proy.addItem("Todos los proyectos", None)
+        for p, h, t in proyectos:
+            self.c_proy.addItem(f"#{p}  · {h}/{t} ({round(100 * h / t) if t else 0}%)", p)
+        i = self.c_proy.findData(actual)
+        self.c_proy.setCurrentIndex(i if i >= 0 else 0)
+        self.c_proy.blockSignals(False)
+        self.c_proy.setVisible(bool(proyectos))
+
     def refrescar_hoy(self):
         self._mostrar_racha()
         recs = self.n.recordatorios()
         hoy = date.today()
-        pend = [r for r in recs if r.pendiente and (not r.dt or r.dt.date() <= hoy + timedelta(days=1))]
-        futuros = [r for r in recs if r.pendiente and r not in pend]
+        self._llenar_proyectos()
+        proy = self.c_proy.currentData()
+        if proy:
+            recs = [r for r in recs if r.proyecto == proy]
+        bloqueadas = [r for r in recs if r.pendiente and r.bloqueado_por]
+        pend = [r for r in recs if r.pendiente and not r.bloqueado_por
+                and (not r.dt or r.dt.date() <= hoy + timedelta(days=1))]
+        futuros = [r for r in recs if r.pendiente and r not in pend and not r.bloqueado_por]
         hechos = [r for r in recs if not r.pendiente and (parse_iso(r.hecho_en) or datetime.min).date() == hoy]
         correos = self.n.correos_pendientes() if self.n.cfg.puede("correo") else []
         de_hoy = self.n.atendidos.de_hoy()          # solo los atendidos HOY
@@ -586,6 +623,9 @@ class Panel(QWidget):
                  "hora": ""} for a in avisos], "✔ entendido · doble clic: responder"))
         secciones += [("Tareas y reuniones", [self._fila_rec(r) for r in pend] or
                       [{"tipo": "nota", "titulo": "Nada pendiente por ahora. Escribe arriba para agregar algo."}], "")]
+        if bloqueadas:
+            secciones.append(("Esperando a otros (bloqueadas)", [self._fila_rec(r) for r in bloqueadas],
+                              "no cuentan como atraso · clic derecho: desbloquear"))
         if self.n.cfg.puede("correo"):
             varias = self._varias_cuentas()          # una sola vez (antes: por cada correo)
             ordenados = self._ordenar(correos)
@@ -601,6 +641,9 @@ class Panel(QWidget):
             filas = []
             for c in ordenados[:TOPE_CHECKLIST]:
                 det = f"{c.remitente} · {c.motivo}" if c.remitente else c.motivo
+                if c.plazo and not c.compromiso:
+                    from ..plazos import texto_corto
+                    det = texto_corto(c.plazo, c.plazo_frase) + " · " + det.replace(f"pide «{c.plazo_frase}», ", "")
                 n_hilo = len(self._hilos_hoy.get(c.id, [c]))
                 if n_hilo > 1:
                     det = f"💬 {n_hilo} en la conversación · " + det
@@ -647,7 +690,8 @@ class Panel(QWidget):
                        "hecho": True, "completado": True} for c in atendidos_hoy[:15]]
             secciones.append(("Completado hoy", filas, ""))
         # pestañas: cada seccion pertenece a una vista
-        grupo = {"Avisos del equipo": "tareas", "Tareas y reuniones": "tareas", "Esperando respuesta": "tareas",
+        grupo = {"Avisos del equipo": "tareas", "Tareas y reuniones": "tareas",
+                 "Esperando a otros (bloqueadas)": "tareas", "Esperando respuesta": "tareas",
                  "Próximos días": "tareas", "Correos por atender": "correos",
                  "En copia y comunicados (opcional)": "opcionales", "Completado hoy": "hecho"}
         cuenta = {}
@@ -862,9 +906,8 @@ class Panel(QWidget):
     def opciones_despues() -> list[tuple[str, datetime]]:
         """«Para después»: en 1 hora, esta tarde, mañana 9:00, el lunes 9:00."""
         ahora = datetime.now().replace(second=0, microsecond=0)
-        manana = ahora.date() + timedelta(days=1)
-        while manana.weekday() >= 5:
-            manana += timedelta(days=1)
+        from ..feriados import siguiente_habil
+        manana = siguiente_habil(ahora.date())
         lunes = ahora.date() + timedelta(days=(7 - ahora.weekday()) % 7 or 7)
         out = [("En 1 hora", ahora + timedelta(hours=1))]
         if ahora.hour < 15:
@@ -922,7 +965,10 @@ class Panel(QWidget):
             if not c:
                 return
             m.addAction(icono_svg("abrir"), "Abrir", lambda: self.n.abrir_correo(c))
+            self._menu_plazo(m, c)
             self._menu_compromiso(m, c.compromiso, lambda f, c=c: self.n.comprometer_correo(c, f))
+            if self.n.cfg.carpeta_red:
+                m.addAction(icono_svg("equipo"), "Delegar a…", lambda: self._delegar(c))
             self._menu_despues(m, c)
             sub = m.addMenu(icono_svg("correo"), "Responder con…")
             for p in self.n.plantillas_respuesta().items:
@@ -942,6 +988,10 @@ class Panel(QWidget):
             self._menu_compromiso(m, r.compromiso, lambda f, r=r: self.n.comprometer(r, f))
             m.addAction(icono_svg("recordatorio"), "Posponer 1 hora", lambda: self.n.posponer(r, 60))
             m.addAction(icono_svg("agenda"), "Pasar a mañana", lambda: self._rec_a_manana(r))
+            from .delegar import menu_tarea
+            m.addSeparator()
+            menu_tarea(self, m, r)
+            m.addSeparator()
             m.addAction(icono_svg("check"), "Marcar hecho", lambda: self.n.completar(r, True))
         elif d["tipo"] == "seguimiento":
             m.addAction(icono_svg("enviado"), "Insistir", lambda: self.n.insistir(d["id"]))
@@ -950,6 +1000,18 @@ class Panel(QWidget):
         elif d["tipo"] == "aviso":
             m.addAction(icono_svg("check"), "Entendido", lambda: self.n.confirmar_aviso(d["id"]))
         m.exec(pos)
+
+    def _menu_plazo(self, m, c):
+        if c.plazo and not c.compromiso:
+            from datetime import date as _d
+            f = _d.fromisoformat(c.plazo)
+            m.addAction(icono_svg("agenda"), f"Comprometerme para el {f:%d/%m} (lo pide: «{c.plazo_frase[:30]}»)",
+                        lambda: (self.n.comprometer_correo(c, c.plazo),
+                                 self.aviso.mostrar(f"Compromiso para el {f:%d/%m}")))
+
+    def _delegar(self, c):
+        from .delegar import delegar
+        delegar(self.n, c, self, self.aviso)
 
     def _atender_lote(self, correos: list, nombre: str):
         if QMessageBox.question(self, "Atender", f"¿Marcar los {len(correos)} correos de «{nombre}» como atendidos?") \
@@ -1079,6 +1141,8 @@ class Panel(QWidget):
         self._menu_comp = menu_mas.addMenu(icono_svg("agenda"), "Comprometerme para…")
         self._menu_comp.aboutToShow.connect(self._llenar_menu_comp)
         menu_mas.addAction(icono_svg("recordatorio"), "Recordármelo en…", self._recordar_correo)
+        menu_mas.addAction(icono_svg("equipo"), "Delegar a alguien del equipo…",
+                           lambda: self._correo_sel() and self._delegar(self._correo_sel()))
         menu_mas.addAction(icono_svg("avance"), "Exportar a Excel", self._exportar_excel)
         menu_mas.addAction(icono_svg("buscar"), "¿Falta un correo?", self._diagnostico_correo)
         b_mas.setMenu(menu_mas)
@@ -1097,6 +1161,12 @@ class Panel(QWidget):
         if not cs:
             m.addAction("Elige uno o varios correos").setEnabled(False)
             return
+        if len(cs) == 1 and cs[0].plazo and not cs[0].compromiso:
+            from datetime import date as _d
+            f = _d.fromisoformat(cs[0].plazo)
+            m.addAction(f"El {f:%d/%m} (lo pide el correo: «{cs[0].plazo_frase[:30]}»)",
+                        lambda c=cs[0]: self.n.comprometer_correo(c, c.plazo))
+            m.addSeparator()
 
         def aplicar(f, cs=cs):
             for c in cs:

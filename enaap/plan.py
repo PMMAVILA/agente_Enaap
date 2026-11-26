@@ -75,9 +75,12 @@ def _orden_tarea(r, ahora: datetime):
     return (rango, r.dt or datetime.max, r.creado)
 
 
-def armar(recordatorios: list, reuniones: list[dict], correos: list, cfg, ahora: datetime | None = None) -> Plan:
-    """recordatorios: pendientes propios; reuniones: dicts con inicio/fin/titulo; correos: pendientes."""
+def armar(recordatorios: list, reuniones: list[dict], correos: list, cfg, ahora: datetime | None = None,
+          duraciones: dict | None = None) -> Plan:
+    """recordatorios: pendientes propios; reuniones: dicts con inicio/fin/titulo; correos: pendientes.
+    duraciones: minutos por prioridad (tiempos reales); por defecto DURACION."""
     ahora = ahora or datetime.now()
+    DUR = dict(DURACION, **(duraciones or {}))
     hoy = ahora.date()
     j_ini = datetime.combine(hoy, _hora(getattr(cfg, "jornada_inicio", ""), "08:30"))
     j_fin = datetime.combine(hoy, _hora(getattr(cfg, "jornada_fin", ""), "17:30"))
@@ -106,6 +109,7 @@ def armar(recordatorios: list, reuniones: list[dict], correos: list, cfg, ahora:
 
     from .compromiso import a_dt as _comp
     tareas = sorted([r for r in recordatorios if r.pendiente and not r.es_reunion
+                     and not getattr(r, "bloqueado_por", "")
                      and (not r.dt or r.dt.date() <= hoy or ((_comp(getattr(r, "compromiso", None)) or datetime.max)
                                                               .date() <= hoy))],
                     key=lambda r: _orden_tarea(r, ahora))
@@ -116,14 +120,14 @@ def armar(recordatorios: list, reuniones: list[dict], correos: list, cfg, ahora:
     if len(criticos) >= 2:
         for h in huecos:
             if h[1] - h[0] >= timedelta(minutes=50):
-                minutos = min(90, max(50, sum(DURACION[r.prioridad] for r in criticos[:3])))
+                minutos = min(90, max(50, sum(DUR[r.prioridad] for r in criticos[:3])))
                 minutos = min(minutos, int((h[1] - h[0]).total_seconds() // 60))
                 dentro = []
                 usado = 0
                 for r in criticos:
-                    if usado + DURACION[r.prioridad] <= minutos or not dentro:
+                    if usado + DUR[r.prioridad] <= minutos or not dentro:
                         dentro.append(r)
-                        usado += DURACION[r.prioridad]
+                        usado += DUR[r.prioridad]
                 fin = h[0] + timedelta(minutes=minutos)
                 fijos.append(Bloque(h[0], fin, "foco", "Concentración: " + ", ".join(r.titulo for r in dentro[:3]),
                                     [r.id for r in dentro], "critica"))
@@ -160,7 +164,7 @@ def armar(recordatorios: list, reuniones: list[dict], correos: list, cfg, ahora:
         if k == 2 and not correos_puestos:
             poner_correos(importantes, "Responder correos importantes")
             correos_puestos = True
-        ok = colocar(DURACION[r.prioridad], lambda i, f, r=r: Bloque(i, f, "tarea", r.titulo, [r.id], r.prioridad,
+        ok = colocar(DUR[r.prioridad], lambda i, f, r=r: Bloque(i, f, "tarea", r.titulo, [r.id], r.prioridad,
                                                                      "vencida" if r.vencido else ""))
         if not ok:
             pendientes.append(r.titulo)

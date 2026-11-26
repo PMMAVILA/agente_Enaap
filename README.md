@@ -128,9 +128,16 @@ vencidos, críticos, correos por atender, enviados sin respuesta, racha, logros 
 la semana y si está en línea o concentrado. Arriba, los totales del equipo y una alerta si
 alguien tiene carga alta.
 
-- **Sugerir balanceo**: propone pasar tareas no críticas (primero las vencidas) de quien tiene
+- **Balancear**: propone pasar tareas no críticas (primero las vencidas) de quien tiene
   más carga a quien tiene menos; marcas las que quieras y se reasignan con un clic.
-- **Ver su agenda** / **Asignarle una tarea**, o doble clic en la persona.
+- **Reparto sugerido**: si alguien está en rojo, la alerta trae el botón **Ver reparto sugerido**
+  con 1 o 2 tareas por persona para pasar a quien tiene menos carga (y no está en rojo). Una vez
+  al día el avatar también lo ofrece: «Luis está en rojo. ¿Paso «X» a Ana?». No mueve tareas
+  bloqueadas ni con el cronómetro en marcha.
+- **Más → Tendencias**: las últimas 8 semanas por persona (tareas completadas, correos atendidos,
+  vencidos al cierre y % de cumplimiento de la meta) en barras, con una flecha que compara la
+  semana actual con las 3 anteriores. Se exporta a Excel con un gráfico por indicador.
+- **Ver su agenda** / **Asignar tarea**, o doble clic en la persona.
 - Los datos salen de la carpeta compartida: cada Enaap publica su avance al sincronizar.
 
 ## Avisos del supervisor
@@ -167,6 +174,56 @@ Ctrl+K «reporte», **Tablero del equipo → Reporte semanal**, o el viernes des
 Enaap lo ofrece solo. Hojas: **Mi semana** (logros por día con gráfico, meta, racha,
 concentración), y para supervisor/ejecutivo **Equipo** (carga, vencidos, correos, sin respuesta),
 **Actas** (acuerdos y tareas cumplidas/pendientes) y **Avisos** (quién los leyó).
+
+## Delegar un correo
+
+En Hoy (clic derecho) o en Correos → **Más → Delegar a alguien del equipo…** eliges a la persona,
+una nota y el plazo (si el correo pide uno, ya viene puesto). A ella le llega como tarea en su
+agenda con el asunto, el remitente y el texto del correo. A ti te queda «Seguimiento: …» como
+**bloqueada** esperando a esa persona, el correo pasa a atendido, sus comentarios de bitácora te
+llegan, y cuando ella la cierra tu seguimiento se cierra solo con un aviso. Necesita la carpeta de
+red.
+
+## Plazos dentro del correo
+
+Enaap lee el asunto y el texto del correo y detecta plazos como «para el viernes», «antes del 30»,
+«a más tardar mañana», «plazo: 15/12», «en 3 días hábiles», «fin de mes» o «hoy mismo». En Hoy se
+ve «📅 pide «para el viernes» (vie 27/11)», el correo sube de prioridad si el plazo es en 3 días o
+menos, y con clic derecho → **Comprometerme para el 27/11** lo conviertes en compromiso.
+
+## Proyectos, bloqueadas y cronómetro
+
+- **Proyectos:** al escribir una tarea agrega `#Cierre2026`, o elígelo en el detalle o con clic
+  derecho → Proyecto. En Hoy aparece el filtro **Todos los proyectos** con el avance de cada uno
+  («#Cierre 2026 · 3/8 (38%)»).
+- **Bloqueadas:** clic derecho → **Bloqueada: esperando a…** (una persona, un área o «firma de
+  gerencia»). Pasan a la sección «Esperando a otros», no cuentan como atraso ni entran al Plan del
+  día, y cada N días hábiles (Configuración → Jornada) Enaap te recuerda hacer seguimiento.
+- **Cronómetro:** clic derecho → **▶ Iniciar cronómetro** (o desde el detalle). Solo corre uno a la
+  vez y se detiene al marcar la tarea hecha. Con 3 o más tareas medidas por prioridad, el Plan del
+  día usa tus tiempos reales (la mediana) en lugar de los fijos.
+
+## Días hábiles con feriados del Perú
+
+Los feriados nacionales (incluidos Jueves y Viernes Santo) ya vienen cargados. En Configuración →
+Jornada agregas los **días no laborables** de tu institución, y el supervisor puede dejar
+`feriados.json` en la carpeta de red (`["2026-12-24", {"fecha": "2026-12-31", "motivo": "Cierre"}]`)
+para todo el equipo. Se respetan en las plantillas («día hábil 3»), los repetitivos «de lunes a
+viernes», «pasar a mañana», el seguimiento de enviados, la racha y el plan/cierre del día.
+
+## Silencio durante reuniones
+
+Mientras dura una reunión de tu agenda (propia, Outlook, Thunderbird o Google), el avatar no habla:
+guarda lo que iba a decir y al terminar te resume «Saliste de «Comité». Mientras tanto: 3 correos
+nuevos y 2 avisos que guardé». Los recordatorios de reuniones y lo crítico sí pasan. Se desactiva
+en Configuración → Jornada.
+
+## Copia de seguridad
+
+Una vez al día Enaap guarda un `.zip` con tus tareas, ajustes, historial, bitácoras y plantillas en
+la carpeta `respaldos` de tus datos, y conserva las últimas 14 (configurable). En Configuración →
+**Copia de seguridad**: crear una copia ahora, abrir la carpeta o **Restaurar…**: eliges la copia,
+Enaap guarda antes cómo están tus datos ahora (por si te arrepientes) y se reinicia con la copia.
 
 ## Bitácora de cada tarea
 

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 DEFECTO = [
@@ -43,7 +43,8 @@ def nombre_de(remitente: str) -> str:
 
 def completar(texto: str, correo=None, mi_nombre: str = "", hoy: date | None = None) -> str:
     hoy = hoy or date.today()
-    manana = hoy + timedelta(days=1 if hoy.weekday() < 4 else 7 - hoy.weekday())     # el viernes: el lunes
+    from .feriados import siguiente_habil
+    manana = siguiente_habil(hoy)                                                   # el viernes: el lunes
     campos = {"nombre": nombre_de(getattr(correo, "remitente", "")) if correo else "",
               "asunto": getattr(correo, "asunto", "") if correo else "",
               "fecha": f"{hoy:%d/%m/%Y}", "manana": f"{manana:%d/%m/%Y}", "mi_nombre": mi_nombre}

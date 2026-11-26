@@ -58,6 +58,15 @@ def evaluar_correo(c: Correo, asuntos: dict) -> Correo:
     elif c.rol in ("copia", "otro"):
         puntaje *= 0.6
         motivos.insert(0, "estás en copia" if c.rol == "copia" else "enviado a un grupo")
+    if c.plazo and not c.compromiso and not c.opcional_por:     # el correo pide una fecha
+        try:
+            from datetime import date
+            dias = (date.fromisoformat(c.plazo) - date.today()).days
+        except ValueError:
+            dias = 99
+        if dias <= 3:
+            puntaje += 15 if dias <= 1 else 8
+            motivos.insert(0, f"pide «{c.plazo_frase}»")
     if c.exonerado:
         puntaje = min(puntaje, 5)
         motivos = [f"exonerado: {c.exonerado}"]
