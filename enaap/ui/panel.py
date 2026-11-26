@@ -544,6 +544,10 @@ class Panel(QWidget):
         if r.bloqueado_por:
             desde = parse_iso(r.bloqueado_desde)
             extra.insert(0, f"⛔ esperando a {r.bloqueado_por}" + (f" desde el {desde:%d/%m}" if desde else ""))
+        if r.en_curso and not completado:
+            desde = parse_iso(r.en_curso_desde)
+            extra.insert(0, "🔵 en curso" + (f" desde {desde:%H:%M}" if desde and desde.date() == date.today()
+                                             else (f" desde el {desde:%d/%m}" if desde else "")))
         from ..tiempos import texto as t_txt
         if r.cron_inicio:
             extra.insert(0, f"⏱ {t_txt(r.segundos_trabajados)} en marcha")
@@ -597,16 +601,18 @@ class Panel(QWidget):
         if proy:
             recs = [r for r in recs if r.proyecto == proy]
         bloqueadas = [r for r in recs if r.pendiente and r.bloqueado_por]
-        pend = [r for r in recs if r.pendiente and not r.bloqueado_por
+        curso = [r for r in recs if r.pendiente and not r.bloqueado_por and not r.es_reunion
+                 and (r.en_curso or r.cron_inicio)]
+        pend = [r for r in recs if r.pendiente and not r.bloqueado_por and r not in curso
                 and (not r.dt or r.dt.date() <= hoy + timedelta(days=1))]
-        futuros = [r for r in recs if r.pendiente and r not in pend and not r.bloqueado_por]
+        futuros = [r for r in recs if r.pendiente and r not in pend and not r.bloqueado_por and r not in curso]
         hechos = [r for r in recs if not r.pendiente and (parse_iso(r.hecho_en) or datetime.min).date() == hoy]
         correos = self.n.correos_pendientes() if self.n.cfg.puede("correo") else []
         de_hoy = self.n.atendidos.de_hoy()          # solo los atendidos HOY
         atendidos_hoy = [c for c in self.n.correos if c.id in de_hoy]
 
-        vencidos = sum(1 for r in pend if r.vencido)
-        total = len(pend) + len(correos)
+        vencidos = sum(1 for r in pend + curso if r.vencido)
+        total = len(pend) + len(curso) + len(correos)
         nombre = self.n.cfg.nombre_visible.split()[0]
         self.l_hero.setText(f"{_saludo_hora()}, {nombre}")
         n_seg = len(getattr(self.n, "seguimientos", []))
@@ -614,9 +620,11 @@ class Panel(QWidget):
             partes = ["Todo al día. ¡Excelente trabajo!"]
         else:
             partes = [f"{total} pendiente{'s' if total != 1 else ''}"]
+            if curso:
+                partes.append(f"{len(curso)} en curso")
             if vencidos:
                 partes.append(f"{vencidos} vencido{'s' if vencidos != 1 else ''}")
-            criticos = sum(1 for x in pend + correos if x.prioridad == "critica")
+            criticos = sum(1 for x in pend + curso + correos if x.prioridad == "critica")
             if criticos:
                 partes.append(f"{criticos} crítico{'s' if criticos != 1 else ''}")
         if n_seg:
@@ -640,6 +648,8 @@ class Panel(QWidget):
                 {"tipo": "aviso", "id": a["id"], "titulo": a["texto"][:120], "prio": "urgente" if a.get("urgente") else "aviso",
                  "hecho": False, "detalle": f"de {a.get('de_nombre', '')} · {a.get('creado', '')[11:16]}",
                  "hora": ""} for a in avisos], "✔ entendido · doble clic: responder"))
+        if curso:
+            secciones.append(("En curso", [self._fila_rec(r) for r in curso], "lo que ya estás atendiendo"))
         secciones += [("Tareas y reuniones", [self._fila_rec(r) for r in pend] or
                       [{"tipo": "nota", "titulo": "Nada pendiente por ahora. Escribe arriba para agregar algo."}], "")]
         if bloqueadas:
@@ -716,7 +726,7 @@ class Panel(QWidget):
                        "hecho": True, "completado": True} for c in atendidos_hoy[:15]]
             secciones.append(("Completado hoy", filas, ""))
         # pestañas: cada seccion pertenece a una vista
-        grupo = {"Avisos del equipo": "tareas", "Tareas y reuniones": "tareas",
+        grupo = {"Avisos del equipo": "tareas", "Tareas y reuniones": "tareas", "En curso": "tareas",
                  "Esperando a otros (bloqueadas)": "tareas", "Esperando respuesta": "tareas",
                  "Próximos días": "tareas", "Correos por atender": "correos",
                  "En copia y comunicados (opcional)": "opcionales", "Completado hoy": "hecho"}
@@ -733,12 +743,12 @@ class Panel(QWidget):
                      "hecho": "Todavía no completaste nada hoy."}.get(vista, "Nada por aquí.")
             visibles = [(self.seg_hoy.textos.get(vista, ""), [{"tipo": "nota", "titulo": vacio}], "")]
         self.lista_hoy.poner(visibles)
-        self.seg_hoy.poner_cuentas({"todo": len(pend) + len(avisos) + len(seg) + n_corr,
-                                    "tareas": len(pend) + len(avisos) + len(seg),
+        self.seg_hoy.poner_cuentas({"todo": len(pend) + len(curso) + len(avisos) + len(seg) + n_corr,
+                                    "tareas": len(pend) + len(curso) + len(avisos) + len(seg),
                                     "correos": n_corr,
                                     "opcionales": cuenta.get("opcionales", 0),
                                     "hecho": cuenta.get("hecho", 0)})
-        n_pend = len(pend) + n_corr
+        n_pend = len(pend) + len(curso) + n_corr
         if self._claves and "hoy" in self._claves:
             self.lateral.poner_insignia(self._claves.index("hoy"), str(n_pend) if n_pend else "")
         if "correos" in self._claves:
@@ -1031,6 +1041,12 @@ class Panel(QWidget):
             self._menu_compromiso(m, r.compromiso, lambda f, r=r: self.n.comprometer(r, f))
             m.addAction(icono_svg("recordatorio"), "Posponer 1 hora", lambda: self.n.posponer(r, 60))
             m.addAction(icono_svg("agenda"), "Pasar a mañana", lambda: self._rec_a_manana(r))
+            if not r.es_reunion:
+                if r.en_curso:
+                    m.addAction(icono_svg("hoy"), "Quitar de «En curso»", lambda: self.n.poner_en_curso(r, False))
+                else:
+                    m.addAction(icono_svg("hoy"), "🔵 Marcar «En curso» (ya la estoy atendiendo)",
+                                lambda: (self.n.poner_en_curso(r, True), self.aviso.mostrar(f"En curso: «{r.titulo[:40]}»")))
             from .delegar import menu_tarea
             m.addSeparator()
             menu_tarea(self, m, r)
@@ -1533,7 +1549,7 @@ class Panel(QWidget):
             else:
                 cuando_txt = _fecha_txt(r) or "—"
             vals = [r.titulo, cuando_txt, NOMBRE_PRIORIDAD[r.prioridad],
-                    ("vencido" if r.vencido else r.estado), _enlaces_txt(r), r.origen]
+                    ("vencido" if r.vencido else ("en curso" if r.pendiente and r.en_curso else r.estado)), _enlaces_txt(r), r.origen]
             for j, val in enumerate(vals):
                 it = QTableWidgetItem(val)
                 if j == 0:
@@ -1644,7 +1660,8 @@ class Panel(QWidget):
         for i, r in enumerate(recs):
             n_com = len(r.bitacora or [])
             for j, val in enumerate([r.titulo + (f"  💬{n_com}" if n_com else ""), _fecha_txt(r) or "—",
-                                     NOMBRE_PRIORIDAD[r.prioridad], "vencido" if r.vencido else r.estado,
+                                     NOMBRE_PRIORIDAD[r.prioridad], "vencido" if r.vencido else ("en curso" if r.pendiente and r.en_curso
+                                                                                  else r.estado),
                                      r.creado_por_nombre]):
                 it = QTableWidgetItem(val)
                 if n_com and j == 0:

@@ -394,6 +394,7 @@ class Nucleo(QObject):
             rec.bloqueado_por = ""
         if hecho:
             rec.en_curso = False
+            rec.en_curso_desde = None
         self.agenda.completar(rec, hecho, publicar=False)     # primero en local: la sincronizacion
         self._publicar(rec)                                  # que dispara el logro ya ve el cambio
         if era_pendiente == hecho:            # solo cuenta el cambio real de estado
@@ -579,6 +580,24 @@ class Nucleo(QObject):
             return "en_curso"
         return "por_hacer"
 
+    def poner_en_curso(self, r: Recordatorio, si: bool = True, cronometro: bool = False) -> None:
+        """«Ya la estoy atendiendo»: se ve en Hoy, en el Kanban y en la agenda del equipo."""
+        if si and r.bloqueado_por:
+            self.desbloquear(r)
+        if si == bool(r.en_curso) and not (si and cronometro and not r.cron_inicio):
+            return
+        r.en_curso = si
+        r.en_curso_desde = (r.en_curso_desde or datetime.now().isoformat(timespec="minutes")) if si else None
+        if not si and r.cron_inicio:
+            self._parar_cron(r)
+        r.tocar("en curso" if si else "ya no está en curso", self.cfg.usuario)
+        self.guardar(r)
+        if si and cronometro:
+            self.iniciar_cron(r)
+
+    def en_curso(self) -> list[Recordatorio]:
+        return [r for r in self.agenda.pendientes() if r.en_curso or r.cron_inicio]
+
     def mover_kanban(self, r: Recordatorio, columna: str, bloqueado_por: str = "") -> None:
         actual = self.columna_kanban(r)
         if columna == actual:
@@ -592,20 +611,15 @@ class Nucleo(QObject):
         if columna == "bloqueada":
             if r.cron_inicio:
                 self._parar_cron(r)
-            r.en_curso = False
+            r.en_curso, r.en_curso_desde = False, None
             self.bloquear(r, bloqueado_por or "otra persona")
             return
         if r.bloqueado_por:
             self.desbloquear(r)
         if columna == "en_curso":
-            r.en_curso = True
-            self.guardar(r)
-            self.iniciar_cron(r)
+            self.poner_en_curso(r, True, cronometro=True)
         else:                                        # por hacer
-            r.en_curso = False
-            if r.cron_inicio:
-                self._parar_cron(r)
-            self.guardar(r)
+            self.poner_en_curso(r, False)
 
     # ------------------------------------------------------------------ copia de seguridad
     def respaldar(self, forzar: bool = False):
@@ -625,6 +639,8 @@ class Nucleo(QObject):
     def bloquear(self, rec: Recordatorio, por: str) -> None:
         """La tarea espera a alguien o algo: no cuenta como atraso y se recuerda darle seguimiento."""
         por = (por or "").strip()
+        if por:
+            rec.en_curso, rec.en_curso_desde = False, None
         rec.bloqueado_por = por
         rec.bloqueado_desde = datetime.now().isoformat(timespec="seconds") if por else None
         rec.bloqueado_aviso = None

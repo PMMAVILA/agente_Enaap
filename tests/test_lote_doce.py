@@ -225,3 +225,18 @@ def test_agenda_pdf(tmp_path):
                        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     assert r.returncode == 0, r.stderr[-500:]
     assert os.path.getsize(tmp_path / "a.pdf") > 1000
+
+
+def test_en_curso(tmp_path, monkeypatch):
+    n = _nucleo(tmp_path, monkeypatch)
+    r = n.crear("Informe", ["local"])
+    n.poner_en_curso(r, True)
+    r = next(x for x in n.recordatorios() if x.id == r.id)
+    assert r.en_curso and r.en_curso_desde and not r.cron_inicio          # sin cronometro por defecto
+    assert [x.id for x in n.en_curso()] == [r.id] and n.columna_kanban(r) == "en_curso"
+    n.bloquear(r, "Logística")
+    assert not r.en_curso and n.columna_kanban(r) == "bloqueada"
+    n.poner_en_curso(r, True)
+    assert r.en_curso and not r.bloqueado_por
+    n.completar(r)
+    assert not r.en_curso and not r.en_curso_desde

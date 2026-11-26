@@ -80,6 +80,11 @@ class DialogoDetalle(QDialog):
         self.l_cron = QLabel(objectName="sub")
         self.b_cron = _boton("", True, "recordatorio")
         self.b_cron.clicked.connect(self._alternar_cron)
+        from PySide6.QtWidgets import QCheckBox as _K
+        self.k_curso = _K("🔵 En curso (ya la estoy atendiendo)")
+        self.k_curso.setChecked(bool(rec.en_curso))
+        self.k_curso.setVisible(rec.pendiente and not rec.es_reunion and not ajena)
+        fila_t.addWidget(self.k_curso)
         fila_t.addWidget(self.b_cron)
         fila_t.addWidget(self.l_cron)
         fila_t.addStretch(1)
@@ -268,6 +273,8 @@ class DialogoDetalle(QDialog):
         self.rec.detalle = self.e_detalle.toPlainText().strip()
         self.rec.compromiso = self.e_comp.date().toString("yyyy-MM-dd") if self.k_comp.isChecked() else None
         self.rec.proyecto = self.c_proy.currentText().strip().lstrip("#")[:40]
+        if self.k_curso.isVisible() and self.k_curso.isChecked() != bool(self.rec.en_curso) and not self.e_bloq.text().strip():
+            self.n.poner_en_curso(self.rec, self.k_curso.isChecked())
         bloq = self.e_bloq.text().strip()
         if bloq != (self.rec.bloqueado_por or ""):
             if bloq:

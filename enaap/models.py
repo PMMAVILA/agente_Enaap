@@ -68,7 +68,8 @@ class Recordatorio:
     tiempo_seg: int = 0                    # tiempo trabajado (cronometro)
     cron_inicio: Optional[str] = None      # cronometro en marcha desde
     delegado: dict = field(default_factory=dict)   # {"usuario", "nombre", "rec_id"} si lo delegue
-    en_curso: bool = False                 # columna «En curso» del tablero Kanban
+    en_curso: bool = False                 # ya la estoy atendiendo («En curso»)
+    en_curso_desde: Optional[str] = None
 
     # ---------------------------------------------------------------------
     def tocar(self, accion: str = "", por: str = "") -> None:

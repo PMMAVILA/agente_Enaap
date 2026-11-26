@@ -193,6 +193,11 @@ menos, y con clic derecho → **Comprometerme para el 27/11** lo conviertes en c
 
 ## Proyectos, bloqueadas y cronómetro
 
+- **En curso:** clic derecho en una tarea → **🔵 Marcar «En curso»** (o la casilla en el detalle, o
+  arrastrarla en el Kanban). Pasa a la sección «En curso» arriba en Hoy con «en curso desde 10:15»,
+  y tu supervisor la ve como «en curso» en la Agenda del equipo. No inicia el cronómetro (eso es
+  aparte, salvo al arrastrarla en el Kanban); al bloquearla o terminarla deja de estar en curso.
+
 - **Proyectos:** al escribir una tarea agrega `#Cierre2026`, o elígelo en el detalle o con clic
   derecho → Proyecto. En Hoy aparece el filtro **Todos los proyectos** con el avance de cada uno
   («#Cierre 2026 · 3/8 (38%)»).
