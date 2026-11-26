@@ -110,3 +110,33 @@ def test_alerta_bandeja():
                                      fecha=(datetime.now() - timedelta(days=1)).isoformat())]}
     nivel, tip = AB.estado([], [], equipo, agendas)
     assert nivel == "rojo" and "Luis (1 venc.)" in tip
+
+
+def test_tabla_correos_agrupada_y_desplegable(tmp_path):
+    from enaap.exportar import exportar_correos
+    from enaap.ui.modelo_correos import ModeloCorreos
+    a = _c("<a@x>", "Presupuesto", de="Ana <a@x.pe>", horas=5, leido=True)
+    b = _c("<b@x>", "RE: Presupuesto", de="Luis <l@x.pe>", horas=3, refs="<a@x>")
+    b.prioridad = "critica"
+    d = _c("<d@x>", "Otro tema", horas=1)
+    m = ModeloCorreos()
+    m.poner([d, b, a], {"<a@x>"}, agrupar=True)
+    assert m.rowCount() == 2 and m.conversaciones == 2
+    fila = m.fila_de("<a@x>")
+    assert m.fila(fila).es_conversacion and [c.id for c in m.grupo(fila)] == ["<b@x>", "<a@x>"]
+    assert m.data(m.index(fila, 1)) == "▸ (2)  Presupuesto"
+    assert m.data(m.index(fila, 0)) == "Crítica" and m.data(m.index(fila, 2)) == "Luis, Ana"
+    assert m.data(m.index(fila, 5)) == "1 sin leer"
+    assert m.alternar(fila) and m.rowCount() == 4 and m.data(m.index(fila, 1)).startswith("▾")
+    assert m.fila(fila + 1).hijo and m.grupo(fila + 1) == [b]
+    m.poner([d, b, a], set(), agrupar=True)                 # sigue abierta tras refrescar
+    assert m.rowCount() == 4
+    m.abrir_todas(False)
+    assert m.rowCount() == 2
+    m.poner([d, b, a], set(), agrupar=False)
+    assert m.rowCount() == 3
+    ruta = exportar_correos([b, a, d], tmp_path / "c.xlsx", set(), conversacion={"<b@x>": "1 (2 correos)",
+                                                                                 "<a@x>": "1 (2 correos)", "<d@x>": "2"})
+    from openpyxl import load_workbook
+    ws = load_workbook(ruta).active
+    assert ws.cell(row=3, column=11).value == "Conversación" and ws.cell(row=4, column=11).value == "1 (2 correos)"

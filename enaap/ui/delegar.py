@@ -72,17 +72,19 @@ class DialogoDelegar(QDialog):
         return nombre
 
 
-def delegar(nucleo, correo, parent=None, aviso=None) -> None:
+def delegar(nucleo, correo, parent=None, aviso=None) -> bool:
     personas = nucleo.personas_delegables()
     if not nucleo.cfg.carpeta_red or not personas:
         QMessageBox.information(parent, "Delegar", "Para delegar necesitas la carpeta de red del equipo configurada "
                                 "y que la otra persona haya abierto Enaap al menos una vez.")
-        return
+        return False
     d = DialogoDelegar(nucleo, correo, personas, parent)
     if d.exec():
         nombre = d.delegar()
         if aviso:
             aviso.mostrar(f"Delegado a {nombre}: te aviso cuando lo cierre")
+        return True
+    return False
 
 
 def menu_tarea(panel, m, r) -> None:

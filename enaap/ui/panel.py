@@ -862,7 +862,14 @@ class Panel(QWidget):
         if self.e_filtro.text().strip():
             partes.insert(0, f"filtro «{self.e_filtro.text().strip()}»")
         try:
-            final = exportar_correos(cs, ruta, self.n.atendidos.datos, " · ".join(partes))
+            conv = None
+            if self.n.cfg.agrupar_hilos:
+                from ..hilos import agrupar
+                grupos = agrupar(cs)
+                cs = [c for g in grupos for c in g]           # cada conversacion junta, la mas reciente arriba
+                conv = {c.id: (f"{k} ({len(g)} correos)" if len(g) > 1 else str(k))
+                        for k, g in enumerate(grupos, start=1) for c in g}
+            final = exportar_correos(cs, ruta, self.n.atendidos.datos, " · ".join(partes), conv)
         except PermissionError:
             QMessageBox.warning(self, "Exportar", "No pude guardar: ¿el archivo está abierto en Excel?")
             return
@@ -888,6 +895,12 @@ class Panel(QWidget):
             self.n.cfg.ver_correos = "todos"
         self.e_filtro.setText(texto)
         self.refrescar_correos()
+
+    def _cambiar_agrupar(self, si: bool):
+        self.n.cfg.agrupar_hilos = si
+        self.n.cfg.guardar()
+        self.refrescar_correos()
+        self.refrescar_hoy()
 
     def _cambiar_ver(self, clave: str):
         self.n.cfg.ver_correos = clave
@@ -968,7 +981,8 @@ class Panel(QWidget):
             self._menu_plazo(m, c)
             self._menu_compromiso(m, c.compromiso, lambda f, c=c: self.n.comprometer_correo(c, f))
             if self.n.cfg.carpeta_red:
-                m.addAction(icono_svg("equipo"), "Delegar a…", lambda: self._delegar(c))
+                m.addAction(icono_svg("equipo"), "Delegar a…",
+                            lambda: self._delegar(c, getattr(self, "_hilos_hoy", {}).get(c.id)))
             self._menu_despues(m, c)
             sub = m.addMenu(icono_svg("correo"), "Responder con…")
             for p in self.n.plantillas_respuesta().items:
@@ -1009,9 +1023,18 @@ class Panel(QWidget):
                         lambda: (self.n.comprometer_correo(c, c.plazo),
                                  self.aviso.mostrar(f"Compromiso para el {f:%d/%m}")))
 
-    def _delegar(self, c):
+    def _delegar(self, c, grupo: list | None = None):
         from .delegar import delegar
-        delegar(self.n, c, self, self.aviso)
+        if delegar(self.n, c, self, self.aviso):
+            resto = [x for x in (grupo or []) if x.id != c.id]
+            if resto:                                   # delegar la conversacion: el resto tambien queda atendido
+                self.n.atender_correos(resto, True)
+
+    def _delegar_sel(self):
+        i = self.t_correos.currentIndex()
+        f = self.m_correos.fila(i.row()) if i.isValid() else None
+        if f:
+            self._delegar(f.correo, f.grupo)
 
     def _atender_lote(self, correos: list, nombre: str):
         if QMessageBox.question(self, "Atender", f"¿Marcar los {len(correos)} correos de «{nombre}» como atendidos?") \
@@ -1106,6 +1129,7 @@ class Panel(QWidget):
         self.t_correos.verticalHeader().setDefaultSectionSize(34)
         self.t_correos.doubleClicked.connect(lambda *_: self._correo_sel() and
                                              self.n.abrir_correo(self._correo_sel()))
+        self.t_correos.clicked.connect(self._clic_correo)
         v.addWidget(self.t_correos)
         b_act = _boton_ic("Revisar", "refrescar", tip="Volver a leer los buzones ahora")
         b_rec = _boton_ic("Recordármelo", "recordatorio", False)
@@ -1141,8 +1165,14 @@ class Panel(QWidget):
         self._menu_comp = menu_mas.addMenu(icono_svg("agenda"), "Comprometerme para…")
         self._menu_comp.aboutToShow.connect(self._llenar_menu_comp)
         menu_mas.addAction(icono_svg("recordatorio"), "Recordármelo en…", self._recordar_correo)
-        menu_mas.addAction(icono_svg("equipo"), "Delegar a alguien del equipo…",
-                           lambda: self._correo_sel() and self._delegar(self._correo_sel()))
+        menu_mas.addAction(icono_svg("equipo"), "Delegar a alguien del equipo…", self._delegar_sel)
+        self._acc_agrupar = menu_mas.addAction("Agrupar por conversación")
+        self._acc_agrupar.setCheckable(True)
+        self._acc_agrupar.setChecked(self.n.cfg.agrupar_hilos)
+        self._acc_agrupar.toggled.connect(self._cambiar_agrupar)
+        menu_mas.addAction("Desplegar todas las conversaciones", lambda: self.m_correos.abrir_todas(True))
+        menu_mas.addAction("Plegar todas las conversaciones", lambda: self.m_correos.abrir_todas(False))
+        menu_mas.addSeparator()
         menu_mas.addAction(icono_svg("avance"), "Exportar a Excel", self._exportar_excel)
         menu_mas.addAction(icono_svg("buscar"), "¿Falta un correo?", self._diagnostico_correo)
         b_mas.setMenu(menu_mas)
@@ -1199,8 +1229,32 @@ class Panel(QWidget):
         self._menu_plant.addAction("Editar plantillas…", self.pedir_plantillas.emit)
 
     def _correos_sel(self) -> list[Correo]:
+        """Correos elegidos; una fila de conversacion cuenta como todos sus correos."""
         filas = sorted({i.row() for i in self.t_correos.selectionModel().selectedRows()})
-        return [c for c in (self.m_correos.correo(r) for r in filas) if c is not None]
+        vistos, out = set(), []
+        for r in filas:
+            for c in self.m_correos.grupo(r):
+                if c.id not in vistos:
+                    vistos.add(c.id)
+                    out.append(c)
+        return out
+
+    def _clic_correo(self, indice):
+        """Clic en ▸ / ▾ (a la izquierda del asunto): despliega o pliega la conversacion."""
+        from PySide6.QtGui import QCursor
+        from .modelo_correos import ANCHO_FLECHA
+        if indice.column() != 1:
+            return
+        f = self.m_correos.fila(indice.row())
+        if f is None or not f.es_conversacion:
+            return
+        x = self.t_correos.viewport().mapFromGlobal(QCursor.pos()).x()
+        if x - self.t_correos.visualRect(indice).left() <= ANCHO_FLECHA:
+            clave = f.clave
+            self.m_correos.alternar(indice.row())
+            fila = next((i for i, g in enumerate(self.m_correos.filas) if g.clave == clave and not g.hijo), -1)
+            if fila >= 0:
+                self.t_correos.selectRow(fila)
 
     def _atender_seleccionados(self):
         cs = self._correos_sel()
@@ -1242,11 +1296,11 @@ class Panel(QWidget):
             return
         cs = self._correos_visibles()
         sel = self._correo_sel()
-        self.m_correos.poner(cs, set(self.n.atendidos.datos))     # tabla virtual: instantaneo
+        self.m_correos.poner(cs, set(self.n.atendidos.datos), self.n.cfg.agrupar_hilos)   # tabla virtual: instantaneo
         self.seg_ver.poner_cuentas({"pendientes": len(self.n.correos_pendientes()),
                                     "copia": len(self.n.correos_opcionales()), "todos": len(self.n.correos)})
         if sel is not None:
-            fila = next((i for i, c in enumerate(cs) if c.id == sel.id), -1)
+            fila = self.m_correos.fila_de(sel.id)
             if fila >= 0:
                 self.t_correos.selectRow(fila)
         self._mostrar_estado_correo()
@@ -1255,6 +1309,8 @@ class Panel(QWidget):
         estado = getattr(self.n, "estado_correo", "")
         self.l_correo_est.setStyleSheet("color:#C0433C" if estado.startswith("No pude") else "")
         filtro = f"{len(cs)} coinciden con «{self.e_filtro.text().strip()}» · " if self.e_filtro.text().strip() else ""
+        if self.n.cfg.agrupar_hilos and self.m_correos.conversaciones < len(cs):
+            filtro += f"{len(cs)} correos en {self.m_correos.conversaciones} conversaciones · "
         self.l_correo_est.setText((f"{estado} · " if estado else "") +
                                   f"{filtro}{len(self.n.correos)} correos ({periodo}) · "
                                   f"{len(self.n.correos_pendientes())} pendientes · "

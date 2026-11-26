@@ -456,6 +456,12 @@ parezca un comunicado.
 mismo hilo (por `In-Reply-To`/`References`, la conversación de Outlook o el asunto sin «RE:» cuando
 hay respuestas) se muestran en **una sola fila** con «💬 N en la conversación». Al marcarla se
 atienden todos los correos del hilo, y los contadores cuentan conversaciones, no correos.
+En la pestaña **Correos** también: cada conversación es una fila «▸ (3) Asunto original» con la
+prioridad más alta del hilo, quiénes escribieron («Carlos, Ana») y cuántos faltan leer. Un clic en
+▸ la despliega y muestra cada correo debajo («↳»). Atendido, Atender todos, Comprometerme,
+Recordármelo y Delegar sobre la fila aplican a **toda la conversación**; sobre un correo desplegado,
+solo a ese. *Más* tiene «Agrupar por conversación» (activar/desactivar), «Desplegar / Plegar todas»,
+y la exportación a Excel deja cada conversación junta con la columna «Conversación».
 
 ## Google Calendar (perfil Ejecutivo)
 
