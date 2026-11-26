@@ -198,6 +198,9 @@ class Nucleo(QObject):
     correos_cambio = Signal()
     resumen_listo = Signal(object)         # dict de summary.resumir
     asignados = Signal(list)               # recordatorios que me reasignaron
+    escalados = Signal(list)               # tareas que asigne/delegue, vencidas y sin cerrar tras avisar
+    reconocido = Signal(list)              # «¡Bien hecho!» que me enviaron
+    espera_clave = Signal(object)          # correo de remitente clave que espera mas de lo habitual
     delegados_listos = Signal(list)        # seguimientos cerrados porque la otra persona termino
     comentados = Signal(list)              # [(rec, comentario)] que otros dejaron en mis tareas
     sugerir_google = Signal(list)          # convocatorias para agregar a Google con un clic
@@ -389,6 +392,8 @@ class Nucleo(QObject):
             self._parar_cron(rec)
         if hecho and rec.bloqueado_por:
             rec.bloqueado_por = ""
+        if hecho:
+            rec.en_curso = False
         self.agenda.completar(rec, hecho, publicar=False)     # primero en local: la sincronizacion
         self._publicar(rec)                                  # que dispara el logro ya ve el cambio
         if era_pendiente == hecho:            # solo cuenta el cambio real de estado
@@ -396,6 +401,211 @@ class Nucleo(QObject):
         if hecho and era_pendiente and rec.repetir:
             self._repetir(rec)
         self._cambio()
+
+    # ------------------------------------------------------------------ preguntas del correo
+    def preguntas_hechas(self, c: Correo) -> set:
+        return set(self._estado_preguntas().get(c.id, []))
+
+    def _estado_preguntas(self) -> dict:
+        if not hasattr(self, "_preg_estado"):
+            try:
+                self._preg_estado = json.loads((dir_datos() / "preguntas.json").read_text(encoding="utf-8"))
+            except Exception:
+                self._preg_estado = {}
+        return self._preg_estado
+
+    def marcar_pregunta(self, c: Correo, i: int, hecha: bool) -> None:
+        est = self._estado_preguntas()
+        s = set(est.get(c.id, []))
+        (s.add if hecha else s.discard)(i)
+        est[c.id] = sorted(s)
+        if not est[c.id]:
+            est.pop(c.id)
+        try:
+            (dir_datos() / "preguntas.json").write_text(json.dumps(dict(list(est.items())[-3000:])), encoding="utf-8")
+        except OSError:
+            pass
+
+    def preguntas_pendientes(self, c: Correo) -> list[str]:
+        hechas = self.preguntas_hechas(c)
+        return [p for i, p in enumerate(c.preguntas or []) if i not in hechas]
+
+    # ------------------------------------------------------------------ duplicados
+    def similares(self, titulo: str) -> list[Recordatorio]:
+        from .duplicados import similares
+        return similares(titulo, self.agenda.pendientes())
+
+    def tarea_de_correo(self, c: Correo) -> Optional[Recordatorio]:
+        """La tarea (o seguimiento de delegacion) que ya salio de ese correo, si sigue pendiente."""
+        return next((r for r in self.agenda.pendientes() if r.correo_id and r.correo_id == c.id), None)
+
+    # ------------------------------------------------------------------ tiempos de respuesta
+    def tiempos_respuesta(self, por: str = "remitente", dias: int = 60) -> list[dict]:
+        from .respuesta import estadisticas
+        return estadisticas(self.registro.datos, dias, por)
+
+    def _avisar_espera_clave(self, ahora: datetime) -> bool:
+        """Un remitente clave espera mas de lo que sueles tardar con el (1,5 veces, minimo 2 h)."""
+        from .respuesta import habitual, texto_horas
+        avisados = self.__dict__.setdefault("_espera_avisados", set())
+        for c in self.correos_pendientes():
+            if not c.clave or c.id in avisados:
+                continue
+            hab = habitual(self.registro.datos, c.remitente)
+            if hab is None or c.horas_espera < max(2.0, 1.5 * hab):
+                continue
+            avisados.add(c.id)
+            self.espera_clave.emit((c, texto_horas(hab), texto_horas(c.horas_espera)))
+            return True
+        return False
+
+    # ------------------------------------------------------------------ escalamiento
+    def _estado_escalamiento(self) -> dict:
+        if not hasattr(self, "_escal"):
+            try:
+                self._escal = json.loads((dir_datos() / "escalamiento.json").read_text(encoding="utf-8"))
+            except Exception:
+                self._escal = {}
+        return self._escal
+
+    def _guardar_escalamiento(self) -> None:
+        limite = (date.today() - timedelta(days=60)).isoformat()
+        self._escal = {k: v for k, v in self._escal.items() if v.get("persona", "9") >= limite}
+        try:
+            (dir_datos() / "escalamiento.json").write_text(json.dumps(self._escal), encoding="utf-8")
+        except OSError:
+            pass
+
+    def asignadas_por_mi(self) -> list[Recordatorio]:
+        """Tareas que cree en la agenda de otra persona (asignadas o delegadas) y que siguen abiertas."""
+        vistos, out = set(), []
+        fuentes = list((self.agendas_equipo or {}).values()) + list(getattr(self, "_agendas_delegados", {}).values())
+        for recs in fuentes:
+            for r in recs:
+                if r.id in vistos:
+                    continue
+                vistos.add(r.id)
+                if (r.creado_por == self.cfg.usuario and r.asignado_a and r.asignado_a != self.cfg.usuario
+                        and r.pendiente and r.estado != "reasignado"):
+                    out.append(r)
+        return out
+
+    def _revisar_escalamiento(self, ahora: datetime | None = None) -> list:
+        """(hilo de red) Vencida → aviso a la persona; un dia habil despues sigue abierta → al supervisor."""
+        from .feriados import es_habil, habiles_entre
+        ahora = ahora or datetime.now()
+        if not self.cfg.escalar_activo or not es_habil(ahora) or not self.cfg.carpeta_red:
+            return []
+        try:
+            h, m = (int(x) for x in self.cfg.jornada_inicio.split(":")[:2])
+        except ValueError:
+            h, m = 8, 30
+        if (ahora.hour, ahora.minute) < (h, m):
+            return []
+        est = self._estado_escalamiento()
+        hoy = ahora.date().isoformat()
+        escalar, cambio = [], False
+        supervisores = [u["usuario"] for u in (self.usuarios_red or getattr(self, "directorio", []))
+                        if u.get("perfil") == "supervisor" and u.get("usuario") != self.cfg.usuario]
+        for r in self.asignadas_por_mi():
+            if not r.vencido:
+                continue
+            st = est.setdefault(r.id, {})
+            quien = r.asignado_a_nombre or r.asignado_a
+            if not st.get("persona"):
+                st["persona"] = hoy
+                cambio = True
+                self.enviar_aviso(f"⏰ Venció «{r.titulo[:80]}» (te la asignó {self.cfg.nombre_visible}). "
+                                  "¿Puedes cerrarla o contarle cómo va?", [r.asignado_a], urgente=False, dias=2)
+            elif not st.get("supervisor") and habiles_entre(date.fromisoformat(st["persona"]), ahora.date()) >= 1:
+                st["supervisor"] = hoy
+                cambio = True
+                escalar.append(r)
+                if self.cfg.perfil != "supervisor" and supervisores:
+                    self.enviar_aviso(f"⚠ Escalamiento: «{r.titulo[:80]}», asignada a {quien} por "
+                                      f"{self.cfg.nombre_visible}, venció y sigue abierta.", supervisores, dias=2)
+        if cambio:
+            self._guardar_escalamiento()
+        if escalar:
+            self.escalados.emit(escalar)
+        return escalar
+
+    # ------------------------------------------------------------------ pulso del equipo
+    def poner_pulso(self, valor: str) -> None:
+        self.cfg.pulso_fecha, self.cfg.pulso_valor = date.today().isoformat(), valor
+        self.cfg.guardar()
+        if valor == "ayuda" and self.cfg.carpeta_red:
+            sup = [u["usuario"] for u in (self.usuarios_red or getattr(self, "directorio", []))
+                   if u.get("perfil") == "supervisor" and u.get("usuario") != self.cfg.usuario]
+            if sup:
+                pend = len(self.agenda.pendientes())
+                self.enviar_aviso(f"🙋 {self.cfg.nombre_visible} pidió ayuda hoy: está con mucha carga "
+                                  f"({pend} pendientes).", sup, urgente=True, dias=1)
+        self.sincronizar()
+
+    # ------------------------------------------------------------------ reconocimientos
+    def reconocer(self, usuario: str, nombre: str, texto: str = "", tarea: str = "") -> dict:
+        from . import reconocimientos as RC
+        r = RC.nuevo(self.cfg.usuario, self.cfg.nombre_visible, usuario, nombre, texto, tarea)
+
+        def t():
+            if not self.agenda.red.disponible:
+                raise OSError("Carpeta de red no disponible: el reconocimiento no se envió")
+            RC.publicar(self.agenda.red.raiz, r)
+            self.reconocimientos_semana = dict(getattr(self, "reconocimientos_semana", {}))
+            self.reconocimientos_semana[usuario] = self.reconocimientos_semana.get(usuario, 0) + 1
+            self.equipo_cambio.emit()
+        self._en_fondo(t)
+        return r
+
+    def _revisar_reconocimientos(self) -> None:
+        from . import reconocimientos as RC
+        items = RC.leer(self.agenda.red.raiz, 14)
+        vistos = set(self.cfg.reconocimientos_vistos or [])
+        nuevos = [r for r in items if r.get("para") == self.cfg.usuario and r["id"] not in vistos]
+        self.reconocimientos_semana = RC.de_la_semana(items)
+        if nuevos:
+            self.cfg.reconocimientos_vistos = (list(vistos) + [r["id"] for r in nuevos])[-300:]
+            self.cfg.guardar()
+            self.reconocido.emit(nuevos)
+
+    # ------------------------------------------------------------------ kanban
+    def columna_kanban(self, r: Recordatorio) -> str:
+        if not r.pendiente:
+            return "hecho"
+        if r.bloqueado_por:
+            return "bloqueada"
+        if r.en_curso or r.cron_inicio:
+            return "en_curso"
+        return "por_hacer"
+
+    def mover_kanban(self, r: Recordatorio, columna: str, bloqueado_por: str = "") -> None:
+        actual = self.columna_kanban(r)
+        if columna == actual:
+            return
+        if columna == "hecho":
+            r.en_curso = False
+            self.completar(r, True)
+            return
+        if actual == "hecho":
+            self.completar(r, False)
+        if columna == "bloqueada":
+            if r.cron_inicio:
+                self._parar_cron(r)
+            r.en_curso = False
+            self.bloquear(r, bloqueado_por or "otra persona")
+            return
+        if r.bloqueado_por:
+            self.desbloquear(r)
+        if columna == "en_curso":
+            r.en_curso = True
+            self.guardar(r)
+            self.iniciar_cron(r)
+        else:                                        # por hacer
+            r.en_curso = False
+            if r.cron_inicio:
+                self._parar_cron(r)
+            self.guardar(r)
 
     # ------------------------------------------------------------------ copia de seguridad
     def respaldar(self, forzar: bool = False):
@@ -540,6 +750,7 @@ class Nucleo(QObject):
                 cambio = True
             if cambio:
                 self.agenda.guardar_local(r)
+        self._agendas_delegados = {u: list(x.values()) for u, x in agendas.items()}
         if listos:
             self.delegados_listos.emit(listos)
 
@@ -622,6 +833,8 @@ class Nucleo(QObject):
             return
         if self._revisar_bloqueadas(ahora):
             return
+        if self._avisar_espera_clave(ahora):
+            return
         if self._preparar_proxima(ahora):
             return
         if self._ofrecer_acta(ahora):
@@ -662,6 +875,8 @@ class Nucleo(QObject):
         try:
             self.directorio = self.agenda.red.usuarios()      # para delegar (cualquier perfil)
             self._revisar_delegados()
+            self._revisar_escalamiento()
+            self._revisar_reconocimientos()
         except OSError:
             pass
         nuevos = getattr(self.agenda, "comentarios_nuevos", [])
@@ -773,6 +988,11 @@ class Nucleo(QObject):
             equipo = [u for u in usuarios if u.get("perfil") in ver and u.get("usuario") != self.cfg.usuario]
             agendas = {u["usuario"]: red.agenda(u["usuario"]) for u in equipo}
             self.usuarios_red, self.equipo, self.agendas_equipo = usuarios, equipo, agendas
+            try:
+                from . import reconocimientos as RC
+                self.reconocimientos_semana = RC.de_la_semana(RC.leer(red.raiz, 8))
+            except OSError:
+                pass
             self.equipo_actualizado = datetime.now()
         finally:
             self._equipo_en_curso = False
@@ -1321,6 +1541,8 @@ class Nucleo(QObject):
         d["ausente_activa"] = self.cfg.ausencia_estado == "activa"
         d["ausente_motivo"] = self.cfg.ausencia_motivo if self.cfg.ausencia_estado else ""
         d["ausencia"] = AU.resumen(self.cfg)
+        if self.cfg.pulso_fecha == date.today().isoformat() and self.cfg.pulso_valor:
+            d["pulso"] = self.cfg.pulso_valor
         if self.reto_actual:
             from . import retos as RT
             d["reto"] = dict(RT.progreso(self.reto_actual["tipo"], self), semana=self.reto_actual["semana"],
@@ -1379,6 +1601,11 @@ class Nucleo(QObject):
                 p = detectar(f"{c.asunto}\n{c.cuerpo}", c.recibido)
                 cache[c.id] = (p[0].isoformat(), p[1]) if p else ("", "")
             c.plazo, c.plazo_frase = cache[c.id]
+            cp = self.__dict__.setdefault("_preguntas_cache", {})
+            if c.id not in cp:
+                from .preguntas import detectar as preguntas
+                cp[c.id] = preguntas(c.cuerpo) if c.cuerpo else []
+            c.preguntas = cp[c.id]
         for c in correos:
             priority.evaluar_correo(c, self.cfg.asuntos)
         self.correos = priority.ordenar_correos(correos)

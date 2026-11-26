@@ -166,6 +166,15 @@ class Config:
     respaldo_activo: bool = True       # copia de seguridad diaria de los datos locales
     respaldo_copias: int = 14
     respaldo_ultimo: str = ""
+    escalar_activo: bool = True        # tareas asignadas/delegadas que vencen: avisar a la persona y luego al supervisor
+    pulso_activo: bool = True          # preguntar una vez al dia «¿como vas?»
+    pulso_fecha: str = ""
+    pulso_valor: str = ""              # tranquilo | a_tope | ayuda
+    pausas_activas: bool = True
+    pausa_minutos: int = 90
+    opcionales_resumen: bool = True    # los viernes, resumen de los opcionales de la semana
+    opcionales_ultimo: str = ""        # semana (lunes ISO) del ultimo resumen ofrecido
+    reconocimientos_vistos: list = field(default_factory=list)
     plan_matutino: bool = True         # ofrecer el plan del dia al empezar la jornada
     plan_ultimo: str = ""              # dia en que se ofrecio por ultima vez
     cierre_activo: bool = True         # resumen al terminar la jornada

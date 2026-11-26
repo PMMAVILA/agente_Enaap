@@ -133,6 +133,8 @@ def test_delegar_y_cierre_automatico(tmp_path, monkeypatch):
     red_dir.mkdir()
     n = _nucleo(tmp_path, monkeypatch, red=str(red_dir))
     n.agenda.red._ok_hasta = 1e12
+    monkeypatch.setattr(n, "_en_fondo", lambda fn, *a, pool=None: None)     # sin sincronizaciones en paralelo
+    monkeypatch.setattr(n, "sincronizar", lambda: None)
     c = Correo("d1", "Cotización", "Prov <p@x.pe>", datetime.now(), cuerpo="Adjunto la cotización", prioridad="alta")
     n.correos = [c]
     n.asignar_nuevo = lambda u, nom, t, **kw: (CarpetaCompartida(str(red_dir)).upsert(

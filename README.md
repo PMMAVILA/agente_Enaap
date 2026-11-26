@@ -225,6 +225,81 @@ la carpeta `respaldos` de tus datos, y conserva las últimas 14 (configurable). 
 **Copia de seguridad**: crear una copia ahora, abrir la carpeta o **Restaurar…**: eliges la copia,
 Enaap guarda antes cómo están tus datos ahora (por si te arrepientes) y se reinicia con la copia.
 
+## Preguntas que te hacen en un correo
+
+Enaap lee el texto nuevo del correo (sin la cadena citada de abajo) y detecta lo que te preguntan o
+piden: «¿podrías…?», «¿me confirmas…?», «necesito que…», «por favor envía…». En Hoy se ve
+«❓ 3 preguntas»; con clic derecho (o Correos → Más → Preguntas que me hacen…) se abre la lista
+para marcarlas a medida que respondes.
+
+## Resumen semanal de opcionales
+
+Los viernes desde las 15:00 Enaap ofrece repasar los comunicados y correos en copia de la semana
+(también en Correos → Más o Ctrl+K). Resalta montos (S/ 1,200), fechas (15/12, viernes 28) y
+nombres tuyos o de tu equipo; primero lo que tiene algo destacado. «Marcar todos como vistos» los
+atiende de una vez.
+
+## Tiempos de respuesta
+
+Correos → Más → **Tiempos de respuesta**: cuánto tardas en atender, por remitente o por área
+(dominio), con la mediana y el más lento de los últimos 30/60/90 días. Si un **remitente clave**
+espera más de 1,5 veces lo habitual (mínimo 2 h), el avatar te avisa con «Abrir» y «Recibido».
+
+## Kanban
+
+Hoy → **Kanban** (o Ctrl+K): tus tareas en columnas **Por hacer · En curso · Bloqueada · Hecho
+(7 días)**, con filtro por proyecto. Arrastras una tarjeta: a «En curso» inicia el cronómetro, a
+«Bloqueada» te pregunta a quién esperas, a «Hecho» la completa. Doble clic abre el detalle.
+
+## Tarea desde lo copiado (Ctrl+Alt+T)
+
+Copia un texto en cualquier programa (Word, WhatsApp Web, el sistema de expedientes…) y pulsa
+**Ctrl+Alt+T**: Enaap crea la tarea con la primera línea como título, el resto como notas, el
+plazo detectado como compromiso («para el viernes») y el `#proyecto` si lo escribiste. Avisa si ya
+tienes algo parecido y trae «Deshacer». También está en el menú de la bandeja y en Ctrl+K.
+
+## Mi tiempo por proyecto
+
+Avance → **⏱ Mi tiempo por proyecto** (o Ctrl+K): en qué se fue la semana según el cronómetro, por
+proyecto, más el tiempo en reuniones, y las tareas que más te tomaron. Se puede ver semanas
+anteriores y exportar a Excel con gráfico.
+
+## Pausas activas
+
+Si llevas 90 minutos (configurable) usando el teclado o el mouse sin una pausa de 5 minutos, el
+avatar te sugiere estirarte, tomar agua o descansar la vista, con «Pausa de 5 min» (te avisa al
+volver) o «En 20 min». Nunca durante una concentración o una reunión.
+
+## Escalamiento automático
+
+Si una tarea que **asignaste o delegaste** vence sin cerrarse, Enaap avisa a esa persona (aviso del
+equipo). Si al día hábil siguiente sigue abierta, te avisa a ti con «Reasignar…» y, si no eres
+supervisor, también al supervisor del equipo. Se desactiva en Configuración → Jornada.
+
+## Pulso del equipo
+
+Una vez al día (con carpeta de red) el avatar pregunta «¿Cómo vas hoy?»: 😌 Tranquilo, 😅 A tope o
+🙋 Necesito ayuda. El supervisor lo ve junto al nombre en el Tablero; «Necesito ayuda» le llega como
+aviso urgente y aparece en la alerta del tablero. Se desactiva en Configuración → Jornada.
+
+## Reconocimientos
+
+En el Tablero (Más → 👏 Reconocer…) o en Agenda del equipo (👏 Reconocer, por la tarea elegida)
+envías un «¡Bien hecho!». A la persona le aparece con el avatar celebrando y en el tablero se ve
+el contador de la semana (👏3).
+
+## Agenda de la semana en PDF
+
+Mi agenda → **PDF de la semana** (o Ctrl+K): una página horizontal con tus reuniones (●),
+compromisos (◆) y tareas (○) de lunes a viernes, los feriados, y abajo lo que está sin fecha o
+atrasado. Lista para imprimir o enviar.
+
+## Tareas repetidas
+
+Al crear una tarea (barra rápida, Ctrl+K o Ctrl+Alt+T) Enaap avisa si ya tienes pendiente algo
+parecido. En Hoy, los correos que ya convertiste en tarea muestran «✔ ya es tarea» o
+«→ delegado a Luis», y «Recordármelo» te advierte antes de duplicar.
+
 ## Bitácora de cada tarea
 
 En el detalle de una tarea (doble clic) hay dos pestañas: **Pasos** y **Bitácora**. En la bitácora

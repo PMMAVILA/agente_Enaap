@@ -105,7 +105,8 @@ class App:
         self.panel.pedir_ausencia.connect(lambda: self.abrir_ausencia(self.panel))
         self.barra = None
         self.atajos = AtajosGlobales()
-        self.atajos.activado.connect(lambda _origen: self.abrir_paleta())
+        self.atajos.activado.connect(lambda origen: self.capturar_portapapeles() if origen == "capturar"
+                                     else self.abrir_paleta())
         self.atajos.iniciar()
         from PySide6.QtGui import QKeySequence, QShortcut
         QShortcut(QKeySequence("Ctrl+K"), self.overlay, activated=self.abrir_paleta)
@@ -153,6 +154,7 @@ class App:
         acciones = [("Abrir panel", self.abrir_panel),
                     ("Buscar o crear…  (Ctrl+Alt+K)", self.abrir_paleta),
                     ("Nuevo recordatorio…", lambda: self.abrir_panel("⏰")),
+                    ("Tarea desde lo copiado  (Ctrl+Alt+T)", self.capturar_portapapeles),
                     ("Mostrar / ocultar a Enaap", self._alternar_avatar),
                     ("Traer a Enaap aquí", self._traer_avatar),
                     (None, None),
@@ -184,6 +186,9 @@ class App:
         n.asignados.connect(self._asignados)
         n.comentados.connect(self._comentados)
         n.delegados_listos.connect(self._delegados_listos)
+        n.escalados.connect(self._escalados)
+        n.reconocido.connect(self._reconocido)
+        n.espera_clave.connect(self._espera_clave)
         n.sugerir_google.connect(self._sugerir_google)
         n.racha_evento.connect(self._racha)
         n.google_url.connect(self._google_url)
@@ -593,6 +598,49 @@ class App:
                 from .ui.avisos_acta import responder_aviso
                 responder_aviso(self.n, a)
             return
+        if clave == "captura_deshacer":
+            rec = getattr(self, "_captura", None)
+            if rec:
+                self.n.eliminar(rec)
+                self._captura = None
+                self.overlay.decir("Listo, la quité.", 3)
+            return
+        if clave == "captura_ver":
+            rec = getattr(self, "_captura", None)
+            if rec:
+                self.abrir_panel()
+                self.panel.abrir_detalle(rec)
+            return
+        if clave in ("pausa_si", "pausa_luego"):
+            from datetime import timedelta as _td
+            if clave == "pausa_si":
+                self._pausas.posponer_hasta = datetime.now() + _td(minutes=5)
+                self._pausas.reiniciar(datetime.now() + _td(minutes=5))
+                QTimer.singleShot(5 * 60_000, lambda: self._decir_original("¡De vuelta! 💪 ¿Seguimos?", 5))
+                self.overlay.decir("Perfecto, te aviso en 5 minutos. 🌿", 3)
+            else:
+                self._pausas.posponer_hasta = datetime.now() + _td(minutes=20)
+            return
+        if clave.startswith("pulso_"):
+            valor = clave[len("pulso_"):]
+            self.n.poner_pulso(valor)
+            self.overlay.decir({"tranquilo": "¡Qué bien! A seguir así. 😌",
+                                "a_tope": "Ánimo: prioriza lo crítico y apóyate en el Plan del día. 💪",
+                                "ayuda": "Le avisé a tu supervisor que necesitas apoyo. 🙋"}.get(valor, "Anotado."), 5)
+            return
+        if clave == "opc_ver":
+            self.abrir_resumen_opcionales()
+            return
+        if clave in ("escalar_reasignar", "escalar_ver"):
+            r = getattr(self, "_escalado_actual", None)
+            if clave == "escalar_reasignar" and r is not None:
+                self.abrir_panel()
+                self.panel.reasignar_rec(r)
+            else:
+                self.abrir_panel()
+                if hasattr(self.panel, "tablero"):
+                    self.panel.ir_a("tablero")
+            return
         if clave == "reparto_ver":
             self.abrir_panel()
             if hasattr(self.panel, "tablero"):
@@ -748,8 +796,144 @@ class App:
             self._decir_original(f"<b>Saliste de «{html.escape(previa['titulo'][:40])}».</b> Mientras tanto: "
                                  + " y ".join(partes) + "." + lista, 0, [("panel", "Ver"), ("cerrar", "Ok")])
 
+    # ------------------------------------------------------------------ captura desde el portapapeles
+    def capturar_portapapeles(self):
+        """Ctrl+Alt+T: crea una tarea con el texto copiado (plazo y #proyecto detectados)."""
+        from .lenguaje import interpretar
+        from .plazos import detectar
+        texto = (self.qapp.clipboard().text() or "").strip()
+        if not texto:
+            self._decir_original("Copia primero un texto (Ctrl+C) y luego pulsa <b>Ctrl+Alt+T</b>: lo convierto "
+                                 "en tarea.", 5)
+            return
+        primera = next((x.strip() for x in texto.splitlines() if x.strip()), texto)[:160]
+        i = interpretar(primera)
+        titulo = (i.titulo or primera)[:120]
+        plazo = detectar(texto)
+        parecidas = self.n.similares(titulo)
+        destinos = ["local"] + (["red"] if self.cfg.carpeta_red else [])
+        fecha = i.fecha.isoformat() if i.fecha and i.con_hora else None
+        rec = self.n.crear(titulo, destinos, prioridad=i.prioridad, fecha=fecha, repetir=i.repetir,
+                           proyecto=i.proyecto, compromiso=plazo[0].isoformat() if plazo and not fecha else None,
+                           detalle=texto if (len(texto) > len(primera) + 5) else "", origen="portapapeles")
+        self._captura = rec
+        extra = []
+        if plazo and not fecha:
+            extra.append(f"📅 compromiso {plazo[0]:%d/%m} («{html.escape(plazo[1])}»)")
+        if i.descripcion:
+            extra.append(html.escape(i.descripcion))
+        aviso = (f"<br><small>⚠ Ya tienes algo parecido: «{html.escape(parecidas[0].titulo[:50])}»</small>"
+                 if parecidas else "")
+        self.overlay.decir(f"<b>📋 Tarea creada:</b> {html.escape(titulo)}"
+                           + (f"<br><small>{' · '.join(extra)}</small>" if extra else "") + aviso, 0,
+                           [("captura_ver", "Ver"), ("captura_deshacer", "Deshacer"), ("cerrar", "Ok")])
+
+    # ------------------------------------------------------------------ pausas activas, pulso y opcionales
+    def _revisar_pausa(self):
+        from . import pausas as PA
+        if not hasattr(self, "_pausas"):
+            self._pausas = PA.Contador()
+        ahora = datetime.now()
+        if not self.cfg.pausas_activas or self.n.foco or self._reunion_actual:
+            self._pausas.tick(ahora, PA.segundos_inactivo())
+            return
+        if self._pausas.toca(ahora, PA.segundos_inactivo(), max(30, self.cfg.pausa_minutos)):
+            self._pausas.posponer_hasta = ahora + timedelta(minutes=20)
+            idea = random.choice(PA.IDEAS)
+            horas = int(self.cfg.pausa_minutos) // 60
+            self._decir_original(f"<b>🧘 Llevas {'más de ' + str(horas) + ' h' if horas else 'un buen rato'} "
+                                 f"trabajando seguido.</b><br>{idea}", 0,
+                                 [("pausa_si", "Pausa de 5 min"), ("pausa_luego", "En 20 min")])
+
+    def _preguntar_pulso(self):
+        from datetime import date as _date
+        hoy = _date.today()
+        if (not self.cfg.pulso_activo or not self.cfg.carpeta_red or self.cfg.pulso_fecha == hoy.isoformat()
+                or not es_habil(hoy) or self.n.foco or self._reunion_actual
+                or getattr(self, "_pulso_preguntado", "") == hoy.isoformat()):
+            return
+        try:
+            h, m = (int(x) for x in self.cfg.jornada_inicio.split(":")[:2])
+        except ValueError:
+            h, m = 8, 30
+        ahora = datetime.now()
+        if ahora < ahora.replace(hour=h, minute=m) + timedelta(minutes=45) or ahora.hour >= 17:
+            return
+        self._pulso_preguntado = hoy.isoformat()
+        self._decir_original("<b>¿Cómo vas hoy?</b><br><small>Solo lo ve tu supervisor en el tablero.</small>", 0,
+                             [("pulso_tranquilo", "😌 Tranquilo"), ("pulso_a_tope", "😅 A tope"),
+                              ("pulso_ayuda", "🙋 Necesito ayuda")])
+
+    def _ofrecer_opcionales(self):
+        from datetime import date as _date
+        hoy = _date.today()
+        lunes = (hoy - timedelta(days=hoy.weekday())).isoformat()
+        ahora = datetime.now()
+        if (not self.cfg.opcionales_resumen or self.cfg.opcionales_ultimo == lunes or ahora.weekday() != 4
+                or ahora.hour < 15 or self.n.foco or self._reunion_actual or not self.cfg.puede("correo")):
+            return
+        from .resumen_opcionales import de_la_semana
+        semana = de_la_semana(self.n.correos_opcionales())
+        if not semana:
+            return
+        self.cfg.opcionales_ultimo = lunes
+        self.cfg.guardar()
+        self._decir_original(f"<b>📰 Resumen de la semana:</b> tienes {len(semana)} comunicado(s) y correo(s) en "
+                             "copia. ¿Los repasamos en 2 minutos?", 0, [("opc_ver", "Ver resumen"), ("cerrar", "Luego")])
+
+    def _padre(self):
+        return self.panel if self.panel.isVisible() else None
+
+    def abrir_kanban(self):
+        from .ui.kanban import DialogoKanban
+        DialogoKanban(self.n, self._padre()).exec()
+
+    def abrir_mi_tiempo(self):
+        from .ui.mi_tiempo import DialogoMiTiempo
+        DialogoMiTiempo(self.n, self._padre()).exec()
+
+    def agenda_pdf(self):
+        from .ui.mi_tiempo import exportar_agenda_pdf
+        exportar_agenda_pdf(self.n, self._padre())
+
+    def abrir_tiempos_respuesta(self):
+        from .ui.respuesta import DialogoRespuesta
+        DialogoRespuesta(self.n, self._padre()).exec()
+
+    def abrir_resumen_opcionales(self):
+        from .ui.opcionales import DialogoOpcionales
+        DialogoOpcionales(self.n, self.panel if self.panel.isVisible() else None).exec()
+
+    # ------------------------------------------------------------------ avisos nuevos
+    def _escalados(self, recs):
+        self._escalado_actual = recs[0]
+        r = recs[0]
+        quien = html.escape((r.asignado_a_nombre or r.asignado_a).split(" ")[0])
+        self.overlay.decir(f"<b>⚠ Sigue abierta y vencida:</b> «{html.escape(r.titulo[:60])}» de {quien}. "
+                           "Ya le avisé ayer." + (f"<br><small>y {len(recs) - 1} más</small>" if len(recs) > 1 else ""),
+                           0, [("escalar_reasignar", "Reasignar…"), ("escalar_ver", "Ver tablero"), ("cerrar", "Luego")])
+
+    def _reconocido(self, items):
+        self.overlay.celebrar()
+        self._sonar("yay")
+        r = items[-1]
+        self.overlay.decir(f"<b>👏 {html.escape(r.get('de_nombre', ''))}:</b> {html.escape(r.get('texto', ''))}"
+                           + (f"<br><small>por «{html.escape(r['tarea'][:60])}»</small>" if r.get("tarea") else "")
+                           + (f"<br><small>y {len(items) - 1} reconocimiento(s) más</small>" if len(items) > 1 else ""),
+                           10)
+
+    def _espera_clave(self, dato):
+        c, habitual, espera = dato
+        self._correo_rapido = c
+        self.overlay.decir(f"<b>⏳ {html.escape(c.remitente.split('<')[0].strip()[:40])}</b> (remitente clave) espera "
+                           f"hace {espera}; sueles responderle en {habitual}.<br>«{html.escape(c.asunto[:60])}»", 0,
+                           [("q_abrir", "Abrir"), ("q_recibido", "Recibido"), ("cerrar", "Luego")])
+
     def _actualizar_bandeja(self):
         self._revisar_reunion()
+        self._revisar_pausa()
+        self._preguntar_pulso()
+        self._ofrecer_opcionales()
         from . import alerta_bandeja as AB
         try:
             equipo = self.n.equipo if self.n.cfg.permisos["ver_agenda_de"] else None

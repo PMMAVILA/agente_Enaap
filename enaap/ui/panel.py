@@ -430,7 +430,10 @@ class Panel(QWidget):
         self.c_proy.currentIndexChanged.connect(lambda *_: self.refrescar_hoy())
         self.c_proy.hide()
         self.c_proy.setMinimumWidth(220)
-        v.addWidget(_fila(self.seg_hoy, "stretch", b_hist, b_plan))
+        b_kan = _boton_ic("Kanban", "tablero")
+        b_kan.setToolTip("Tus tareas en columnas: Por hacer · En curso · Bloqueada · Hecho")
+        b_kan.clicked.connect(self._kanban)
+        v.addWidget(_fila(self.seg_hoy, "stretch", b_kan, b_hist, b_plan))
         if self.n.cfg.puede("correo"):
             v.addWidget(_fila(self.c_proy, self.l_estado_hoy, "stretch", QLabel("Correos:", objectName="sub"),
                               self.c_orden_hoy))
@@ -456,6 +459,8 @@ class Panel(QWidget):
             return
         from ..lenguaje import interpretar
         i = interpretar(t)
+        if not i.es_reunion and not self._seguir_si_duplicada(i.titulo or t):
+            return
         destinos = ["local"] + (["red"] if self.n.cfg.carpeta_red else [])
         prioridad = i.prioridad if i.prioridad != "media" else self.c_rapido.currentData()
         if i.es_reunion and i.fecha and i.con_hora:
@@ -556,6 +561,20 @@ class Panel(QWidget):
                 "prio": r.prioridad, "hecho": completado, "completado": completado,
                 "hora": hora, "vencido": r.vencido and not completado}
 
+    def _kanban(self):
+        from .kanban import DialogoKanban
+        DialogoKanban(self.n, self).exec()
+        self.refrescar_hoy()
+
+    def _seguir_si_duplicada(self, titulo: str) -> bool:
+        """Avisa si ya hay una tarea parecida pendiente. True = crear igual."""
+        parecidas = self.n.similares(titulo)
+        if not parecidas:
+            return True
+        lista = "\n".join(f"• {r.titulo}" for r in parecidas)
+        return QMessageBox.question(self, "¿Tarea repetida?", f"Ya tienes pendiente algo parecido:\n\n{lista}\n\n"
+                                    "¿La creo igual?") == QMessageBox.Yes
+
     def _llenar_proyectos(self):
         proyectos = self.n.proyectos()
         actual = self.c_proy.currentData()
@@ -644,6 +663,13 @@ class Panel(QWidget):
                 if c.plazo and not c.compromiso:
                     from ..plazos import texto_corto
                     det = texto_corto(c.plazo, c.plazo_frase) + " · " + det.replace(f"pide «{c.plazo_frase}», ", "")
+                pend_preg = self.n.preguntas_pendientes(c)
+                if pend_preg:
+                    det = f"❓ {len(pend_preg)} pregunta{'s' if len(pend_preg) != 1 else ''} · " + det
+                ya = self.n.tarea_de_correo(c)
+                if ya:
+                    det = (f"→ delegado a {ya.delegado.get('nombre', '').split(' ')[0]} · " if ya.delegado
+                           else "✔ ya es tarea · ") + det
                 n_hilo = len(self._hilos_hoy.get(c.id, [c]))
                 if n_hilo > 1:
                     det = f"💬 {n_hilo} en la conversación · " + det
@@ -978,6 +1004,9 @@ class Panel(QWidget):
             if not c:
                 return
             m.addAction(icono_svg("abrir"), "Abrir", lambda: self.n.abrir_correo(c))
+            if c.preguntas:
+                m.addAction(icono_svg("check"), f"Preguntas que te hacen ({len(self.n.preguntas_pendientes(c))} "
+                            f"de {len(c.preguntas)} sin responder)…", lambda: self._preguntas(c))
             self._menu_plazo(m, c)
             self._menu_compromiso(m, c.compromiso, lambda f, c=c: self.n.comprometer_correo(c, f))
             if self.n.cfg.carpeta_red:
@@ -1015,6 +1044,11 @@ class Panel(QWidget):
             m.addAction(icono_svg("check"), "Entendido", lambda: self.n.confirmar_aviso(d["id"]))
         m.exec(pos)
 
+    def _preguntas(self, c):
+        from .preguntas import DialogoPreguntas
+        DialogoPreguntas(self.n, c, self).exec()
+        self.refrescar_hoy()
+
     def _menu_plazo(self, m, c):
         if c.plazo and not c.compromiso:
             from datetime import date as _d
@@ -1029,6 +1063,21 @@ class Panel(QWidget):
             resto = [x for x in (grupo or []) if x.id != c.id]
             if resto:                                   # delegar la conversacion: el resto tambien queda atendido
                 self.n.atender_correos(resto, True)
+
+    def _preguntas_sel(self):
+        c = self._correo_sel()
+        if not c.preguntas:
+            QMessageBox.information(self, "Preguntas", "No encontré preguntas ni pedidos en el texto de este correo.")
+            return
+        self._preguntas(c)
+
+    def _resumen_opcionales(self):
+        from .opcionales import DialogoOpcionales
+        DialogoOpcionales(self.n, self).exec()
+
+    def _tiempos_respuesta(self):
+        from .respuesta import DialogoRespuesta
+        DialogoRespuesta(self.n, self).exec()
 
     def _delegar_sel(self):
         i = self.t_correos.currentIndex()
@@ -1166,6 +1215,12 @@ class Panel(QWidget):
         self._menu_comp.aboutToShow.connect(self._llenar_menu_comp)
         menu_mas.addAction(icono_svg("recordatorio"), "Recordármelo en…", self._recordar_correo)
         menu_mas.addAction(icono_svg("equipo"), "Delegar a alguien del equipo…", self._delegar_sel)
+        menu_mas.addAction(icono_svg("check"), "Preguntas que me hacen…",
+                           lambda: self._correo_sel() and self._preguntas_sel())
+        menu_mas.addSeparator()
+        menu_mas.addAction(icono_svg("resumen"), "Resumen de opcionales de la semana…", self._resumen_opcionales)
+        menu_mas.addAction(icono_svg("avance"), "Tiempos de respuesta…", self._tiempos_respuesta)
+        menu_mas.addSeparator()
         self._acc_agrupar = menu_mas.addAction("Agrupar por conversación")
         self._acc_agrupar.setCheckable(True)
         self._acc_agrupar.setChecked(self.n.cfg.agrupar_hilos)
@@ -1280,6 +1335,11 @@ class Panel(QWidget):
     def _recordar_correo(self):
         c = self._correo_sel()
         if not c:
+            return
+        ya = self.n.tarea_de_correo(c)
+        if ya and QMessageBox.question(self, "Recordatorio", f"Este correo ya es la tarea «{ya.titulo}»"
+                                       + (f" (delegada a {ya.delegado.get('nombre')})" if ya.delegado else "")
+                                       + ".\n¿Crear otro recordatorio igual?") != QMessageBox.Yes:
             return
         opciones = {"30 minutos": 30, "1 hora": 60, "2 horas": 120, "Mañana 9:00": -1}
         elec, ok = QInputDialog.getItem(self, "Recordatorio", f"¿Cuándo te recuerdo «{c.asunto}»?",
@@ -1510,10 +1570,13 @@ class Panel(QWidget):
         b_mio = _boton_ic("Reasignar uno mío a este usuario", "equipo")
         b_act = _boton_ic("", "refrescar", tip="Actualizar")
         b_re.clicked.connect(self._reasignar)
+        self._b_reconocer = _boton_ic("👏 Reconocer", "check")
+        self._b_reconocer.setToolTip("Envía un «¡Bien hecho!» a esta persona (por la tarea elegida, si hay una)")
+        self._b_reconocer.clicked.connect(self._reconocer_equipo)
         b_nuevo.clicked.connect(self._tarea_para)
         b_mio.clicked.connect(self._reasignar_mio)
         b_act.clicked.connect(self.n.refrescar_equipo)
-        dv.addWidget(_fila(b_re, b_nuevo, b_mio, "stretch", b_act))
+        dv.addWidget(_fila(b_re, b_nuevo, b_mio, self._b_reconocer, "stretch", b_act))
         sp.addWidget(der)
         sp.setSizes([240, 640])
         v.addWidget(sp)
@@ -1591,6 +1654,16 @@ class Panel(QWidget):
                     it.setForeground(QColor(COLOR_PRIORIDAD[r.prioridad]))
                 self.t_equipo.setItem(i, j, it)
 
+    def _reconocer_equipo(self):
+        u = self._usuario_sel()
+        if not u:
+            return
+        fila = self.t_equipo.currentRow()
+        recs = getattr(self, "_recs_equipo", [])
+        tarea = recs[fila].titulo if 0 <= fila < len(recs) else ""
+        from .reconocer import pedir_reconocimiento
+        pedir_reconocimiento(self.n, u["usuario"], u.get("nombre") or u["usuario"], tarea, self)
+
     def _detalle_equipo(self, fila: int):
         recs = getattr(self, "_recs_equipo", [])
         if not (0 <= fila < len(recs)):
@@ -1610,6 +1683,13 @@ class Panel(QWidget):
         etiquetas = [f"{u['nombre']} ({u['usuario']}) — {NOMBRE_PERFIL.get(u.get('perfil'), '')}" for u in opciones]
         elec, ok = QInputDialog.getItem(self, "Reasignar", "¿A quién se lo asigno?", etiquetas, 0, False)
         return opciones[etiquetas.index(elec)] if ok else None
+
+    def reasignar_rec(self, rec):
+        """Reasignar una tarea de otra persona (p. ej. desde un escalamiento)."""
+        dest = self._elegir_destino(excluir=rec.asignado_a)
+        if dest:
+            self.n.reasignar(rec, dest["usuario"], dest["nombre"])
+            self.aviso.mostrar(f"Reasignando «{rec.titulo[:40]}» a {dest['nombre']}…")
 
     def _reasignar(self):
         fila = self.t_equipo.currentRow()

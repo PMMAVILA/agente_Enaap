@@ -15,6 +15,11 @@ from .iconos import icono
 from .modernos import Mosaico
 
 ROL = Qt.UserRole + 3
+
+
+def _hoy() -> str:
+    from datetime import date
+    return date.today().isoformat()
 NIVEL = {"ligera": ("#188A5C", "Ligera"), "media": ("#C6821E", "Media"), "alta": ("#C0433C", "Alta")}
 COLUMNAS = ["Persona", "Carga", "Pend.", "Venc.", "Crít.", "Correos", "Sin resp.", "Racha", "Hoy", "7 días",
             "Estado"]
@@ -149,6 +154,8 @@ class TableroEquipo(QWidget):
         from .iconos import icono as icono_svg
         b_mas = _boton("Más", "mas")
         menu = QMenu(b_mas)
+        menu.addAction(icono_svg("check"), "👏 Reconocer a la persona elegida…", self._reconocer)
+        menu.addSeparator()
         menu.addAction(icono_svg("avance"), "Tendencias (8 semanas)", self._tendencias)
         menu.addAction(icono_svg("avance"), "Reporte semanal (Excel)", self.pedir_reporte.emit)
         menu.addAction(icono_svg("avance"), "Reto de la semana", self.pedir_retos.emit)
@@ -179,7 +186,13 @@ class TableroEquipo(QWidget):
             gana = reto and not f.soy_yo and any(
                 ((u.get("avance") or {}).get("reto") or {}).get("cumplido") and u["usuario"] == f.usuario
                 and ((u.get("avance") or {}).get("reto") or {}).get("semana") == reto["semana"] for u in self.n.equipo)
-            vals = [f"{'🏆 ' if gana else ''}{f.nombre}\n{NOMBRE_PERFIL.get(f.perfil, f.perfil)}", "", str(len(f.pendientes)),
+            av = next(((u.get("avance") or {}) for u in self.n.equipo if u["usuario"] == f.usuario), {})
+            pulso = {"tranquilo": " 😌", "a_tope": " 😅", "ayuda": " 🙋"}.get(av.get("pulso", ""), "") \
+                if not f.soy_yo else {"tranquilo": " 😌", "a_tope": " 😅", "ayuda": " 🙋"}.get(
+                    self.n.cfg.pulso_valor if self.n.cfg.pulso_fecha == _hoy() else "", "")
+            kudos = getattr(self.n, "reconocimientos_semana", {}).get(f.usuario, 0)
+            vals = [f"{'🏆 ' if gana else ''}{f.nombre}{pulso}" + (f"  👏{kudos}" if kudos else "")
+                    + f"\n{NOMBRE_PERFIL.get(f.perfil, f.perfil)}", "", str(len(f.pendientes)),
                     str(f.vencidos), str(f.criticos), "—" if f.correos is None else str(f.correos),
                     str(f.sin_respuesta), f"{f.racha} d", meta, cumpl, estado]
             for j, val in enumerate(vals):
@@ -214,13 +227,19 @@ class TableroEquipo(QWidget):
         self.l_reto.setVisible(bool(reto))
         altos = [f.nombre for f in equipo if f.nivel == "alta"]
         self._reparto = T.reparto_rojo(self._filas)
+        ayuda = [u.get("nombre") or u["usuario"] for u in self.n.equipo
+                 if (u.get("avance") or {}).get("pulso") == "ayuda"]
+        if ayuda and not altos:
+            self.l_alerta.setText(f"🙋 Pidieron ayuda hoy: {', '.join(ayuda)}.")
         if altos:
             self.l_alerta.setText(f"🔴 En rojo: {', '.join(altos)}."
                                   + (f" Te propongo mover {len(self._reparto)} tarea(s) a quien tiene menos carga."
                                      if self._reparto else " Nadie tiene espacio para recibir tareas ahora."))
-        self.b_reparto.setVisible(bool(self._reparto))
-        self.l_alerta.setVisible(bool(altos))
-        self.caja_alerta.setVisible(bool(altos))
+        if altos and ayuda:
+            self.l_alerta.setText(self.l_alerta.text() + f" 🙋 Pidieron ayuda: {', '.join(ayuda)}.")
+        self.b_reparto.setVisible(bool(self._reparto) and bool(altos))
+        self.l_alerta.setVisible(bool(altos or ayuda))
+        self.caja_alerta.setVisible(bool(altos or ayuda))
         if self.n.red_ok is False:
             self.l_est.setText(f"La carpeta {self.n.cfg.carpeta_red} no responde")
         elif self.n.equipo_actualizado:
@@ -253,6 +272,15 @@ class TableroEquipo(QWidget):
         from .avisos_acta import DialogoAviso
         f = self._sel()
         DialogoAviso(self.n, self, [f.usuario] if f and not f.soy_yo else None).exec()
+
+    def _reconocer(self):
+        f = self._sel()
+        if not f or f.soy_yo:
+            QMessageBox.information(self, "Reconocer", "Elige a una persona del equipo.")
+            return
+        from .reconocer import pedir_reconocimiento
+        if pedir_reconocimiento(self.n, f.usuario, f.nombre, "", self):
+            self.l_est.setText(f"👏 Reconocimiento enviado a {f.nombre}")
 
     def _tendencias(self):
         from .tendencias import DialogoTendencias

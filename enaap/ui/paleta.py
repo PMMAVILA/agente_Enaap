@@ -211,6 +211,15 @@ class Paleta(QWidget):
             Opcion("Reporte semanal (Excel)", "avance", lambda: a.reporte_semanal(), "Tu semana" +
                    (", el equipo, actas y avisos" if cfg.permisos["ver_agenda_de"] else ", actas y concentración"),
                    "Crear", claves="reporte informe semana excel gerencia resumen"),
+            Opcion("Tarea desde lo copiado (Ctrl+Alt+T)", "mas", a.capturar_portapapeles,
+                   "Crea una tarea con el texto del portapapeles", "Crear",
+                   claves="portapapeles copiar pegar capturar clipboard texto"),
+            Opcion("Kanban: mis tareas en columnas", "tablero", lambda: a.abrir_kanban(),
+                   "Por hacer · En curso · Bloqueada · Hecho", "Ir a", claves="kanban columnas tablero tarjetas"),
+            Opcion("Mi tiempo por proyecto", "avance", lambda: a.abrir_mi_tiempo(),
+                   "En qué se te fue la semana (cronómetro)", "Acciones", claves="tiempo horas proyecto cronometro"),
+            Opcion("Agenda de la semana en PDF", "agenda", lambda: a.agenda_pdf(),
+                   "Una página para imprimir o enviar", "Crear", claves="pdf imprimir agenda semana"),
             Opcion("Anotar acta de reunión", "resumen", a.abrir_acta, "Acuerdos y tareas de la última reunión",
                    "Crear", claves="acta acuerdos minuta reunion tareas"),
             Opcion("Mostrar u ocultar a Enaap", "ocultar", a._alternar_avatar, "El avatar del escritorio", "Enaap",
@@ -225,6 +234,12 @@ class Paleta(QWidget):
                        claves="mail bandeja thunderbird outlook"),
                 Opcion("Resumen del día", "resumen", lambda: a.abrir_panel("☀"), "Tus últimos 20 correos", "Ir a"),
             ]
+            ops.append(Opcion("Resumen de opcionales de la semana", "resumen", a.abrir_resumen_opcionales,
+                              "Comunicados y correos en copia, con lo importante resaltado", "Acciones",
+                              claves="opcionales comunicados copia resumen semana"))
+            ops.append(Opcion("Tiempos de respuesta", "avance", lambda: a.abrir_tiempos_respuesta(),
+                              "Cuánto tardas en atender por remitente o área", "Acciones",
+                              claves="tiempo respuesta demora remitente area sla"))
             ops.append(Opcion("Revisar correo ahora", "refrescar", self.n.revisar_correo, "Lee de nuevo tus buzones",
                               "Acciones", claves="actualizar refrescar mail"))
         # bloques de concentracion
@@ -420,6 +435,9 @@ class Paleta(QWidget):
             self.app.overlay.decir(f"Reunión creada: <b>{i.titulo}</b> · {ini:%d/%m %H:%M}", 4)
 
         desc = i.descripcion or "pendiente de hoy"
+        parecidas = [] if i.es_reunion else self.n.similares(i.titulo)
+        if parecidas:
+            desc = f"⚠ ya tienes «{parecidas[0].titulo[:40]}» · " + desc
         if i.es_reunion:
             ops.append(Opcion(f"Crear reunión «{i.titulo}»", "reunion", crear_reunion, desc, "Crear", atajo="Enter ↵"))
             ops.append(Opcion(f"Crear recordatorio «{i.titulo}»", "recordatorio", crear_rec, desc, "Crear"))

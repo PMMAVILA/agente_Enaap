@@ -174,6 +174,10 @@ class DialogoPreparar(QDialog):
 class MiAgenda(QWidget):
     pedir_correos = Signal(str)        # filtro para la seccion Correos (desde «Preparar»)
 
+    def _pdf(self):
+        from .mi_tiempo import exportar_agenda_pdf
+        exportar_agenda_pdf(self.n, self)
+
     def __init__(self, nucleo):
         super().__init__()
         self.n = nucleo
@@ -185,8 +189,11 @@ class MiAgenda(QWidget):
         self.c_vista.addItem("Vista: semana", "semana")
         self.b_nueva = _boton_ic("Nueva reunión / sesión", "mas", False)
         self.b_google = _boton_ic("Actualizar calendarios", "refrescar")
+        self.b_pdf = _boton_ic("PDF de la semana", "resumen")
+        self.b_pdf.setToolTip("Una página con tus reuniones, compromisos y tareas de la semana, para imprimir o enviar")
+        self.b_pdf.clicked.connect(self._pdf)
         self.l_estado = QLabel(objectName="sub")
-        for w in (self.b_hoy, self.c_vista, self.b_nueva, self.b_google):
+        for w in (self.b_hoy, self.c_vista, self.b_nueva, self.b_google, self.b_pdf):
             barra.addWidget(w)
         barra.addStretch(1)
         barra.addWidget(self.l_estado)

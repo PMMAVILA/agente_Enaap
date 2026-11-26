@@ -68,6 +68,7 @@ class Recordatorio:
     tiempo_seg: int = 0                    # tiempo trabajado (cronometro)
     cron_inicio: Optional[str] = None      # cronometro en marcha desde
     delegado: dict = field(default_factory=dict)   # {"usuario", "nombre", "rec_id"} si lo delegue
+    en_curso: bool = False                 # columna «En curso» del tablero Kanban
 
     # ---------------------------------------------------------------------
     def tocar(self, accion: str = "", por: str = "") -> None:
@@ -170,6 +171,7 @@ class Correo:
     clave: str = ""                          # remitente clave (jefe, gerencia…) que lo hizo subir
     plazo: str = ""                          # fecha que pide el correo («para el viernes») AAAA-MM-DD
     plazo_frase: str = ""
+    preguntas: list = field(default_factory=list)   # preguntas / pedidos que te hacen en el texto nuevo
     # calculados por el motor de prioridad
     prioridad: str = "baja"
     puntaje: float = 0.0

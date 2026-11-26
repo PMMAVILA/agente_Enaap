@@ -234,6 +234,10 @@ class ListaMeter(QWidget):
 
 
 class PanelAvance(QWidget):
+    def _mi_tiempo(self):
+        from .mi_tiempo import DialogoMiTiempo
+        DialogoMiTiempo(self.n, self).exec()
+
     def __init__(self, nucleo):
         super().__init__()
         self.n = nucleo
@@ -253,6 +257,10 @@ class PanelAvance(QWidget):
         self.b_excel = QPushButton("📊 Exportar avance a Excel")
         self.b_excel.setProperty("secundario", True)
         self.b_excel.clicked.connect(self._exportar)
+        self.b_tiempo = QPushButton("⏱ Mi tiempo por proyecto")
+        self.b_tiempo.setProperty("secundario", True)
+        self.b_tiempo.clicked.connect(self._mi_tiempo)
+        cab.addWidget(self.b_tiempo)
         cab.addWidget(self.b_excel)
         v.addLayout(cab)
 
