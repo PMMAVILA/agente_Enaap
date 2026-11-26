@@ -328,6 +328,7 @@ class Nucleo(QObject):
             QTimer.singleShot(1500, self.refrescar_equipo)
         QTimer.singleShot(4000, self.refrescar_agenda_google)
         QTimer.singleShot(5000, self.refrescar_agenda_thunderbird)
+        QTimer.singleShot(9000, lambda: self._en_fondo(self._preparar_calendario_tb))
         QTimer.singleShot(6000, self.refrescar_agenda_outlook)
         self.t_agenda = QTimer(self, interval=10 * 60_000, timeout=self.refrescar_agendas_externas)
         self.t_agenda.start()
@@ -1976,32 +1977,78 @@ class Nucleo(QObject):
         self.agenda.guardar_local(rec)
         self.datos_cambio.emit()
 
-    def _importar_en_thunderbird(self, rec: Recordatorio) -> str:
-        """Genera un .ics y lo abre con Thunderbird, que pide confirmar la importacion
-        (no se toca su base de datos). Devuelve el UID usado."""
-        import os
-        import subprocess
-        import sys
-        from .calendario_tb import ics_de_reunion
+    def ruta_calendario_tb(self):
         from .config import dir_datos
-        from .mail.thunderbird import exe_thunderbird
-        ini = rec.inicio_dt or datetime.now()
-        fin = rec.fin_dt or ini + timedelta(minutes=30)
-        aviso = int((ini - rec.dt).total_seconds() // 60) if rec.dt and rec.dt <= ini else 10
         carpeta = dir_datos() / "ics"
         carpeta.mkdir(exist_ok=True)
-        ruta = carpeta / f"enaap_{rec.id[:12]}.ics"
-        ruta.write_text(ics_de_reunion(rec.titulo, ini, fin, aviso, rec.lugar, rec.detalle,
-                                       uid=f"{rec.id}@agente-enaap"), encoding="utf-8")
+        return carpeta / "enaap_calendario.ics"
+
+    def _actualizar_calendario_tb(self) -> bool:
+        """Reescribe el calendario que Thunderbird lee (solo si cambio). True si hay eventos para Thunderbird."""
+        from .calendario_tb import ics_calendario
+        eventos = []
+        for r in self.agenda.mis_recordatorios():
+            if "thunderbird" not in r.destinos or not r.pendiente or r.estado == "reasignado":
+                continue
+            ini = r.inicio_dt or r.dt
+            if not ini:
+                continue
+            fin = r.fin_dt or ini + timedelta(minutes=60 if r.es_reunion else 30)
+            eventos.append({"uid": f"{r.id}@agente-enaap", "titulo": r.titulo, "inicio": ini, "fin": fin,
+                            "lugar": r.lugar, "detalle": r.detalle, "actualizado": parse_iso(r.actualizado)})
+        ruta = self.ruta_calendario_tb()
+        texto = ics_calendario(sorted(eventos, key=lambda e: e["inicio"]))
+        try:
+            previo = ruta.read_text(encoding="utf-8") if ruta.exists() else ""
+        except OSError:
+            previo = ""
+        if texto != previo:
+            tmp = ruta.with_suffix(".tmp")
+            tmp.write_text(texto, encoding="utf-8")
+            tmp.replace(ruta)
+        return bool(eventos)
+
+    def _preparar_calendario_tb(self) -> None:
+        """Al abrir: si hay eventos para Thunderbird, deja el calendario al dia y la suscripcion puesta."""
+        if any("thunderbird" in r.destinos for r in self.agenda.mis_recordatorios()):
+            self._actualizar_calendario_tb()
+            self.suscribir_thunderbird()
+
+    def suscribir_thunderbird(self) -> str:
+        """Registra el calendario «Agente Enaap» en los perfiles de Thunderbird.
+        Devuelve "ya" (ya lo muestra), "reiniciar" (se vera al volver a abrir Thunderbird) o "sin_perfil"."""
+        from .calendario_tb import suscribir, suscrito
         perfiles = self.perfiles_thunderbird()
-        exe = exe_thunderbird(perfiles[0] if perfiles else None)
-        if exe:
-            subprocess.Popen([exe, str(ruta)], close_fds=True,
-                             creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
-        elif sys.platform == "win32":
-            os.startfile(str(ruta))                          # noqa: S606
-        else:
-            raise FileNotFoundError("No encontré Thunderbird para importar el evento")
+        if not perfiles:
+            return "sin_perfil"
+        ruta = self.ruta_calendario_tb()
+        if not ruta.exists():
+            self._actualizar_calendario_tb()
+        pendientes = []
+        for p in perfiles:
+            suscribir(p, ruta)                         # idempotente: deja el bloque en user.js
+            if not suscrito(p):
+                pendientes.append(p)
+        return "reiniciar" if pendientes else "ya"
+
+    def _importar_en_thunderbird(self, rec: Recordatorio) -> str:
+        """El evento va al calendario «Agente Enaap» que Thunderbird lee solo (sin asistente de
+        importacion). La primera vez hay que volver a abrir Thunderbird. Devuelve el UID usado."""
+        if "thunderbird" not in rec.destinos:
+            rec.destinos.append("thunderbird")
+        self.agenda.guardar_local(rec)
+        self._actualizar_calendario_tb()
+        estado = self.suscribir_thunderbird()
+        if estado == "sin_perfil":
+            raise FileNotFoundError("No encontré el perfil de Thunderbird: elígelo en Configuración → Correo")
+        if estado == "reiniciar" and not getattr(self, "_aviso_tb_reinicio", False):
+            self._aviso_tb_reinicio = True
+            from .calendario_tb import thunderbird_abierto
+            self.decir.emit("Listo: agregué el calendario «Agente Enaap» a Thunderbird. "
+                            + ("Ciérralo y vuelve a abrirlo una vez para verlo; desde ahí tus reuniones "
+                               "aparecen solas." if thunderbird_abierto() else
+                               "Lo verás la próxima vez que abras Thunderbird; desde ahí tus reuniones aparecen solas."),
+                            12)
         return f"{rec.id}@agente-enaap"
 
     # ------------------------------------------------------------------ avisos de eventos externos
@@ -2107,6 +2154,11 @@ class Nucleo(QObject):
 
     def _cambio(self) -> None:
         self.recalcular_animo()
+        try:                                      # el calendario de Thunderbird refleja ediciones y tareas hechas
+            if self.cfg.agenda_thunderbird and self.ruta_calendario_tb().exists():
+                self._actualizar_calendario_tb()
+        except OSError:
+            pass
         self.datos_cambio.emit()
 
     # ------------------------------------------------------------------ util

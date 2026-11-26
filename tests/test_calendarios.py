@@ -97,3 +97,47 @@ def test_lo_nuevo_se_sincroniza_con_todo(tmp_path):
     # un agente no puede usar esos destinos
     agente = Agenda(Config(usuario="a", perfil="agente"), AlmacenLocal(tmp_path / "a.json"))
     assert agente.nuevo("x", ["local", "outlook", "google"]).destinos == ["local"]
+
+
+def test_calendario_suscrito_thunderbird(tmp_path):
+    from datetime import datetime
+    from enaap import calendario_tb as TB
+    perfil = tmp_path / "perfil"
+    perfil.mkdir()
+    (perfil / "user.js").write_text('user_pref("mail.algo", true);\n', encoding="utf-8")
+    ics = tmp_path / "enaap_calendario.ics"
+    ics.write_text(TB.ics_calendario([{"uid": "a@agente-enaap", "titulo": "Comité, sede", "inicio": datetime(2026, 11, 27, 9),
+                                       "fin": datetime(2026, 11, 27, 10), "lugar": "Sala 2"}]), encoding="utf-8")
+    texto = ics.read_text(encoding="utf-8")
+    assert texto.count("BEGIN:VEVENT") == 1 and "SUMMARY:Comité\\, sede" in texto and "X-WR-CALNAME:Agente Enaap" in texto
+    assert TB.suscribir(perfil, ics) and not TB.suscribir(perfil, ics)          # idempotente
+    ujs = (perfil / "user.js").read_text(encoding="utf-8")
+    assert 'user_pref("mail.algo", true);' in ujs and ujs.count("Agente Enaap: calendario") == 1
+    assert f'calendar.registry.{TB.ID_CAL}.uri", "{ics.resolve().as_uri()}"' in ujs
+    assert 'calendar.registry.agente-enaap.type", "ics"' in ujs
+    assert not TB.suscrito(perfil)
+    (perfil / "prefs.js").write_text(f'user_pref("calendar.registry.{TB.ID_CAL}.uri", "x");', encoding="utf-8")
+    assert TB.suscrito(perfil)
+
+
+def test_evento_va_al_calendario_suscrito(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+    import enaap.config as cfgmod
+    import enaap.core as core
+    from enaap.config import Config
+    from enaap.core import Nucleo
+    from enaap.storage import AlmacenLocal
+    monkeypatch.setattr(cfgmod, "dir_datos", lambda: tmp_path)
+    monkeypatch.setattr(core, "dir_datos", lambda: tmp_path)
+    n = Nucleo(Config(usuario="u", nombre="Ana", perfil="agente", carpeta_red=""))
+    n.agenda.local = AlmacenLocal(tmp_path / "l.json")
+    perfil = tmp_path / "tb"
+    perfil.mkdir()
+    monkeypatch.setattr(n, "perfiles_thunderbird", lambda: [perfil])
+    ini = datetime.now() + timedelta(days=1)
+    r = n.nueva_reunion("Comité", ini, ini + timedelta(hours=1), 10, ["local"])
+    n.enviar_a_thunderbird(r)
+    texto = n.ruta_calendario_tb().read_text(encoding="utf-8")
+    assert "SUMMARY:Comité" in texto and (perfil / "user.js").exists()
+    n.completar(r)                                     # al terminarla sale del calendario
+    assert "Comité" not in n.ruta_calendario_tb().read_text(encoding="utf-8")

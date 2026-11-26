@@ -240,6 +240,8 @@ class MiAgenda(QWidget):
         self.b_gcal = _boton_ic("Agregar a Google", "agenda")
         self.b_tb = _boton_ic("Enviar a Thunderbird", "correo")
         self.b_tb.setVisible(bool(nucleo.perfiles_thunderbird()))
+        self.b_tb.setToolTip("Lo agrega al calendario «Agente Enaap» de Thunderbird (sin importar archivos). "
+                             "La primera vez, vuelve a abrir Thunderbird para verlo.")
         self.b_tb.clicked.connect(self._a_thunderbird)
         self.b_prep = _boton_ic("Preparar", "correo")
         self.b_prep.setToolTip("Correos relacionados con esta reunión")
@@ -448,6 +450,7 @@ class MiAgenda(QWidget):
         if e and e.get("rec"):
             try:
                 self.n.enviar_a_thunderbird(e["rec"])
+                self.l_estado.setText(f"«{e['rec'].titulo[:40]}» está en el calendario «Agente Enaap» de Thunderbird")
             except Exception as ex:
                 QMessageBox.warning(self, "Thunderbird", str(ex))
 

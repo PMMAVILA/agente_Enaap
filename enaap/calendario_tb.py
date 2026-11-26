@@ -11,8 +11,11 @@ cal_recurrence (RRULE/EXDATE). Los nombres de los calendarios estan en prefs.js
 Thunderbird mantiene esas bases abiertas: se copian (con su -wal) a una carpeta
 temporal y se leen en solo lectura, sin riesgo para los datos de Thunderbird.
 
-Para CREAR un evento en Thunderbird no se escribe en su base: se genera un .ics y se
-abre con Thunderbird, que pide confirmar la importacion (un clic).
+Para que los eventos de Enaap aparezcan en Thunderbird no se escribe en su base ni se usa
+su asistente de importacion: Enaap mantiene UN archivo de calendario (enaap_calendario.ics) y
+lo suscribe una sola vez en el perfil como calendario «Agente Enaap» (de solo lectura, archivo
+local que Thunderbird vuelve a leer cada minuto). La suscripcion se escribe en user.js, asi que
+Thunderbird la toma la proxima vez que se abre.
 """
 
 from __future__ import annotations
@@ -178,3 +181,79 @@ def ics_de_reunion(titulo: str, inicio: datetime, fin: datetime, aviso_min: int 
     lineas += ["BEGIN:VALARM", "ACTION:DISPLAY", f"DESCRIPTION:{_esc(titulo)}",
                f"TRIGGER:-PT{max(0, int(aviso_min))}M", "END:VALARM", "END:VEVENT", "END:VCALENDAR"]
     return "\r\n".join(lineas) + "\r\n"
+
+
+# --------------------------------------------------------------------------- calendario suscrito
+ID_CAL = "agente-enaap"
+NOMBRE_CAL = "Agente Enaap"
+_INICIO, _FIN = "// --- Agente Enaap: calendario (no editar) ---", "// --- fin Agente Enaap ---"
+
+
+def ics_calendario(eventos: list[dict]) -> str:
+    """eventos: [{"uid", "titulo", "inicio", "fin", "lugar", "detalle"}] -> VCALENDAR completo."""
+    lineas = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Agente Enaap//ES", "CALSCALE:GREGORIAN",
+              f"X-WR-CALNAME:{NOMBRE_CAL}"]
+    for e in eventos:
+        lineas += ["BEGIN:VEVENT", f"UID:{e['uid']}", f"DTSTAMP:{_ics_fecha(e.get('actualizado') or e['inicio'])}",
+                   f"DTSTART:{_ics_fecha(e['inicio'])}", f"DTEND:{_ics_fecha(e['fin'])}",
+                   f"SUMMARY:{_esc(e['titulo'])}"]
+        if e.get("lugar"):
+            lineas.append(f"LOCATION:{_esc(e['lugar'])}")
+        lineas.append(f"DESCRIPTION:{_esc(((e.get('detalle') or '') + chr(10) + '[Agente Enaap]').strip())}")
+        lineas.append("END:VEVENT")
+    lineas.append("END:VCALENDAR")
+    return "\r\n".join(lineas) + "\r\n"
+
+
+def suscrito(perfil: Path) -> bool:
+    """True si Thunderbird ya tiene el calendario «Agente Enaap» registrado (prefs.js)."""
+    try:
+        texto = (Path(perfil) / "prefs.js").read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    return f'calendar.registry.{ID_CAL}.uri' in texto
+
+
+def _prefs(ruta_ics: Path) -> list[str]:
+    uri = Path(ruta_ics).resolve().as_uri()
+    valores = {"type": '"ics"', "uri": f'"{uri}"', "name": f'"{NOMBRE_CAL}"', "color": '"#188A5C"',
+               "readOnly": "true", "cache.enabled": "false", "refreshInterval": '"1"', "disabled": "false",
+               "suppressAlarms": "true", "calendar-main-in-composite": "true", "imip.identity.disabled": "true"}
+    return [f'user_pref("calendar.registry.{ID_CAL}.{k}", {v});' for k, v in valores.items()]
+
+
+def suscribir(perfil: Path, ruta_ics: Path) -> bool:
+    """Escribe (o actualiza) la suscripcion en user.js del perfil. True si cambio algo."""
+    ujs = Path(perfil) / "user.js"
+    try:
+        actual = ujs.read_text(encoding="utf-8", errors="ignore") if ujs.exists() else ""
+    except OSError:
+        return False
+    bloque = "\n".join([_INICIO] + _prefs(ruta_ics) + [_FIN])
+    if _INICIO in actual and _FIN in actual:
+        a, b = actual.index(_INICIO), actual.index(_FIN) + len(_FIN)
+        nuevo = actual[:a] + bloque + actual[b:]
+    else:
+        nuevo = (actual.rstrip() + "\n\n" if actual.strip() else "") + bloque + "\n"
+    if nuevo == actual:
+        return False
+    try:
+        tmp = ujs.with_name("user.js.enaap")
+        tmp.write_text(nuevo, encoding="utf-8")
+        tmp.replace(ujs)
+    except OSError:
+        return False
+    return True
+
+
+def thunderbird_abierto() -> bool:
+    import subprocess
+    import sys
+    if sys.platform != "win32":
+        return False
+    try:
+        r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq thunderbird.exe", "/NH"], capture_output=True,
+                           text=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return "thunderbird.exe" in r.stdout.lower()
+    except (OSError, subprocess.SubprocessError):
+        return False

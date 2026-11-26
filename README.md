@@ -444,7 +444,7 @@ Al crear una reunión, sesión o recordatorio con hora, en **Sincronizar con** e
 | Carpeta compartida | Directo | ✅ | ✅ | ✅ |
 | Google Calendar | Directo (API) | ✅ | — | — |
 | Outlook | Directo (COM): crea, actualiza, marca ✔ y borra | ✅ | ✅ | — |
-| Thunderbird | Importa un `.ics` y Thunderbird pide confirmar con un clic. Solo al crear. | ✅ | ✅ | — |
+| Thunderbird | Calendario «Agente Enaap» suscrito (archivo local que Thunderbird relee cada minuto). Sin asistente de importación; la primera vez hay que volver a abrir Thunderbird. Refleja ediciones y lo terminado. | ✅ | ✅ | — |
 
 - Quedan marcados por defecto todos los destinos automáticos que estén conectados.
 - Si después marcas el evento como hecho o lo borras, el cambio llega a Google y Outlook.
