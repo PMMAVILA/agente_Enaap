@@ -415,12 +415,21 @@ Hoy → **Kanban** (o Ctrl+K): tus tareas en columnas **Por hacer · En curso ·
 (7 días)**, con filtro por proyecto. Arrastras una tarjeta: a «En curso» inicia el cronómetro, a
 «Bloqueada» te pregunta a quién esperas, a «Hecho» la completa. Doble clic abre el detalle.
 
-## Tarea desde lo copiado (Ctrl+Alt+T)
+## Tarea o caso desde lo copiado (Ctrl+Alt+T)
 
-Copia un texto en cualquier programa (Word, WhatsApp Web, el sistema de expedientes…) y pulsa
-**Ctrl+Alt+T**: Enaap crea la tarea con la primera línea como título, el resto como notas, el
-plazo detectado como compromiso («para el viernes») y el `#proyecto` si lo escribiste. Avisa si ya
-tienes algo parecido y trae «Deshacer». También está en el menú de la bandeja y en Ctrl+K.
+Copia un texto en cualquier programa (Word, WhatsApp Web, el sistema de casos, un correo…) y pulsa
+**Ctrl+Alt+T**: el avatar pregunta **«¿Qué hago con lo copiado?» → ✔ Tarea · 📁 Caso**.
+
+- **Tarea**: la primera línea es el título, el resto va a las notas, el plazo detectado («para el
+  viernes») queda como compromiso y el `#proyecto` si lo escribiste. Avisa si ya tienes algo parecido
+  y trae «Deshacer».
+- **Caso**: abre el formulario de caso ya lleno: título (primera línea), N° de caso o ticket,
+  **tipo adivinado** por las palabras (cancelación/baja → Cancelación; nota de crédito/cobro doble → NC;
+  reclamo/OCC → OCC; visita/técnico → Escalamiento de visita), la plantilla del tipo con el texto
+  copiado debajo y, si el texto pide una fecha («a más tardar mañana»), la **promesa al cliente**.
+  Revisas, eliges el líder y «Registrar caso».
+
+También en el menú de la bandeja y en Ctrl+K («copiado»).
 
 ## Mi tiempo por proyecto
 

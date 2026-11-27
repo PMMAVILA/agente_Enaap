@@ -16,9 +16,9 @@ from .estilo import QSS
 
 
 class DialogoCaso(QDialog):
-    def __init__(self, nucleo, parent=None, correo=None):
+    def __init__(self, nucleo, parent=None, correo=None, texto: str = ""):
         super().__init__(parent)
-        self.n, self.correo = nucleo, correo
+        self.n, self.correo, self.texto_inicial = nucleo, correo, (texto or "").strip()
         self.setWindowTitle("Nuevo caso")
         self.setStyleSheet(QSS)
         self.resize(620, 640)
@@ -84,6 +84,17 @@ class DialogoCaso(QDialog):
         self.c_tipo.currentIndexChanged.connect(lambda *_: self._cambio_tipo())
         for e in (self.e_numero, self.e_cliente):
             e.textChanged.connect(lambda *_: self._cambio_tipo(solo_si_no_editado=True))
+        if self.texto_inicial:
+            primera = next((x.strip() for x in self.texto_inicial.splitlines() if x.strip()), "")
+            self.e_titulo.setText(primera[:120])
+            self.e_numero.setText(CA.detectar_numero(self.texto_inicial))
+            self.c_tipo.setCurrentIndex(CA.adivinar_tipo(self.texto_inicial, self.tipos))
+            from ..plazos import detectar
+            p = detectar(self.texto_inicial)
+            if p:
+                from PySide6.QtCore import QDateTime
+                self.k_prom.setChecked(True)
+                self.e_prom.setDateTime(QDateTime(p[0], self.e_prom.dateTime().time()))
         if correo is not None:
             self.e_titulo.setText(correo.asunto[:120])
             self.e_numero.setText(CA.detectar_numero(f"{correo.asunto} {correo.cuerpo[:2000]}"))
@@ -100,6 +111,8 @@ class DialogoCaso(QDialog):
         texto = CA.completar_plantilla(t.get("plantilla", ""), self.e_cliente.text().strip(), self.e_numero.text().strip())
         if self.correo is not None and self.correo.cuerpo:
             texto += "\n\n— Correo —\n" + self.correo.cuerpo.strip()[:1500]
+        if self.texto_inicial:
+            texto += "\n\n— Texto copiado —\n" + self.texto_inicial[:3000]
         self.e_texto.blockSignals(True)
         self.e_texto.setPlainText(texto)
         self.e_texto.blockSignals(False)

@@ -4,7 +4,7 @@ Atajos globales de Windows para abrir la paleta de Enaap sin abrir el panel:
   * Ctrl+K  cuando estas en el escritorio o la barra de tareas (no se roba el Ctrl+K de
             Word, Outlook o el navegador: ahi la tecla sigue funcionando normal).
   * Ctrl+Alt+K  desde cualquier programa.
-  * Ctrl+Alt+T  desde cualquier programa: crea una tarea con el texto copiado (portapapeles).
+  * Ctrl+Alt+T  desde cualquier programa: con el texto copiado, pregunta si es una tarea o un caso.
 
 Un hilo propio instala un gancho de teclado de bajo nivel (WH_KEYBOARD_LL) y registra
 Ctrl+Alt+K con RegisterHotKey; ambos avisan a Qt con una señal. En otros sistemas no hace nada.

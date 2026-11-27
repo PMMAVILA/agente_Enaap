@@ -175,7 +175,7 @@ class App:
         acciones = [("Abrir panel", self.abrir_panel),
                     ("Buscar o crear…  (Ctrl+Alt+K)", self.abrir_paleta),
                     ("Nuevo recordatorio…", lambda: self.abrir_panel("⏰")),
-                    ("Tarea desde lo copiado  (Ctrl+Alt+T)", self.capturar_portapapeles),
+                    ("Tarea o caso desde lo copiado  (Ctrl+Alt+T)", self.capturar_portapapeles),
                     ("Mostrar / ocultar a Enaap", self._alternar_avatar),
                     ("Traer a Enaap aquí", self._traer_avatar),
                     (None, None),
@@ -717,6 +717,12 @@ class App:
                 from .ui.avisos_acta import responder_aviso
                 responder_aviso(self.n, a)
             return
+        if clave == "captura_tarea":
+            self._captura_como_tarea()
+            return
+        if clave == "captura_caso":
+            self._captura_como_caso()
+            return
         if clave == "captura_deshacer":
             rec = getattr(self, "_captura", None)
             if rec:
@@ -923,13 +929,37 @@ class App:
 
     # ------------------------------------------------------------------ captura desde el portapapeles
     def capturar_portapapeles(self):
-        """Ctrl+Alt+T: crea una tarea con el texto copiado (plazo y #proyecto detectados)."""
-        from .lenguaje import interpretar
-        from .plazos import detectar
+        """Ctrl+Alt+T: pregunta si el texto copiado es una tarea o un caso."""
         texto = (self.qapp.clipboard().text() or "").strip()
         if not texto:
             self._decir_original("Copia primero un texto (Ctrl+C) y luego pulsa <b>Ctrl+Alt+T</b>: lo convierto "
-                                 "en tarea.", 5)
+                                 "en tarea o en caso.", 5)
+            return
+        self._texto_captura = texto
+        primera = next((x.strip() for x in texto.splitlines() if x.strip()), texto)
+        self._decir_original(f"<b>📋 ¿Qué hago con lo copiado?</b><br><small>«{html.escape(primera[:90])}»</small>", 0,
+                             [("captura_tarea", "✔ Tarea"), ("captura_caso", "📁 Caso"), ("cerrar", "Cancelar")])
+
+    def _captura_como_caso(self):
+        texto = getattr(self, "_texto_captura", "")
+        if not texto:
+            return
+        self.abrir_panel()
+        from .ui.casos import DialogoCaso
+        d = DialogoCaso(self.n, self.panel, texto=texto)
+        if d.exec():
+            c = d.rec.caso
+            self.overlay.decir(f"<b>📁 Caso registrado</b> · vence {c['vence'][11:16]}"
+                               + (f" · derivado a {html.escape(c.get('lider_nombre', ''))}" if c.get("seguimiento") else ""),
+                               4)
+            self.panel.refrescar()
+
+    def _captura_como_tarea(self):
+        """Crea la tarea con el texto copiado (plazo y #proyecto detectados)."""
+        from .lenguaje import interpretar
+        from .plazos import detectar
+        texto = getattr(self, "_texto_captura", "")
+        if not texto:
             return
         primera = next((x.strip() for x in texto.splitlines() if x.strip()), texto)[:160]
         i = interpretar(primera)

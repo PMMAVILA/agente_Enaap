@@ -481,3 +481,22 @@ def metricas(recs: list) -> dict:
     ing = sum(d["ingresados"] for d in agentes.values())
     return {"lideres": lideres, "agentes": agentes, "motivos": motivos_c,
             "retencion": {"retenidos": ret, "ingresados": ing, "pct": round(100 * ret / (ret + ing)) if ret + ing else None}}
+
+
+PISTAS_TIPO = {"Cancelación": ("cancelacion", "cancelar", "dar de baja", "baja del servicio", "baja de linea", "anular"),
+               "NC": ("nota de credito", " nc ", "nc:", "reembolso", "devolucion", "cobro doble", "ajuste de saldo"),
+               "OCC": ("occ", "orden de cambio", "reclamo"),
+               "Escalamiento de visita": ("visita", "tecnico", "instalacion", "no llego", "reprogramar")}
+
+
+def adivinar_tipo(texto: str, tipos: list[dict]) -> int:
+    """Indice del tipo de caso que mejor encaja con el texto (0 si no hay pistas)."""
+    from .priority import normalizar
+    t = " " + normalizar(texto or "")[:3000] + " "
+    mejor, puntos = 0, 0
+    for i, tp in enumerate(tipos):
+        pistas = PISTAS_TIPO.get(tp.get("nombre", ""), ()) + (normalizar(tp.get("nombre", "")),)
+        p = sum(t.count(x) for x in pistas if x.strip())
+        if p > puntos:
+            mejor, puntos = i, p
+    return mejor

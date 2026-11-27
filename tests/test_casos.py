@@ -422,3 +422,13 @@ def test_sin_lider_avisa_al_ejecutivo_y_reasigna(tmp_path, monkeypatch):
     assert wb["Casos"].cell(row=5, column=cab.index("Sin líder: aviso al ejecutivo") + 1).value is not None
     eventos = [row[5] for row in wb["Bitácora"].iter_rows(min_row=2, values_only=True)]
     assert any("Luis Líder a Rosa Líder" in e for e in eventos)
+
+
+def test_adivinar_tipo_desde_texto():
+    tipos = CA.TIPOS_DEFECTO
+    nombres = [t["nombre"] for t in tipos]
+    assert nombres[CA.adivinar_tipo("Cliente Pérez solicita la cancelación del servicio", tipos)] == "Cancelación"
+    assert nombres[CA.adivinar_tipo("Pide nota de crédito por cobro doble", tipos)] == "NC"
+    assert nombres[CA.adivinar_tipo("El técnico no llegó a la visita programada", tipos)] == "Escalamiento de visita"
+    assert nombres[CA.adivinar_tipo("Reclamo OCC por facturación", tipos)] == "OCC"
+    assert CA.adivinar_tipo("Hola, ¿cómo estás?", tipos) == 0

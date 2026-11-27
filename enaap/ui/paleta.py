@@ -211,9 +211,9 @@ class Paleta(QWidget):
             Opcion("Reporte semanal (Excel)", "avance", lambda: a.reporte_semanal(), "Tu semana" +
                    (", el equipo, actas y avisos" if cfg.permisos["ver_agenda_de"] else ", actas y concentración"),
                    "Crear", claves="reporte informe semana excel gerencia resumen"),
-            Opcion("Tarea desde lo copiado (Ctrl+Alt+T)", "mas", a.capturar_portapapeles,
-                   "Crea una tarea con el texto del portapapeles", "Crear",
-                   claves="portapapeles copiar pegar capturar clipboard texto"),
+            Opcion("Tarea o caso desde lo copiado (Ctrl+Alt+T)", "mas", a.capturar_portapapeles,
+                   "Te pregunto si el texto copiado es una tarea o un caso", "Crear",
+                   claves="portapapeles copiar pegar capturar clipboard texto caso"),
             Opcion("Kanban: mis tareas en columnas", "tablero", lambda: a.abrir_kanban(),
                    "Por hacer · En curso · Bloqueada · Hecho", "Ir a", claves="kanban columnas tablero tarjetas"),
             Opcion("Mi tiempo por proyecto", "avance", lambda: a.abrir_mi_tiempo(),
