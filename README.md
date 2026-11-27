@@ -415,6 +415,29 @@ Hoy → **Kanban** (o Ctrl+K): tus tareas en columnas **Por hacer · En curso ·
 (7 días)**, con filtro por proyecto. Arrastras una tarjeta: a «En curso» inicia el cronómetro, a
 «Bloqueada» te pregunta a quién esperas, a «Hecho» la completa. Doble clic abre el detalle.
 
+## Copiloto de llamada (Ctrl+Alt+L)
+
+Al contestar una llamada pulsa **Ctrl+Alt+L** (o bandeja / Ctrl+K «llamada»): aparece una tarjeta
+flotante, siempre visible y que se puede arrastrar o plegar, con **cronómetro**, cliente, N° de caso
+y un espacio para anotar mientras hablas. Mientras escribes, Enaap detecta en vivo:
+
+- el **tipo de caso** («quiere dar de baja» → Cancelación; «nota de crédito» → NC…),
+- el **N° de caso / ticket** y el **cliente** («Cliente Juan Pérez», «Sra. Rosa Quispe»),
+- la **promesa** que le haces («lo llamo el jueves a las 10» → jue 03/12 10:00),
+- y si el cliente **ya tiene casos** en los últimos 30 días (abiertos primero): «⚠ Juan Pérez ya tiene
+  1 caso…».
+
+Al colgar: **✔ Registrar caso** (con un clic: tipo, plazo, líder sugerido, promesa y las notas con la
+duración de la llamada), **Revisar…** (abre el formulario de caso lleno), **Solo tarea** o **Descartar**.
+
+## Mapa de calor de la operación (líderes)
+
+Tablero → Más → **🗺 Mapa de calor** (o Ctrl+K): días × horas con los casos registrados por semana
+(últimas 4, 8 o 12 semanas, por tipo), los **casos que se vencieron** o los **casos por líder**,
+cruzado con los líderes en horario (según su jornada y los turnos). Borde rojo = franja con casos
+y ningún líder. Abajo, **recomendaciones** («Lunes 08–10 h: llega el 6 % de los casos, sobre todo NC,
+y solo hay 1 líder») con **«Poner líder de turno…»**, que crea el turno en un clic.
+
 ## Tarea o caso desde lo copiado (Ctrl+Alt+T)
 
 Copia un texto en cualquier programa (Word, WhatsApp Web, el sistema de casos, un correo…) y pulsa

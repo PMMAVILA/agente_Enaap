@@ -211,6 +211,9 @@ class Paleta(QWidget):
             Opcion("Reporte semanal (Excel)", "avance", lambda: a.reporte_semanal(), "Tu semana" +
                    (", el equipo, actas y avisos" if cfg.permisos["ver_agenda_de"] else ", actas y concentración"),
                    "Crear", claves="reporte informe semana excel gerencia resumen"),
+            Opcion("Copiloto de llamada (Ctrl+Alt+L)", "reunion", a.abrir_copiloto,
+                   "Anota durante la llamada; al colgar queda el caso registrado", "Crear",
+                   claves="llamada telefono copiloto cliente caso notas"),
             Opcion("Tarea o caso desde lo copiado (Ctrl+Alt+T)", "mas", a.capturar_portapapeles,
                    "Te pregunto si el texto copiado es una tarea o un caso", "Crear",
                    claves="portapapeles copiar pegar capturar clipboard texto caso"),
@@ -224,6 +227,9 @@ class Paleta(QWidget):
             Opcion("Casos del equipo (líderes)", "tablero", lambda: (a.abrir_panel(), a.panel._casos_equipo()),
                    "Todos los casos, filtros y bitácora en PDF / Excel", "Ir a",
                    claves="casos equipo bitacora reporte exportar pdf excel lideres"),
+            Opcion("Mapa de calor de la operación", "avance", lambda: (a.abrir_panel(), a.panel.tablero._mapa())
+                   if hasattr(a.panel, "tablero") else None, "Cuándo entran los casos y cuántos líderes hay",
+                   "Ir a", claves="mapa calor horas dias turnos carga lideres"),
             Opcion("Pantalla en vivo de casos", "tablero", lambda: a.abrir_pantalla_vivo(),
                    "Para un monitor de la sala: por vencer, vencidos y cuenta regresiva", "Ir a",
                    claves="pantalla vivo monitor sala casos wallboard"),

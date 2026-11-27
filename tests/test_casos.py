@@ -432,3 +432,43 @@ def test_adivinar_tipo_desde_texto():
     assert nombres[CA.adivinar_tipo("El técnico no llegó a la visita programada", tipos)] == "Escalamiento de visita"
     assert nombres[CA.adivinar_tipo("Reclamo OCC por facturación", tipos)] == "OCC"
     assert CA.adivinar_tipo("Hola, ¿cómo estás?", tipos) == 0
+
+
+def test_copiloto_analiza_la_llamada():
+    from enaap import copiloto as CP
+    ahora = datetime(2026, 11, 27, 9, 0)
+    r = CP.analizar("Cliente Juan Pérez quiere dar de baja por precio. Ticket 45210. Lo llamo el jueves a las 10",
+                    CA.TIPOS_DEFECTO, ahora=ahora)
+    assert r["tipo_nombre"] == "Cancelación" and r["seguro"] and r["numero"] == "45210" and r["cliente"] == "Juan Pérez"
+    assert r["promesa"][0] == datetime(2026, 12, 3, 10, 0)
+    assert CP.analizar("sra. Rosa Quispe: el técnico no llegó", CA.TIPOS_DEFECTO, ahora=ahora)["tipo_nombre"] == \
+        "Escalamiento de visita"
+    assert CP.promesa("le devuelvo la llamada mañana a las 4pm", ahora)[0] == datetime(2026, 11, 28, 16, 0)
+    assert CP.promesa("el cliente está molesto", ahora) is None
+    previo = Recordatorio(titulo="x", caso={"cliente": "Juan Pérez", "numero": "", "creado": (ahora).isoformat()})
+    previo.caso["creado"] = datetime.now().isoformat()
+    assert CP.historial_cliente("juan pérez", "", [previo]) == [previo]
+    assert CP.texto_duracion(125) == "02:05"
+
+
+def test_mapa_de_calor():
+    from enaap import mapa_calor as MC
+    ahora = datetime(2026, 11, 27, 18, 0)
+    lunes9 = datetime(2026, 11, 23, 9, 15)
+    recs = [Recordatorio(titulo=f"c{k}", caso={"tipo": "NC", "creado": (lunes9 - timedelta(weeks=k % 2)).isoformat(),
+                                             "vence": "2026-11-23T11:00", "cerrado": "2026-11-23T12:00:00",
+                                             "a_tiempo": k % 3 != 0}) for k in range(6)]
+    recs.append(Recordatorio(titulo="otro", caso={"tipo": "OCC", "creado": datetime(2026, 11, 25, 15, 0).isoformat(),
+                                                 "vence": "2026-11-27T15:00", "cerrado": "x", "a_tiempo": True}))
+    casos, por_tipo = MC.casos_por_franja(recs, semanas=2, ahora=ahora)
+    assert casos[0][9] == 3 and casos[2][15] == 0.5 and por_tipo[(0, 9)] == {"NC": 6}
+    venc, _ = MC.casos_por_franja(recs, semanas=2, solo_vencidos=True, ahora=ahora)
+    assert venc[0][9] == 1
+    usuarios = [{"usuario": "l", "perfil": "supervisor", "avance": {"jornada": {"inicio": "10:00", "fin": "18:00"}}},
+                {"usuario": "a", "perfil": "agente"}]
+    lid = MC.cobertura(usuarios, [])
+    assert lid[0][9] == 0 and lid[0][10] == 1 and lid[2][15] == 1
+    rec = MC.recomendaciones(casos, lid, por_tipo)
+    assert rec and rec[0]["dia"] == 0 and rec[0]["desde"] == "09:00" and rec[0]["tipo"] == "NC" and rec[0]["lideres"] == 0
+    con_turno = MC.cobertura(usuarios, [{"usuario": "x", "dias": [0], "desde": "09:00", "hasta": "10:00"}])
+    assert con_turno[0][9] == 1

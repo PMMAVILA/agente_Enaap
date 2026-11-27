@@ -108,7 +108,7 @@ class App:
         self.barra = None
         self.atajos = AtajosGlobales()
         self.atajos.activado.connect(lambda origen: self.capturar_portapapeles() if origen == "capturar"
-                                     else self.abrir_paleta())
+                                     else self.abrir_copiloto() if origen == "llamada" else self.abrir_paleta())
         self.atajos.iniciar()
         from PySide6.QtGui import QKeySequence, QShortcut
         QShortcut(QKeySequence("Ctrl+K"), self.overlay, activated=self.abrir_paleta)
@@ -176,6 +176,7 @@ class App:
                     ("Buscar o crear…  (Ctrl+Alt+K)", self.abrir_paleta),
                     ("Nuevo recordatorio…", lambda: self.abrir_panel("⏰")),
                     ("Tarea o caso desde lo copiado  (Ctrl+Alt+T)", self.capturar_portapapeles),
+                    ("Copiloto de llamada  (Ctrl+Alt+L)", self.abrir_copiloto),
                     ("Mostrar / ocultar a Enaap", self._alternar_avatar),
                     ("Traer a Enaap aquí", self._traer_avatar),
                     (None, None),
@@ -939,6 +940,30 @@ class App:
         primera = next((x.strip() for x in texto.splitlines() if x.strip()), texto)
         self._decir_original(f"<b>📋 ¿Qué hago con lo copiado?</b><br><small>«{html.escape(primera[:90])}»</small>", 0,
                              [("captura_tarea", "✔ Tarea"), ("captura_caso", "📁 Caso"), ("cerrar", "Cancelar")])
+
+    def abrir_copiloto(self):
+        """Ctrl+Alt+L: copiloto de llamada (si ya hay uno abierto, lo trae al frente)."""
+        actual = getattr(self, "_copiloto", None)
+        if actual is not None and actual.isVisible():
+            actual.raise_()
+            actual.activateWindow()
+            return
+        from .ui.copiloto import Copiloto
+        self._copiloto = Copiloto(self.n)
+        self._copiloto.terminado.connect(self._copiloto_fin)
+        self._copiloto.mostrar()
+
+    def _copiloto_fin(self, como: str):
+        rec = getattr(self._copiloto, "resultado", None)
+        if como == "caso" and rec is not None:
+            c = rec.caso
+            self.overlay.decir(f"<b>📁 Caso registrado</b> · {html.escape(c.get('tipo', ''))} · vence {c['vence'][11:16]}"
+                               + (f" · a {html.escape(c.get('lider_nombre', ''))}" if c.get("seguimiento") else "")
+                               + (f"<br><small>📞 promesa {c['promesa'][8:10]}/{c['promesa'][5:7]} "
+                                  f"{c['promesa'][11:16]}</small>" if c.get("promesa") else ""), 5)
+        elif como == "tarea" and rec is not None:
+            self.overlay.decir(f"<b>✔ Tarea creada:</b> {html.escape(rec.titulo[:60])}", 4)
+        self.panel.refrescar()
 
     def _captura_como_caso(self):
         texto = getattr(self, "_texto_captura", "")

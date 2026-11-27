@@ -5,6 +5,7 @@ Atajos globales de Windows para abrir la paleta de Enaap sin abrir el panel:
             Word, Outlook o el navegador: ahi la tecla sigue funcionando normal).
   * Ctrl+Alt+K  desde cualquier programa.
   * Ctrl+Alt+T  desde cualquier programa: con el texto copiado, pregunta si es una tarea o un caso.
+  * Ctrl+Alt+L  desde cualquier programa: abre el copiloto de llamada (notas en vivo → caso).
 
 Un hilo propio instala un gancho de teclado de bajo nivel (WH_KEYBOARD_LL) y registra
 Ctrl+Alt+K con RegisterHotKey; ambos avisan a Qt con una señal. En otros sistemas no hace nada.
@@ -21,7 +22,7 @@ from PySide6.QtCore import QObject, Signal
 log = logging.getLogger(__name__)
 
 CLASES_ESCRITORIO = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
-VK_T = 0x54
+VK_T, VK_L = 0x54, 0x4C
 VK_K, VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN = 0x4B, 0x11, 0x12, 0x10, 0x5B, 0x5C
 WM_KEYDOWN, WM_SYSKEYDOWN, WM_HOTKEY, WM_QUIT = 0x0100, 0x0104, 0x0312, 0x0012
 MOD_ALT, MOD_CONTROL, MOD_NOREPEAT = 0x1, 0x2, 0x4000
@@ -55,6 +56,7 @@ class AtajosGlobales(QObject):
         self.ok_gancho = False
         self.ok_global = False
         self.ok_capturar = False
+        self.ok_llamada = False
 
     def iniciar(self) -> None:
         if sys.platform != "win32" or self._hilo:
@@ -121,12 +123,17 @@ class AtajosGlobales(QObject):
         self.ok_capturar = bool(u.RegisterHotKey(None, 2, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_T))
         if not self.ok_capturar:
             log.info("Ctrl+Alt+T ya lo usa otro programa")
+        self.ok_llamada = bool(u.RegisterHotKey(None, 3, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_L))
+        if not self.ok_llamada:
+            log.info("Ctrl+Alt+L ya lo usa otro programa")
         msg = wintypes.MSG()
         while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             if msg.message == WM_HOTKEY and msg.wParam == 1:
                 self.activado.emit("global")
             elif msg.message == WM_HOTKEY and msg.wParam == 2:
                 self.activado.emit("capturar")
+            elif msg.message == WM_HOTKEY and msg.wParam == 3:
+                self.activado.emit("llamada")
             u.TranslateMessage(ctypes.byref(msg))
             u.DispatchMessageW(ctypes.byref(msg))
         if h:
@@ -135,3 +142,5 @@ class AtajosGlobales(QObject):
             u.UnregisterHotKey(None, 1)
         if self.ok_capturar:
             u.UnregisterHotKey(None, 2)
+        if self.ok_llamada:
+            u.UnregisterHotKey(None, 3)
