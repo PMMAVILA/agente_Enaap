@@ -201,6 +201,9 @@ class Panel(QWidget):
         self.b_nuevo.setCursor(Qt.PointingHandCursor)
         self.b_nuevo.setStyleSheet("QPushButton { border-radius: 12px; padding: 8px 16px; }")
         menu_nuevo = QMenu(self.b_nuevo)
+        menu_nuevo.addAction(icono_svg("tablero"), "Caso (cancelación, NC, OCC, visita…)", lambda: self.nuevo_caso())
+        menu_nuevo.addAction(icono_svg("ajustes"), "Editar tipos de caso…", self._tipos_caso)
+        menu_nuevo.addSeparator()
         menu_nuevo.addAction(icono_svg("recordatorio"), "Recordatorio", lambda: self.ir_a("recs"))
         menu_nuevo.addAction(icono_svg("reunion"), "Reunión o sesión", self._nueva_reunion)
         menu_nuevo.addAction(icono_svg("hoy"), "Pendiente rápido", self._foco_rapido)
@@ -577,6 +580,24 @@ class Panel(QWidget):
                 "prio": r.prioridad, "hecho": completado, "completado": completado,
                 "hora": hora, "vencido": r.vencido and not completado}
 
+    def nuevo_caso(self, correo=None):
+        from .casos import DialogoCaso
+        d = DialogoCaso(self.n, self, correo)
+        if d.exec():
+            c = d.rec.caso
+            self.aviso.mostrar(f"Caso registrado · vence {c['vence'][11:16]}" +
+                               (f" · derivado a {c.get('lider_nombre', '')}" if c.get("seguimiento") else ""))
+            self.refrescar_hoy()
+
+    def _cerrar_caso(self, r):
+        from .casos import cerrar
+        if cerrar(self.n, r, self):
+            self.aviso.mostrar("Caso cerrado ✔")
+
+    def _tipos_caso(self):
+        from .casos import DialogoTiposCaso
+        DialogoTiposCaso(self.n, self).exec()
+
     def _matriz(self):
         from .matriz import DialogoMatriz
         DialogoMatriz(self.n, self).exec()
@@ -631,6 +652,8 @@ class Panel(QWidget):
         proy = self.c_proy.currentData()
         if proy:
             recs = [r for r in recs if r.proyecto == proy]
+        casos_hoy = [r for r in recs if r.pendiente and r.caso]
+        recs = [r for r in recs if not (r.pendiente and r.caso)]
         bloqueadas = [r for r in recs if r.pendiente and r.bloqueado_por]
         curso = [r for r in recs if r.pendiente and not r.bloqueado_por and not r.es_reunion
                  and (r.en_curso or r.cron_inicio)]
@@ -642,8 +665,9 @@ class Panel(QWidget):
         de_hoy = self.n.atendidos.de_hoy()          # solo los atendidos HOY
         atendidos_hoy = [c for c in self.n.correos if c.id in de_hoy]
 
-        vencidos = sum(1 for r in pend + curso if r.vencido)
-        total = len(pend) + len(curso) + len(correos)
+        from .. import casos as _CA
+        vencidos = sum(1 for r in pend + curso if r.vencido) + sum(1 for r in casos_hoy if _CA.estado(r.caso)[0] == "vencido")
+        total = len(pend) + len(curso) + len(casos_hoy) + len(correos)
         nombre = self.n.cfg.nombre_visible.split()[0]
         self.l_hero.setText(f"{_saludo_hora()}, {nombre}")
         n_seg = len(getattr(self.n, "seguimientos", []))
@@ -651,11 +675,13 @@ class Panel(QWidget):
             partes = ["Todo al día. ¡Excelente trabajo!"]
         else:
             partes = [f"{total} pendiente{'s' if total != 1 else ''}"]
+            if casos_hoy:
+                partes.append(f"{len(casos_hoy)} caso{'s' if len(casos_hoy) != 1 else ''}")
             if curso:
                 partes.append(f"{len(curso)} en curso")
             if vencidos:
                 partes.append(f"{vencidos} vencido{'s' if vencidos != 1 else ''}")
-            criticos = sum(1 for x in pend + curso + correos if x.prioridad == "critica")
+            criticos = sum(1 for x in pend + curso + casos_hoy + correos if x.prioridad == "critica")
             if criticos:
                 partes.append(f"{criticos} crítico{'s' if criticos != 1 else ''}")
         if n_seg:
@@ -679,6 +705,23 @@ class Panel(QWidget):
                 {"tipo": "aviso", "id": a["id"], "titulo": a["texto"][:120], "prio": "urgente" if a.get("urgente") else "aviso",
                  "hecho": False, "detalle": f"de {a.get('de_nombre', '')} · {a.get('creado', '')[11:16]}",
                  "hora": ""} for a in avisos], "✔ entendido · doble clic: responder"))
+        if casos_hoy:
+            from .. import casos as CA
+            filas_c = []
+            for r in sorted(casos_hoy, key=lambda r: r.caso.get("vence", "")):
+                c = r.caso
+                e, resta = CA.estado(c)
+                quien = (f"esperando a {c.get('lider_nombre', '').split(' ')[0]}" + (" · ✋ ya lo tomó" if c.get("tomado")
+                                                                                   else " · ⚠ sin tomar")
+                         if c.get("seguimiento") else
+                         (f"de {c.get('creado_por_nombre', '').split(' ')[0]} · " if c.get("creado_por") != self.n.cfg.usuario else "")
+                         + ("✋ lo tomaste" if c.get("tomado") else "⚠ sin tomar"))
+                det = " · ".join(x for x in (f"{CA.EMOJI.get(e, '')} {c.get('tipo', '')}",
+                                             f"N° {c['numero']}" if c.get("numero") else "", c.get("cliente", ""), quien) if x)
+                filas_c.append({"tipo": "rec", "id": r.id, "titulo": r.titulo, "detalle": det,
+                                "prio": "critica" if e in ("rojo", "vencido") else ("alta" if e == "ambar" else "media"),
+                                "hecho": False, "hora": CA.texto_restante(resta), "vencido": e == "vencido"})
+            secciones.append(("Casos", filas_c, "por vencimiento · clic derecho: tomar o cerrar"))
         from ..objetivos import avance as av_obj
         objs = self.n.objetivos().de()
         if objs:
@@ -773,7 +816,7 @@ class Panel(QWidget):
                        "hecho": True, "completado": True} for c in atendidos_hoy[:15]]
             secciones.append(("Completado hoy", filas, ""))
         # pestañas: cada seccion pertenece a una vista
-        grupo = {"Avisos del equipo": "tareas", "Tareas y reuniones": "tareas", "En curso": "tareas",
+        grupo = {"Avisos del equipo": "tareas", "Tareas y reuniones": "tareas", "En curso": "tareas", "Casos": "tareas",
                  "Objetivos de la semana": "tareas",
                  "Esperando a otros (bloqueadas)": "tareas", "Esperando respuesta": "tareas",
                  "Próximos días": "tareas", "Correos por atender": "correos",
@@ -791,12 +834,12 @@ class Panel(QWidget):
                      "hecho": "Todavía no completaste nada hoy."}.get(vista, "Nada por aquí.")
             visibles = [(self.seg_hoy.textos.get(vista, ""), [{"tipo": "nota", "titulo": vacio}], "")]
         self.lista_hoy.poner(visibles)
-        self.seg_hoy.poner_cuentas({"todo": len(pend) + len(curso) + len(avisos) + len(seg) + n_corr,
-                                    "tareas": len(pend) + len(curso) + len(avisos) + len(seg),
+        self.seg_hoy.poner_cuentas({"todo": len(pend) + len(curso) + len(casos_hoy) + len(avisos) + len(seg) + n_corr,
+                                    "tareas": len(pend) + len(curso) + len(casos_hoy) + len(avisos) + len(seg),
                                     "correos": n_corr,
                                     "opcionales": cuenta.get("opcionales", 0),
                                     "hecho": cuenta.get("hecho", 0)})
-        n_pend = len(pend) + len(curso) + n_corr
+        n_pend = len(pend) + len(curso) + len(casos_hoy) + n_corr
         if self._claves and "hoy" in self._claves:
             self.lateral.poner_insignia(self._claves.index("hoy"), str(n_pend) if n_pend else "")
         if "correos" in self._claves:
@@ -1071,6 +1114,7 @@ class Panel(QWidget):
                             f"de {len(c.preguntas)} sin responder)…", lambda: self._preguntas(c))
             self._menu_plazo(m, c)
             self._menu_compromiso(m, c.compromiso, lambda f, c=c: self.n.comprometer_correo(c, f))
+            m.addAction(icono_svg("tablero"), "Crear caso desde este correo…", lambda: self.nuevo_caso(c))
             if self.n.cfg.carpeta_red:
                 m.addAction(icono_svg("equipo"), "Delegar a…",
                             lambda: self._delegar(c, getattr(self, "_hilos_hoy", {}).get(c.id)))
@@ -1097,6 +1141,11 @@ class Panel(QWidget):
             r = self._rec(d["id"])
             if not r:
                 return
+            if r.caso and not r.caso.get("seguimiento"):
+                if not r.caso.get("tomado"):
+                    m.addAction(icono_svg("check"), "✋ Lo tomo", lambda: self.n.tomar_caso(r))
+                m.addAction(icono_svg("check"), "Cerrar caso…", lambda: self._cerrar_caso(r))
+                m.addSeparator()
             m.addAction(icono_svg("hoy"), "Detalle y pasos", lambda: self.abrir_detalle(r))
             self._menu_compromiso(m, r.compromiso, lambda f, r=r: self.n.comprometer(r, f))
             m.addAction(icono_svg("recordatorio"), "Posponer 1 hora", lambda: self.n.posponer(r, 60))
@@ -1295,6 +1344,8 @@ class Panel(QWidget):
         self._menu_comp = menu_mas.addMenu(icono_svg("agenda"), "Comprometerme para…")
         self._menu_comp.aboutToShow.connect(self._llenar_menu_comp)
         menu_mas.addAction(icono_svg("recordatorio"), "Recordármelo en…", self._recordar_correo)
+        menu_mas.addAction(icono_svg("tablero"), "Crear caso desde este correo…",
+                           lambda: self._correo_sel() and self.nuevo_caso(self._correo_sel()))
         menu_mas.addAction(icono_svg("equipo"), "Delegar a alguien del equipo…", self._delegar_sel)
         menu_mas.addAction(icono_svg("resumen"), "Expediente del correo…",
                            lambda: self._expedientes(self._correo_sel().expedientes[0]

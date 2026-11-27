@@ -198,6 +198,7 @@ class Nucleo(QObject):
     correos_cambio = Signal()
     resumen_listo = Signal(object)         # dict de summary.resumir
     asignados = Signal(list)               # recordatorios que me reasignaron
+    caso_alerta = Signal(object, str)      # (recordatorio con caso, "nuevo" | "por_vencer" | "vencido")
     aprobacion_resuelta = Signal(list)     # mis tareas a las que el supervisor dio (o no) el visto bueno
     escalados = Signal(list)               # tareas que asigne/delegue, vencidas y sin cerrar tras avisar
     reconocido = Signal(list)              # «¡Bien hecho!» que me enviaron
@@ -572,6 +573,188 @@ class Nucleo(QObject):
             self.cfg.guardar()
             self.reconocido.emit(nuevos)
 
+    # ------------------------------------------------------------------ casos con plazo
+    def tipos_caso(self) -> list[dict]:
+        from .casos import TIPOS_DEFECTO
+        red = getattr(self, "_tipos_caso_red", None)
+        return red or self.cfg.tipos_caso or [dict(t) for t in TIPOS_DEFECTO]
+
+    def guardar_tipos_caso(self, tipos: list[dict], para_equipo: bool = False) -> None:
+        self.cfg.tipos_caso = tipos
+        self.cfg.guardar()
+        if para_equipo and self.cfg.carpeta_red:
+            def t():
+                from .storage import _escribir_json
+                _escribir_json(self.agenda.red.raiz / "tipos_caso.json", tipos)
+                self._tipos_caso_red = tipos
+            self._en_fondo(t)
+
+    def lideres(self) -> list[dict]:
+        lista = self.usuarios_red or getattr(self, "directorio", [])
+        return [u for u in lista if u.get("perfil") == "supervisor" and u.get("usuario") != self.cfg.usuario]
+
+    def ejecutivos(self) -> list[str]:
+        lista = self.usuarios_red or getattr(self, "directorio", [])
+        return [u["usuario"] for u in lista if u.get("perfil") == "ejecutivo" and u.get("usuario") != self.cfg.usuario]
+
+    def crear_caso(self, tipo: dict, titulo: str, texto: str, numero: str = "", cliente: str = "",
+                   lider: dict | None = None, correo: Optional[Correo] = None) -> Recordatorio:
+        """Registra el caso. Con `lider`, va a la agenda del supervisor y a mi me queda el seguimiento."""
+        from .casos import vencimiento
+        ahora = datetime.now().replace(microsecond=0)
+        vence = vencimiento(tipo, ahora, self.cfg.jornada_fin)
+        caso = {"tipo": tipo["nombre"], "numero": numero.strip(), "cliente": cliente.strip(),
+                "creado": ahora.isoformat(), "vence": vence.isoformat(timespec="minutes"),
+                "creado_por": self.cfg.usuario, "creado_por_nombre": self.cfg.nombre_visible,
+                "lider": (lider or {}).get("usuario", self.cfg.usuario),
+                "lider_nombre": (lider or {}).get("nombre", self.cfg.nombre_visible),
+                "tomado": None, "cerrado": None, "informado": False, "nota_cierre": "", "escalado_ejecutivo": None}
+        prio = "critica" if (vence - ahora) <= timedelta(hours=2) else "alta"
+        etiqueta = f"[{tipo['nombre']}] {titulo.strip()}"
+        detalle = texto.strip()
+        kw = {"correo_id": correo.id} if correo else {}
+        if lider and lider.get("usuario") != self.cfg.usuario:
+            suyo = self.asignar_nuevo(lider["usuario"], lider.get("nombre", lider["usuario"]), etiqueta,
+                                      detalle=detalle, prioridad=prio, caso=dict(caso), compromiso=caso["vence"], **kw)
+            mio = self.crear(etiqueta, ["local"] + (["red"] if self.cfg.carpeta_red else []), prioridad=prio,
+                             detalle=detalle, caso=dict(caso, seguimiento=True), compromiso=caso["vence"],
+                             bloqueado_por=lider.get("nombre", lider["usuario"]),
+                             bloqueado_desde=ahora.isoformat(),
+                             delegado={"usuario": lider["usuario"], "nombre": lider.get("nombre", ""), "rec_id": suyo.id},
+                             **kw)
+            self.cfg.caso_lider = lider["usuario"]
+            self.cfg.guardar()
+        else:
+            mio = self.crear(etiqueta, ["local"] + (["red"] if self.cfg.carpeta_red else []), prioridad=prio,
+                             detalle=detalle, caso=dict(caso, tomado=ahora.isoformat()), compromiso=caso["vence"],
+                             en_curso=True, en_curso_desde=ahora.isoformat(timespec="minutes"), **kw)
+        if correo:
+            self.atender_correo(correo, True)
+        return mio
+
+    def casos(self, incluir_cerrados: bool = False) -> list[Recordatorio]:
+        return [r for r in self.agenda.mis_recordatorios() if r.caso and r.estado != "reasignado"
+                and (incluir_cerrados or r.pendiente)]
+
+    def tomar_caso(self, rec: Recordatorio) -> None:
+        if rec.caso.get("tomado"):
+            return
+        ahora = datetime.now().isoformat(timespec="seconds")
+        rec.caso = dict(rec.caso, tomado=ahora)
+        rec.en_curso, rec.en_curso_desde = True, ahora[:16]
+        rec.bitacora = list(rec.bitacora or []) + [{"fecha": ahora, "por": self.cfg.usuario,
+                                                    "por_nombre": self.cfg.nombre_visible, "texto": "Tomó el caso"}]
+        self.guardar(rec)
+        quien = rec.caso.get("creado_por")
+        if quien and quien != self.cfg.usuario and self.cfg.carpeta_red:
+            from .casos import estado, texto_restante
+            self.enviar_aviso(f"✋ {self.cfg.nombre_visible} tomó tu caso «{rec.titulo[:80]}» "
+                              f"({texto_restante(estado(rec.caso)[1])}).", [quien], dias=1)
+
+    def cerrar_caso(self, rec: Recordatorio, informado: bool, nota: str = "") -> None:
+        ahora = datetime.now().isoformat(timespec="seconds")
+        from .casos import estado
+        e, _ = estado(rec.caso)
+        rec.caso = dict(rec.caso, cerrado=ahora, informado=bool(informado), nota_cierre=nota.strip()[:1000],
+                        a_tiempo=e != "vencido")
+        rec.bitacora = list(rec.bitacora or []) + [{"fecha": ahora, "por": self.cfg.usuario,
+                                                    "por_nombre": self.cfg.nombre_visible,
+                                                    "texto": "Cerró el caso" + (" · se informó al cliente" if informado else "")
+                                                    + (f": {nota.strip()}" if nota.strip() else "")}]
+        self.completar(rec, True)
+
+    def _revisar_casos(self, ahora: datetime) -> None:
+        """Casos que me tocan atender: pop-up al llegar, cerca del vencimiento y al vencer."""
+        from .casos import estado
+        ultimos = self.__dict__.setdefault("_alertas_caso", {})
+        for r in self.casos():
+            c = r.caso
+            if c.get("seguimiento") or c.get("cerrado"):
+                continue
+            e, _ = estado(c, ahora)
+            previo = ultimos.get(r.id)
+            if e == "vencido":
+                if not previo or previo[0] != "vencido" or ahora - previo[1] >= timedelta(minutes=20):
+                    ultimos[r.id] = ("vencido", ahora)
+                    self.caso_alerta.emit(r, "vencido")
+                if not c.get("escalado_ejecutivo"):
+                    self._escalar_caso(r)
+            elif e == "rojo":
+                if not previo or previo[0] != "rojo" or ahora - previo[1] >= timedelta(minutes=10):
+                    ultimos[r.id] = ("rojo", ahora)
+                    self.caso_alerta.emit(r, "por_vencer")
+            elif not c.get("tomado") and r.creado_por != self.cfg.usuario and not previo:
+                ultimos[r.id] = ("nuevo", ahora)
+                self.caso_alerta.emit(r, "nuevo")
+
+    def resumen_casos(self, desde: datetime | None = None) -> dict:
+        from .casos import resumen
+        por = dict(self.agendas_equipo or {})
+        por[self.cfg.usuario] = self.agenda.mis_recordatorios()
+        return resumen(por, desde=desde)
+
+    def posponer_alerta_caso(self, rec: Recordatorio, minutos: int = 10) -> None:
+        d = self.__dict__.setdefault("_alertas_caso", {})
+        nivel = d.get(rec.id, ("rojo",))[0]
+        d[rec.id] = (nivel, datetime.now() + timedelta(minutes=max(0, minutos - 10)))
+
+    def _escalar_caso(self, rec: Recordatorio) -> None:
+        """Vencido: alerta al ejecutivo una sola vez (la marca queda en el caso, en la agenda del lider)."""
+        ejecutivos = self.ejecutivos()
+        rec.caso = dict(rec.caso, escalado_ejecutivo=datetime.now().isoformat(timespec="seconds"))
+        self.agenda.guardar_local(rec)
+        self._publicar(rec)
+        if ejecutivos:
+            self._aviso_vencido(rec, ejecutivos)
+
+    def _aviso_vencido(self, rec: Recordatorio, ejecutivos: list[str]) -> None:
+        from .casos import texto_restante, estado
+        c = rec.caso
+        _, resta = estado(c)
+        self.enviar_aviso(f"⛔ Caso vencido [{c.get('tipo')}] «{rec.titulo[:80]}»"
+                          + (f" · N° {c['numero']}" if c.get("numero") else "")
+                          + f" · líder: {c.get('lider_nombre', '')} · {texto_restante(resta)}"
+                          + ("" if c.get("tomado") else " · nunca lo tomaron"),
+                          ejecutivos, urgente=True, dias=2,
+                          extra={"tipo": "caso_vencido", "caso_id": rec.id, "lider": c.get("lider_nombre", ""),
+                                 "caso_tipo": c.get("tipo", ""), "titulo": rec.titulo,
+                                 "agente": c.get("creado_por_nombre", "")})
+
+    def _revisar_casos_derivados(self, agendas: dict) -> None:
+        """(hilo de red) Mis casos derivados: copio si ya lo tomaron y, si vencio y el lider no lo escalo
+        (p. ej. su PC esta apagada), alerto yo al ejecutivo."""
+        from .casos import estado
+        ejecutivos = self.ejecutivos()
+        for r in [x for x in self.agenda.pendientes() if x.caso.get("seguimiento") and x.delegado.get("rec_id")]:
+            suyo = agendas.get(r.delegado.get("usuario"), {}).get(r.delegado["rec_id"])
+            if suyo is None:
+                continue
+            cambio = False
+            if suyo.caso.get("tomado") and not r.caso.get("tomado"):
+                r.caso = dict(r.caso, tomado=suyo.caso["tomado"])
+                cambio = True
+            e, _ = estado(suyo.caso)
+            if e == "vencido" and not suyo.caso.get("escalado_ejecutivo") and not r.caso.get("escalado_ejecutivo"):
+                marcado = []
+
+                def marcar(items):
+                    for x in items:
+                        if x.id == suyo.id and not x.caso.get("escalado_ejecutivo"):
+                            x.caso = dict(x.caso, escalado_ejecutivo=datetime.now().isoformat(timespec="seconds"))
+                            x.tocar("caso escalado al ejecutivo", self.cfg.usuario)
+                            marcado.append(x)
+                    return items
+                try:
+                    self.agenda.red.modificar_agenda(suyo.asignado_a, marcar)
+                except (OSError, TimeoutError):
+                    marcado = []
+                if marcado and ejecutivos:
+                    self._aviso_vencido(marcado[0], ejecutivos)
+                r.caso = dict(r.caso, escalado_ejecutivo=datetime.now().isoformat(timespec="seconds"))
+                cambio = True
+            if cambio:
+                self.agenda.guardar_local(r)
+
     # ------------------------------------------------------------------ aprobaciones (visto bueno)
     def supervisores(self) -> list[dict]:
         lista = self.usuarios_red or getattr(self, "directorio", [])
@@ -847,6 +1030,9 @@ class Nucleo(QObject):
             cambio = len(nueva) != len(r.bitacora or [])
             r.bitacora = nueva
             if not suyo.pendiente and suyo.estado != "reasignado":
+                if r.caso and suyo.caso:
+                    r.caso = dict(r.caso, **{k: suyo.caso.get(k) for k in ("cerrado", "informado", "nota_cierre",
+                                                                              "a_tiempo", "tomado")})
                 r.bloqueado_por = ""
                 r.marcar_hecho(True, self.cfg.usuario)
                 listos.append(r)
@@ -854,6 +1040,10 @@ class Nucleo(QObject):
             if cambio:
                 self.agenda.guardar_local(r)
         self._agendas_delegados = {u: list(x.values()) for u, x in agendas.items()}
+        try:
+            self._revisar_casos_derivados(agendas)
+        except Exception:
+            traceback.print_exc()
         if listos:
             self.delegados_listos.emit(listos)
 
@@ -934,6 +1124,7 @@ class Nucleo(QObject):
             return
         if self._avisar_compromisos(ahora):
             return
+        self._revisar_casos(ahora)
         if self._revisar_bloqueadas(ahora):
             return
         if self._avisar_espera_clave(ahora):
@@ -968,6 +1159,12 @@ class Nucleo(QObject):
         self.red_ok = self.agenda.red.disponible
         if llegados:
             self.asignados.emit(llegados)
+        try:                                              # tipos de caso definidos para el equipo
+            from .storage import _leer_json
+            t = _leer_json(self.agenda.red.raiz / "tipos_caso.json", None)
+            self._tipos_caso_red = t if isinstance(t, list) and t else None
+        except (OSError, TypeError, AttributeError):
+            pass
         try:                                              # dias no laborables del equipo
             from . import feriados
             from .storage import _leer_json
@@ -1051,9 +1248,12 @@ class Nucleo(QObject):
         self.enviar_aviso(f"🏆 Reto de la semana: {r['titulo']}. {RT.RETOS[tipo][1]}. ¡Quien lo cumpla gana el "
                           "disfraz Campeón!", ["*"], False, 7)
 
-    def enviar_aviso(self, texto: str, para: list[str], urgente: bool = False, dias: int = 1) -> dict:
+    def enviar_aviso(self, texto: str, para: list[str], urgente: bool = False, dias: int = 1,
+                     extra: dict | None = None) -> dict:
         from . import avisos as A
         a = A.nuevo(self.cfg.usuario, self.cfg.nombre_visible, texto, para, urgente, dias)
+        if extra:
+            a.update(extra)
 
         def tarea():
             if not self.agenda.red.disponible:

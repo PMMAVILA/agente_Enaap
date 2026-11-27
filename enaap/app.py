@@ -188,6 +188,7 @@ class App:
         n.delegados_listos.connect(self._delegados_listos)
         n.escalados.connect(self._escalados)
         n.aprobacion_resuelta.connect(self._aprobacion_resuelta)
+        n.caso_alerta.connect(self._caso_alerta)
         n.reconocido.connect(self._reconocido)
         n.espera_clave.connect(self._espera_clave)
         n.sugerir_google.connect(self._sugerir_google)
@@ -327,7 +328,63 @@ class App:
         self.overlay.decir(f"<b>📨 Esperando respuesta</b>{filas}{mas}", 0, acciones)
 
     # ------------------------------------------------------------------ avisos del supervisor y actas
+    # ------------------------------------------------------------------ casos: pop-ups
+    def _popup(self, nivel, titulo, lineas, dato, tomado=True):
+        from .ui.casos import PopupCaso
+        self._popups = [p for p in getattr(self, "_popups", []) if p.isVisible()][-3:]
+        p = PopupCaso(nivel, titulo, lineas, dato, tomado)
+        p.accion.connect(self._accion_caso)
+        p.mostrar(sum(x.height() + 10 for x in self._popups))
+        self._popups.append(p)
+        self._sonar("alerta" if nivel in ("vencido", "ejecutivo") else "campana")
+        self.tray.showMessage("Agente Enaap", titulo[:120], QSystemTrayIcon.Warning if nivel != "nuevo"
+                              else QSystemTrayIcon.Information, 6000)
+
+    def _caso_alerta(self, rec, nivel):
+        from . import casos as CA
+        c = rec.caso
+        _, resta = CA.estado(c)
+        try:
+            vence = datetime.fromisoformat(c["vence"])
+        except (KeyError, ValueError):
+            vence = None
+        lineas = [" · ".join(x for x in (c.get("tipo", ""), f"N° {c['numero']}" if c.get("numero") else "",
+                                          c.get("cliente", "")) if x)]
+        if c.get("creado_por") and c.get("creado_por") != self.cfg.usuario:
+            lineas.append(f"Derivado por {c.get('creado_por_nombre', '')}")
+        lineas.append(f"{CA.texto_restante(resta)}" + (f" (a las {vence:%H:%M})" if vence else ""))
+        if not c.get("tomado"):
+            lineas.append("Aún no lo tomaste.")
+        self._popup(nivel, rec.titulo, lineas, rec, tomado=bool(c.get("tomado")))
+
+    def _accion_caso(self, clave, dato):
+        if isinstance(dato, dict):                       # aviso al ejecutivo
+            if clave == "abrir":
+                self.abrir_panel()
+                if hasattr(self.panel, "tablero"):
+                    self.panel.ir_a("tablero")
+            self.n.confirmar_aviso(dato["id"])
+            return
+        rec = dato
+        if clave == "tomar":
+            self.n.tomar_caso(rec)
+            self.overlay.decir(f"Tomaste «{html.escape(rec.titulo[:60])}». Avisé a quien lo derivó.", 4)
+        elif clave == "abrir":
+            self.abrir_panel()
+            self.panel.abrir_detalle(rec)
+        elif clave == "cerrar":
+            from .ui.casos import cerrar
+            if cerrar(self.n, rec, None):
+                self.overlay.decir("Caso cerrado ✔", 3)
+        elif clave == "luego":
+            self.n.posponer_alerta_caso(rec, 10)
+
     def _aviso_recibido(self, a):
+        if a.get("tipo") == "caso_vencido":
+            lineas = [f"Tipo: {a.get('caso_tipo', '')}", f"Líder: {a.get('lider', '')}" if a.get("lider") else "",
+                      a.get("texto", "")]
+            self._popup("ejecutivo", a.get("titulo") or "Caso vencido", [x for x in lineas if x], a)
+            return
         if self.n.foco and not a.get("urgente"):
             self._diferidos.append(("aviso", a))
             return
@@ -758,6 +815,9 @@ class App:
                            f"{lista}", 0, [("google_conv", "Agregar a Google"), ("cerrar", "No")])
 
     def _asignados(self, recs):
+        recs = [r for r in recs if not r.caso]           # los casos llegan con su propio pop-up
+        if not recs:
+            return
         self.overlay.celebrar()
         lista = "".join(f"<br>• {html.escape(r.titulo)} <small>({html.escape(r.creado_por_nombre)})</small>"
                         for r in recs[:4])

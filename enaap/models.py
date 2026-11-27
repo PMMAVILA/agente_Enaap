@@ -73,6 +73,7 @@ class Recordatorio:
     aprobacion: dict = field(default_factory=dict)  # visto bueno: {estado, supervisor, supervisor_nombre, ...}
     cuadrante: str = ""                    # matriz urgente/importante elegida a mano ("" = automatico)
     objetivo: str = ""                     # id del objetivo de la semana al que aporta
+    caso: dict = field(default_factory=dict)       # caso de atencion con plazo (ver casos.py)
 
     # ---------------------------------------------------------------------
     def tocar(self, accion: str = "", por: str = "") -> None:
@@ -147,6 +148,8 @@ class Recordatorio:
             r.delegado = {}
         if not isinstance(r.aprobacion, dict):
             r.aprobacion = {}
+        if not isinstance(r.caso, dict):
+            r.caso = {}
         r.bitacora = [dict(c) for c in (r.bitacora or []) if isinstance(c, dict) and c.get("texto")]
         if r.prioridad not in PRIORIDADES:
             r.prioridad = "media"

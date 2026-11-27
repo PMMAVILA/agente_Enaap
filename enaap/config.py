@@ -175,6 +175,8 @@ class Config:
     opcionales_resumen: bool = True    # los viernes, resumen de los opcionales de la semana
     opcionales_ultimo: str = ""        # semana (lunes ISO) del ultimo resumen ofrecido
     reconocimientos_vistos: list = field(default_factory=list)
+    tipos_caso: list = field(default_factory=list)   # [] = los de casos.TIPOS_DEFECTO (o los del equipo en red)
+    caso_lider: str = ""               # ultimo lider (supervisor) al que derive un caso
     resumen_correo_activo: bool = False   # enviarme cada mañana el resumen del dia por correo
     resumen_correo_para: str = ""
     resumen_correo_ultimo: str = ""

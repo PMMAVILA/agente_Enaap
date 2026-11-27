@@ -183,6 +183,7 @@ class TableroEquipo(QWidget):
 
     def refrescar(self):
         reto = self.n.reto_actual
+        self._casos = self.n.resumen_casos()
         self._filas = T.filas(self.n.equipo, self.n.agendas_equipo, self._yo())
         equipo = [f for f in self._filas if not f.soy_yo]
         self.t.setRowCount(len(self._filas))
@@ -199,7 +200,10 @@ class TableroEquipo(QWidget):
                 if not f.soy_yo else {"tranquilo": " 😌", "a_tope": " 😅", "ayuda": " 🙋"}.get(
                     self.n.cfg.pulso_valor if self.n.cfg.pulso_fecha == _hoy() else "", "")
             kudos = getattr(self.n, "reconocimientos_semana", {}).get(f.usuario, 0)
-            vals = [f"{'🏆 ' if gana else ''}{f.nombre}{pulso}" + (f"  👏{kudos}" if kudos else "")
+            pc = self._casos["por_persona"].get(f.usuario, {})
+            casos_txt = (f"  📋{pc['abiertos']}" + (f" ⛔{pc['vencidos']}" if pc.get("vencidos") else "")) \
+                if pc.get("abiertos") else ""
+            vals = [f"{'🏆 ' if gana else ''}{f.nombre}{pulso}" + (f"  👏{kudos}" if kudos else "") + casos_txt
                     + f"\n{NOMBRE_PERFIL.get(f.perfil, f.perfil)}", "", str(len(f.pendientes)),
                     str(f.vencidos), str(f.criticos), "—" if f.correos is None else str(f.correos),
                     str(f.sin_respuesta), f"{f.racha} d", meta, cumpl, estado]
@@ -248,6 +252,20 @@ class TableroEquipo(QWidget):
         self.b_reparto.setVisible(bool(self._reparto) and bool(altos))
         self.l_alerta.setVisible(bool(altos or ayuda))
         self.caja_alerta.setVisible(bool(altos or ayuda))
+        rc = self._casos
+        if rc["abiertos"]:
+            txt = self.l_alerta.text() if self.l_alerta.isVisible() else ""
+            partes = [f"📋 {rc['abiertos']} caso(s) abierto(s)"]
+            if rc["por_vencer"]:
+                partes.append(f"🔴 {rc['por_vencer']} por vencer")
+            if rc["vencidos"]:
+                partes.append(f"⛔ {rc['vencidos']} vencido(s)")
+            if rc["sin_tomar"]:
+                partes.append(f"⚠ {rc['sin_tomar']} sin tomar")
+            if rc["vencidos"] or rc["por_vencer"] or txt:
+                self.l_alerta.setText((txt + "  ·  " if txt else "") + " · ".join(partes))
+                self.l_alerta.setVisible(True)
+                self.caja_alerta.setVisible(True)
         n_ap = len(self.n.por_aprobar())
         self.b_aprob.setText(f" Por aprobar ({n_ap})")
         self.b_aprob.setVisible(bool(n_ap))

@@ -34,8 +34,10 @@ def datos(nucleo, hoy: date | None = None) -> dict:
            "rojo": [p["nombre"] for p in personas if p["nivel"] == "alta"],
            "ayuda": [p["nombre"] for p in personas if p["pulso"] == "ayuda"]}
     escalados = [r for r in nucleo.asignadas_por_mi() if r.vencido] if hasattr(nucleo, "asignadas_por_mi") else []
+    casos = nucleo.resumen_casos(desde=datetime.combine(date.fromisoformat(lunes), datetime.min.time())) \
+        if hasattr(nucleo, "resumen_casos") else None
     return {"personas": sorted(personas, key=lambda p: (-p["vencidos"], -p["pendientes"])), "total": tot,
-            "escalados": escalados, "hoy": hoy, "lunes": date.fromisoformat(lunes)}
+            "escalados": escalados, "casos": casos, "hoy": hoy, "lunes": date.fromisoformat(lunes)}
 
 
 def html_pagina(d: dict, nombre: str) -> str:
@@ -78,9 +80,26 @@ def html_pagina(d: dict, nombre: str) -> str:
             f"<div style='color:#4A7560'>{html.escape(nombre)} · al {datetime.now():%d/%m/%Y %H:%M}</div><br>"
             f"<table width='100%' cellspacing='4'><tr>{tarjetas}</tr></table><br>"
             + (f"<div style='background:#FBF0DA;padding:6px'>{'<br>'.join(alertas)}</div><br>" if alertas else "")
+            + _casos_html(d.get("casos"))
             + f"<table width='100%' cellspacing='0'><tr>{cab}</tr>{''.join(filas)}</table>"
             f"<p style='color:#8AA597;font-size:8pt'>Fuente: Agente Enaap (carpeta compartida del equipo). Carga = pendientes "
             f"+ vencidas y críticas (doble) + correos y enviados sin respuesta (mitad).</p></body></html>")
+
+
+def _casos_html(rc: dict | None) -> str:
+    if not rc or not (rc["abiertos"] or rc["cerrados"]):
+        return ""
+    filas = "".join(
+        f"<tr><td style='padding:3px 6px'>{html.escape(t)}</td><td align='center'>{x['abiertos']}</td>"
+        f"<td align='center' style='color:#C0433C'>{x['vencidos'] or ''}</td><td align='center'>{x['cerrados']}</td>"
+        f"<td align='center'>{round(100 * x['a_tiempo'] / x['cerrados']) if x['cerrados'] else '—'}%</td></tr>"
+        for t, x in sorted(rc["por_tipo"].items()))
+    cab = "".join(f"<th style='background:#3E7CB1;color:white;padding:4px'>{x}</th>"
+                  for x in ["Tipo de caso", "Abiertos", "Vencidos", "Cerrados (semana)", "A tiempo"])
+    pct = f"{rc['pct_a_tiempo']}%" if rc["pct_a_tiempo"] is not None else "—"
+    return (f"<p><b style='color:#0D5A3C'>Casos:</b> {rc['abiertos']} abiertos · {rc['vencidos']} vencidos · "
+            f"{rc['sin_tomar']} sin tomar · {rc['cerrados']} cerrados esta semana · <b>{pct} dentro del plazo</b></p>"
+            f"<table cellspacing='0' width='70%'><tr>{cab}</tr>{filas}</table><br>")
 
 
 def exportar(d: dict, nombre: str, ruta: str) -> str:

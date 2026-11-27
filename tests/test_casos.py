@@ -1,0 +1,142 @@
+import os
+from datetime import datetime, timedelta
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QCoreApplication  # noqa: E402
+
+from enaap import casos as CA  # noqa: E402
+from enaap.config import Config  # noqa: E402
+from enaap.models import Correo, Recordatorio  # noqa: E402
+from enaap.storage import AlmacenLocal, CarpetaCompartida  # noqa: E402
+
+_app = QCoreApplication.instance() or QCoreApplication([])
+T = {t["nombre"]: t for t in CA.TIPOS_DEFECTO}
+
+
+def _nucleo(tmp_path, monkeypatch, red, perfil, usuario, nombre):
+    import enaap.config as cfgmod
+    import enaap.core as core
+    from enaap.core import Nucleo
+    from enaap.racha import Historial
+    monkeypatch.setattr(cfgmod, "dir_datos", lambda: tmp_path)
+    monkeypatch.setattr(core, "dir_datos", lambda: tmp_path)
+    n = Nucleo(Config(usuario=usuario, nombre=nombre, perfil=perfil, carpeta_red=str(red), jornada_fin="17:30"))
+    n.agenda.local = AlmacenLocal(tmp_path / f"l_{usuario}.json")
+    n.historial = Historial(tmp_path / f"h_{usuario}.json")
+    n.cfg.guardar = lambda: None
+    n.agenda.red._ok_hasta = 1e12
+    monkeypatch.setattr(n, "_en_fondo", lambda fn, *a, pool=None: fn(*a))
+    carpeta = CarpetaCompartida(str(red))
+    for u, nom, pf in (("agente", "Ana Agente", "agente"), ("lider", "Luis Líder", "supervisor"),
+                       ("jefe", "Eva Ejecutiva", "ejecutivo")):
+        carpeta.registrar(Config(usuario=u, nombre=nom, perfil=pf))
+    n.usuarios_red = [{"usuario": "agente", "nombre": "Ana Agente", "perfil": "agente"},
+                      {"usuario": "lider", "nombre": "Luis Líder", "perfil": "supervisor"},
+                      {"usuario": "jefe", "nombre": "Eva Ejecutiva", "perfil": "ejecutivo"}]
+    return n
+
+
+def test_plazos_por_tipo():
+    c = datetime(2026, 11, 27, 10, 0)
+    assert CA.vencimiento(T["Cancelación"], c, "17:30") == datetime(2026, 11, 27, 17, 30)
+    assert CA.vencimiento(T["Cancelación"], datetime(2026, 11, 27, 17, 10), "17:30") == datetime(2026, 11, 27, 23, 59)
+    assert CA.vencimiento(T["NC"], c) == c + timedelta(hours=2)
+    assert CA.vencimiento(T["OCC"], c) == c + timedelta(hours=48)
+    assert CA.vencimiento(T["Escalamiento de visita"], c) == c + timedelta(hours=1)
+    caso = {"creado": c.isoformat(), "vence": (c + timedelta(hours=2)).isoformat()}
+    assert CA.umbral_aviso(caso) == timedelta(minutes=30)
+    assert CA.estado(caso, c + timedelta(minutes=30))[0] == "verde"
+    assert CA.estado(caso, c + timedelta(minutes=70))[0] == "ambar"
+    assert CA.estado(caso, c + timedelta(minutes=100))[0] == "rojo"
+    assert CA.estado(caso, c + timedelta(minutes=130))[0] == "vencido"
+    assert CA.texto_restante(timedelta(minutes=-75)) == "venció hace 1 h 15 min"
+    assert CA.detectar_numero("RE: Ticket #45210 de Pérez") == "45210"
+    assert "Cliente: Pérez" in CA.completar_plantilla(T["NC"]["plantilla"], "Pérez", "45210")
+
+
+def test_circuito_completo(tmp_path, monkeypatch):
+    red = tmp_path / "red"
+    red.mkdir()
+    agente = _nucleo(tmp_path, monkeypatch, red, "agente", "agente", "Ana Agente")
+    avisos_ag = []
+    monkeypatch.setattr(agente, "enviar_aviso", lambda t, p, urgente=False, dias=1, extra=None: avisos_ag.append((p, extra)))
+    lider = {"usuario": "lider", "nombre": "Luis Líder"}
+    correo = Correo("m1", "Ticket #777 cliente pide NC", "Cliente <c@x.pe>", datetime.now(), cuerpo="Necesito mi NC")
+    mio = agente.crear_caso(T["NC"], "Cliente pide NC", "Monto: 50", "777", "Pérez", lider, correo)
+    assert mio.caso["seguimiento"] and mio.bloqueado_por == "Luis Líder" and "m1" in agente.atendidos
+    carpeta = CarpetaCompartida(str(red))
+    suyo = [r for r in carpeta.agenda("lider") if r.caso][0]
+    assert suyo.titulo == "[NC] Cliente pide NC" and suyo.prioridad == "critica" and not suyo.caso.get("tomado")
+    # el lider recibe el caso: pop-up «nuevo»
+    jefe_lider = _nucleo(tmp_path, monkeypatch, red, "supervisor", "lider", "Luis Líder")
+    avisos_li = []
+    monkeypatch.setattr(jefe_lider, "enviar_aviso", lambda t, p, urgente=False, dias=1, extra=None: avisos_li.append((t, p, extra)))
+    jefe_lider.agenda.sincronizar()
+    alertas = []
+    jefe_lider.caso_alerta.connect(lambda r, nivel: alertas.append(nivel))
+    ahora = datetime.now()
+    jefe_lider._revisar_casos(ahora)
+    assert alertas == ["nuevo"]
+    rec = jefe_lider.casos()[0]
+    jefe_lider.tomar_caso(rec)
+    assert rec.caso["tomado"] and rec.en_curso and avisos_li[-1][1] == ["agente"]
+    # cerca del vencimiento: pop-up cada 10 min
+    jefe_lider._revisar_casos(ahora + timedelta(minutes=95))
+    jefe_lider._revisar_casos(ahora + timedelta(minutes=100))
+    jefe_lider._revisar_casos(ahora + timedelta(minutes=106))
+    assert alertas == ["nuevo", "por_vencer", "por_vencer"]
+    # vencido: alerta al lider y aviso al ejecutivo una sola vez
+    jefe_lider._revisar_casos(ahora + timedelta(minutes=125))
+    jefe_lider._revisar_casos(ahora + timedelta(minutes=126))
+    assert alertas[-1] == "vencido"
+    al_jefe = [x for x in avisos_li if x[2] and x[2].get("tipo") == "caso_vencido"]
+    assert len(al_jefe) == 1 and al_jefe[0][1] == ["jefe"]
+    # el agente ve que lo tomaron; no vuelve a escalar
+    agente._revisar_delegados()
+    mio = [r for r in agente.agenda.mis_recordatorios() if r.id == mio.id][0]
+    assert mio.caso.get("tomado")
+    assert not [x for x in avisos_ag if x[1] and x[1].get("tipo") == "caso_vencido"]
+    # el lider cierra; el agente lo ve cerrado
+    jefe_lider.cerrar_caso(jefe_lider.casos()[0], True, "Se emitió la NC")
+    agente._revisar_delegados()
+    mio = [r for r in agente.agenda.mis_recordatorios() if r.id == mio.id][0]
+    assert not mio.pendiente and mio.caso.get("informado") and mio.caso.get("nota_cierre") == "Se emitió la NC"
+
+
+def test_agente_escala_si_el_lider_esta_apagado(tmp_path, monkeypatch):
+    red = tmp_path / "red"
+    red.mkdir()
+    agente = _nucleo(tmp_path, monkeypatch, red, "agente", "agente", "Ana Agente")
+    avisos = []
+    monkeypatch.setattr(agente, "enviar_aviso", lambda t, p, urgente=False, dias=1, extra=None: avisos.append((p, extra)))
+    mio = agente.crear_caso(T["Escalamiento de visita"], "Visita técnica", "", lider={"usuario": "lider", "nombre": "Luis"})
+    carpeta = CarpetaCompartida(str(red))
+
+    def atrasar(items):
+        for r in items:
+            if r.caso:
+                r.caso = dict(r.caso, vence=(datetime.now() - timedelta(minutes=5)).isoformat())
+        return items
+    carpeta.modificar_agenda("lider", atrasar)
+    agente._revisar_delegados()
+    agente._revisar_delegados()
+    escal = [x for x in avisos if x[1] and x[1].get("tipo") == "caso_vencido"]
+    assert len(escal) == 1 and escal[0][0] == ["jefe"]
+    assert [r for r in carpeta.agenda("lider") if r.caso][0].caso["escalado_ejecutivo"]
+    assert [r for r in agente.agenda.mis_recordatorios() if r.id == mio.id][0].caso["escalado_ejecutivo"]
+
+
+def test_resumen_y_propio(tmp_path, monkeypatch):
+    red = tmp_path / "red"
+    red.mkdir()
+    n = _nucleo(tmp_path, monkeypatch, red, "agente", "agente", "Ana")
+    yo = n.crear_caso(T["OCC"], "Reclamo OCC", "", lider=None)
+    assert not yo.caso.get("seguimiento") and yo.caso["tomado"] and yo.en_curso
+    vencido = Recordatorio(titulo="x", caso={"tipo": "NC", "creado": "2026-11-27T08:00:00", "vence": "2026-11-27T09:00"})
+    cerrado = Recordatorio(titulo="y", estado="hecho", caso={"tipo": "NC", "cerrado": datetime.now().isoformat(),
+                                                             "a_tiempo": True, "vence": "2026-11-27T09:00"})
+    seg = Recordatorio(titulo="z", caso={"tipo": "NC", "seguimiento": True, "vence": "2026-11-27T09:00"})
+    r = CA.resumen({"luis": [vencido, cerrado, seg], "agente": [yo]}, datetime(2026, 11, 27, 12, 0))
+    assert r["abiertos"] == 2 and r["vencidos"] == 1 and r["sin_tomar"] == 1 and r["pct_a_tiempo"] == 100
+    assert r["por_persona"]["luis"]["vencidos"] == 1 and r["por_tipo"]["NC"]["cerrados"] == 1

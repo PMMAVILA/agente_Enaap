@@ -230,6 +230,38 @@ la carpeta `respaldos` de tus datos, y conserva las últimas 14 (configurable). 
 **Copia de seguridad**: crear una copia ahora, abrir la carpeta o **Restaurar…**: eliges la copia,
 Enaap guarda antes cómo están tus datos ahora (por si te arrepientes) y se reinicia con la copia.
 
+## Casos con plazo (agente → líder → ejecutivo)
+
+Para que ningún caso pierda seguimiento ni se quede en un correo sin leer:
+
+1. **El agente registra el caso**: Nuevo → **Caso** (o clic derecho en un correo → «Crear caso desde
+   este correo…», o Ctrl+K «Nuevo caso»). Elige el **tipo**, pone un **título**, el N° de caso y el
+   cliente (se detectan del correo si vienen), y completa el **detalle con la plantilla del tipo**.
+2. **El plazo se calcula solo** según el tipo:
+
+   | Tipo | Plazo |
+   |---|---|
+   | Cancelación | dentro del mismo día (hasta tu hora de salida) |
+   | NC | en línea, máximo 2 horas |
+   | OCC | máximo 48 horas |
+   | Escalamiento de visita | 1 hora |
+
+   Los tipos, plazos y plantillas se editan en Nuevo → «Editar tipos de caso…» (doble clic en la
+   plantilla). El supervisor o el ejecutivo puede guardarlos **para todo el equipo** (carpeta de red).
+3. **Se deriva al líder (supervisor)**: le llega a su agenda con el plazo y le salta un **pop-up**
+   («📋 Nuevo caso derivado») con **✋ Lo tomo**. Cuando falta el 25 % del plazo (mínimo 10 min:
+   30 min en una NC, 15 min en una visita) le salta **«⏰ Caso por vencer»** y se repite cada 10 min
+   hasta cerrarlo. Si se vence, **«⛔ Caso vencido»** cada 20 min.
+4. **Si se vence, se alerta al ejecutivo** (jefe de los supervisores) con un pop-up «⛔ Caso vencido
+   en tu equipo»: tipo, líder, cuánto se pasó y si nunca lo tomaron. Va una sola vez por caso; si la
+   PC del líder está apagada, lo envía el Enaap del agente.
+5. **El agente ve todo el tiempo** su caso en Hoy → «Casos» con el semáforo (🟢 🟡 🔴 ⛔), cuánto
+   falta, si el líder ya lo tomó, y cuando lo cierran se le cierra solo con la nota de cierre.
+6. **Cerrar** pide marcar «Se informó al cliente» y una nota de cómo se resolvió.
+
+En el Tablero se ven los casos abiertos, por vencer, vencidos y sin tomar (también por persona:
+📋3 ⛔1), y el PDF de indicadores trae la tabla por tipo con el **% dentro del plazo**.
+
 ## Expedientes y documentos
 
 Enaap reconoce números de **Exp., Oficio, Memo/Memorando, Informe, Carta, Hoja de ruta (HR),
