@@ -52,18 +52,20 @@ def test_plazos_por_tipo():
     assert CA.estado(caso, c + timedelta(minutes=100))[0] == "rojo"
     assert CA.estado(caso, c + timedelta(minutes=130))[0] == "vencido"
     assert CA.texto_restante(timedelta(minutes=-75)) == "venció hace 1 h 15 min"
-    # dias HABILES = lunes a sabado (sabado 09:00-13:00), sin domingos ni feriados
-    assert CA.vencimiento(TH["NC"], datetime(2026, 11, 27, 17, 0), "17:30", "08:30") == datetime(2026, 11, 28, 10, 30)
-    assert CA.vencimiento(TH["NC"], datetime(2026, 11, 28, 12, 30), "17:30", "08:30") == datetime(2026, 11, 30, 10, 0)
-    assert CA.vencimiento(TH["OCC"], datetime(2026, 11, 27, 10, 0), "17:30", "08:30") == datetime(2026, 11, 30, 10, 0)
-    assert CA.vencimiento(TH["OCC"], datetime(2026, 11, 27, 19, 0), "17:30", "08:30") == datetime(2026, 12, 1, 9, 0)
-    CA.configurar(sabado_habil=False)                                     # si el sabado no fuera habil
-    try:
-        assert CA.vencimiento(TH["NC"], datetime(2026, 11, 27, 17, 0), "17:30", "08:30") == datetime(2026, 11, 30, 10, 0)
-    finally:
-        CA.configurar(sabado_habil=True)
+    # se trabaja de lunes a domingo (feriados incluidos) en el horario de la jornada
+    assert CA.vencimiento(TH["NC"], datetime(2026, 11, 27, 17, 0), "17:30", "08:30") == datetime(2026, 11, 28, 10, 0)
+    assert CA.vencimiento(TH["NC"], datetime(2026, 11, 28, 17, 10), "17:30", "08:30") == datetime(2026, 11, 29, 10, 10)
+    assert CA.vencimiento(TH["OCC"], datetime(2026, 11, 27, 10, 0), "17:30", "08:30") == datetime(2026, 11, 29, 10, 0)
+    assert CA.vencimiento(TH["OCC"], datetime(2026, 11, 27, 19, 0), "17:30", "08:30") == datetime(2026, 11, 30, 8, 30)
     assert CA.vencimiento(TH["Escalamiento de visita"], datetime(2026, 12, 7, 17, 0), "17:30", "08:30") == \
-        datetime(2026, 12, 10, 9, 0)                                         # 8 y 9 de diciembre son feriados
+        datetime(2026, 12, 8, 9, 0)                                      # el feriado tambien se trabaja
+    CA.configurar(dias=[0, 1, 2, 3, 4, 5], feriados=False, sabado="09:00-13:00")    # si fuera lunes a sabado
+    try:
+        assert CA.vencimiento(TH["NC"], datetime(2026, 11, 27, 17, 0), "17:30", "08:30") == datetime(2026, 11, 28, 10, 30)
+        assert CA.vencimiento(TH["Escalamiento de visita"], datetime(2026, 12, 7, 17, 0), "17:30", "08:30") == \
+            datetime(2026, 12, 10, 9, 0)                                 # 8 y 9 de diciembre son feriados
+    finally:
+        CA.configurar()
     assert CA.plazo_texto(TH["OCC"]) == "2 días hábiles" and CA.plazo_texto(TH["NC"]) == "2 horas hábiles"
     assert CA.habiles({"nombre": "OCC", "plazo": "48"})                    # tipos guardados antes: por defecto
     assert CA.detectar_numero("RE: Ticket #45210 de Pérez") == "45210"
@@ -202,11 +204,11 @@ def test_rellamada_y_reincidencia(tmp_path, monkeypatch):
     c = CA.registrar_alerta({}, "por_vencer", datetime(2026, 11, 26, 10))
     c = CA.registrar_alerta(c, "vencido", datetime(2026, 11, 27, 9))
     assert CA.dias_seguidos(c, date(2026, 11, 27)) == 2
-    c2 = CA.registrar_alerta({}, "vencido", datetime(2026, 11, 28, 9))
-    c2 = CA.registrar_alerta(c2, "vencido", datetime(2026, 11, 30, 9))       # sabado y lunes: seguidos (domingo no cuenta)
+    c2 = CA.registrar_alerta({}, "vencido", datetime(2026, 11, 29, 9))
+    c2 = CA.registrar_alerta(c2, "vencido", datetime(2026, 11, 30, 9))       # domingo y lunes: seguidos
     assert CA.dias_seguidos(c2, date(2026, 11, 30)) == 2
-    c3 = CA.registrar_alerta({}, "vencido", datetime(2026, 11, 27, 9))
-    c3 = CA.registrar_alerta(c3, "vencido", datetime(2026, 11, 30, 9))       # viernes y lunes: falta el sabado
+    c3 = CA.registrar_alerta({}, "vencido", datetime(2026, 11, 28, 9))
+    c3 = CA.registrar_alerta(c3, "vencido", datetime(2026, 11, 30, 9))       # sabado y lunes: falta el domingo
     assert CA.dias_seguidos(c3, date(2026, 11, 30)) == 1
     lid = _nucleo(tmp_path, monkeypatch, red, "supervisor", "lider", "Luis Líder")
     av2 = []

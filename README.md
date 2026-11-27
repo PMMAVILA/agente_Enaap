@@ -283,11 +283,13 @@ Para que ningún caso pierda seguimiento ni se quede en un correo sin leer:
    ejecutivo (una vez al día). Si el mismo N° de caso o el mismo cliente vuelve con un caso nuevo
    en los últimos 3 días, el caso se marca «🔁» y también se alerta al líder y al ejecutivo.
 
-10. **Plazos en días hábiles** (lunes a **sábado**, sin domingos ni feriados; no «útiles»): por tipo,
-    columna «Horario laboral» en Tipos de caso (marcado en NC, OCC y Escalamiento de visita). El plazo
-    corre dentro del horario de lunes a viernes (tu jornada) y del sábado (09:00–13:00 por defecto,
-    editable en Configuración → Jornada). Una NC registrada el viernes 17:00 vence el **sábado 10:30**;
-    una OCC de «48 horas» son **2 días hábiles** a la misma hora (viernes 10:00 → lunes 10:00).
+10. **Plazos según los días de trabajo**: se trabaja de **lunes a domingo, feriados incluidos**, y los
+    plazos corren igual (Configuración → Jornada → «Casos: días de trabajo para los plazos»; ahí se
+    puede quitar un día o los feriados si alguna vez cambia). En los tipos con «Horario laboral»
+    marcado (NC, OCC, Escalamiento de visita) el plazo corre dentro del horario de la jornada; el sábado
+    y el domingo usan el mismo horario salvo que se indique otro (p. ej. 09:00-13:00). Una NC
+    registrada el viernes 17:00 vence el **sábado 10:00**; una OCC de «48 horas» son **2 días** a la
+    misma hora (viernes 10:00 → domingo 10:00). Sin «Horario laboral», el plazo corre las 24 horas.
 11. **Líder sugerido y de turno**: al registrar, Enaap propone tu líder habitual; si está ausente,
     desconectado o fuera de su horario (almuerzo, salida), propone al **líder de turno** de esa franja
     (Tablero → Más → «Líder de turno…», lo define un líder autorizado) u otro disponible.

@@ -33,29 +33,35 @@ TIPOS_DEFECTO = [
 
 RESULTADOS_DEFECTO = ["Atendido", "Rechazado"]
 
-# Calendario de los plazos de casos: dias HABILES = lunes a sabado (no «utiles», lunes a viernes),
-# sin domingos ni feriados. El sabado tiene su propio horario.
-CALENDARIO = {"sabado_habil": True, "sabado_inicio": "09:00", "sabado_fin": "13:00"}
+# Calendario de los plazos de casos: se trabaja de LUNES A DOMINGO (y los feriados tambien), con el
+# horario de la jornada; el sabado y el domingo pueden tener otro horario. Todo configurable.
+CALENDARIO = {"dias": [0, 1, 2, 3, 4, 5, 6], "feriados": True, "sabado": "", "domingo": ""}
 
 
-def configurar(sabado_habil: bool = True, sabado_inicio: str = "09:00", sabado_fin: str = "13:00") -> None:
-    CALENDARIO.update(sabado_habil=bool(sabado_habil), sabado_inicio=sabado_inicio or "09:00",
-                      sabado_fin=sabado_fin or "13:00")
+def configurar(dias: list | None = None, feriados: bool = True, sabado: str = "", domingo: str = "") -> None:
+    """dias: 0=lunes … 6=domingo. feriados: True = los feriados tambien son dias de trabajo.
+    sabado / domingo: «HH:MM-HH:MM» o "" (= el mismo horario de la jornada)."""
+    CALENDARIO.update(dias=sorted(set(dias)) if dias else [0, 1, 2, 3, 4, 5, 6], feriados=bool(feriados),
+                      sabado=sabado or "", domingo=domingo or "")
 
 
 def es_dia_habil(d) -> bool:
-    """Dia habil para los plazos de casos: lunes a sabado (si el sabado es habil), sin feriados."""
+    """Dia de trabajo para los plazos de casos (por defecto todos los dias, feriados incluidos)."""
     from .feriados import feriado
     d = d.date() if isinstance(d, datetime) else d
-    ultimo = 5 if CALENDARIO["sabado_habil"] else 4
-    return d.weekday() <= ultimo and not feriado(d)
+    return d.weekday() in CALENDARIO["dias"] and (CALENDARIO["feriados"] or not feriado(d))
+
+
+def _franja(txt: str) -> tuple[time, time] | None:
+    m = re.match(r"\s*(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})\s*$", txt or "")
+    return (_hora(m.group(1), "08:30"), _hora(m.group(2), "17:30")) if m else None
 
 
 def horario_del_dia(d, jornada_inicio: str, jornada_fin: str) -> tuple[time, time]:
     d = d.date() if isinstance(d, datetime) else d
-    if d.weekday() == 5:
-        return _hora(CALENDARIO["sabado_inicio"], "09:00"), _hora(CALENDARIO["sabado_fin"], "13:00")
-    return _hora(jornada_inicio, "08:30"), _hora(jornada_fin, "17:30")
+    propio = _franja(CALENDARIO["sabado"]) if d.weekday() == 5 else \
+        _franja(CALENDARIO["domingo"]) if d.weekday() == 6 else None
+    return propio or (_hora(jornada_inicio, "08:30"), _hora(jornada_fin, "17:30"))
 
 
 def sumar_dias_habiles(desde: datetime, n: int) -> datetime:
@@ -369,11 +375,9 @@ def en_horario(jornada: dict | None, ahora: datetime) -> bool:
         return True
     if not es_dia_habil(ahora):
         return False
-    if ahora.weekday() == 5:
-        ini = _hora(jornada.get("sabado_inicio", ""), CALENDARIO["sabado_inicio"])
-        fin = _hora(jornada.get("sabado_fin", ""), CALENDARIO["sabado_fin"])
-    else:
-        ini, fin = _hora(jornada.get("inicio", ""), "08:30"), _hora(jornada.get("fin", ""), "17:30")
+    propio = _franja(jornada.get("sabado", "")) if ahora.weekday() == 5 else \
+        _franja(jornada.get("domingo", "")) if ahora.weekday() == 6 else None
+    ini, fin = propio or (_hora(jornada.get("inicio", ""), "08:30"), _hora(jornada.get("fin", ""), "17:30"))
     if not (ini <= ahora.time() < fin):
         return False
     try:

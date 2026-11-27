@@ -300,7 +300,7 @@ class Nucleo(QObject):
         from . import feriados
         feriados.poner_extra(cfg.dias_no_laborables, getattr(self, "_feriados_red", []))
         from . import casos as _casos
-        _casos.configurar(cfg.casos_sabado_habil, cfg.sabado_inicio, cfg.sabado_fin)
+        _casos.configurar(cfg.casos_dias, cfg.casos_feriados, cfg.casos_sabado, cfg.casos_domingo)
         self.agenda.reconfigurar(cfg)
         self.google = None
         if cfg.puede("google"):
@@ -2170,8 +2170,8 @@ class Nucleo(QObject):
         d["ausente_motivo"] = self.cfg.ausencia_motivo if self.cfg.ausencia_estado else ""
         d["ausencia"] = AU.resumen(self.cfg)
         d["jornada"] = {"inicio": self.cfg.jornada_inicio, "fin": self.cfg.jornada_fin, "almuerzo": self.cfg.almuerzo,
-                        "almuerzo_min": self.cfg.almuerzo_min, "sabado_inicio": self.cfg.sabado_inicio,
-                        "sabado_fin": self.cfg.sabado_fin}
+                        "almuerzo_min": self.cfg.almuerzo_min, "sabado": self.cfg.casos_sabado,
+                        "domingo": self.cfg.casos_domingo, "dias": self.cfg.casos_dias}
         if self.cfg.pulso_fecha == date.today().isoformat() and self.cfg.pulso_valor:
             d["pulso"] = self.cfg.pulso_valor
         if self.reto_actual:

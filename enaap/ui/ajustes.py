@@ -334,13 +334,23 @@ class FormAjustes(QWidget):
             self.s_cob.setToolTip("Si el líder no toma el caso en este tiempo (o el 25 % del plazo, lo que sea "
                                   "menor), o está ausente/desconectado, el caso pasa al siguiente líder disponible")
             f.addRow("Casos: cobertura si no lo toman en", self.s_cob)
-            self.k_sab = QCheckBox("Plazos de casos en días hábiles (lunes a sábado). Horario del sábado:")
-            self.k_sab.setChecked(cfg.casos_sabado_habil)
-            self.k_sab.setToolTip("Hábiles = lunes a sábado sin domingos ni feriados. Desmárcalo para contar solo "
-                                  "días útiles (lunes a viernes).")
-            self.t_sab_i = hora(cfg.sabado_inicio, "09:00")
-            self.t_sab_f = hora(cfg.sabado_fin, "13:00")
-            f.addRow("", _fila(self.k_sab, self.t_sab_i, QLabel("a"), self.t_sab_f, "stretch"))
+            self.k_dias = []
+            dias_w = []
+            for i, letra in enumerate("LMXJVSD"):
+                k = QCheckBox(letra)
+                k.setChecked(i in (cfg.casos_dias or []))
+                self.k_dias.append(k)
+                dias_w.append(k)
+            f.addRow("Casos: días de trabajo para los plazos", _fila(*dias_w, "stretch"))
+            self.k_fer = QCheckBox("Los feriados también son días de trabajo")
+            self.k_fer.setChecked(cfg.casos_feriados)
+            f.addRow("", self.k_fer)
+            self.e_sab = QLineEdit(cfg.casos_sabado, placeholderText="igual que la jornada")
+            self.e_dom = QLineEdit(cfg.casos_domingo, placeholderText="igual que la jornada")
+            for e in (self.e_sab, self.e_dom):
+                e.setMaximumWidth(170)
+                e.setToolTip("Solo si ese día el horario es otro, p. ej. 09:00-13:00")
+            f.addRow("Horario sábado / domingo:", _fila(self.e_sab, QLabel("/"), self.e_dom, "stretch"))
             if cfg.perfil in ("supervisor", "ejecutivo"):
                 self.c_repc = QComboBox()
                 for k, t in (("", "No enviarme el reporte de casos"), ("diario", "Reporte de casos por correo: cada día"),
@@ -823,9 +833,10 @@ class FormAjustes(QWidget):
             c.resumen_correo_activo = self.k_resc.isChecked()
             c.resumen_correo_para = self.e_resc.text().strip()
             c.caso_cobertura_min = self.s_cob.value()
-            c.casos_sabado_habil = self.k_sab.isChecked()
-            c.sabado_inicio = self.t_sab_i.time().toString("HH:mm")
-            c.sabado_fin = self.t_sab_f.time().toString("HH:mm")
+            c.casos_dias = [i for i, k in enumerate(self.k_dias) if k.isChecked()] or list(range(7))
+            c.casos_feriados = self.k_fer.isChecked()
+            c.casos_sabado = self.e_sab.text().strip()
+            c.casos_domingo = self.e_dom.text().strip()
             if hasattr(self, "c_repc"):
                 c.reporte_casos = self.c_repc.currentData()
                 c.reporte_casos_para = self.e_repc.text().strip()
