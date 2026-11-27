@@ -109,12 +109,26 @@ class DialogoCaso(QDialog):
 
 
 def cerrar(nucleo, rec, parent=None) -> bool:
+    from PySide6.QtWidgets import QButtonGroup, QRadioButton
     d = QDialog(parent)
     d.setWindowTitle("Cerrar caso")
     d.setStyleSheet(QSS)
-    d.resize(480, 300)
+    d.resize(500, 360)
     v = QVBoxLayout(d)
     v.addWidget(QLabel(f"<b>{html.escape(rec.titulo)}</b>", wordWrap=True))
+    nombre_tipo = rec.caso.get("tipo", "")
+    tipo = next((t for t in nucleo.tipos_caso() if t["nombre"] == nombre_tipo), None)
+    opciones = CA.resultados(tipo, nombre_tipo)
+    v.addWidget(QLabel(f"<b>Resultado</b> <span style='color:#6B8577'>({html.escape(nombre_tipo)})</span>"))
+    fila_r = QHBoxLayout()
+    grupo = QButtonGroup(d)
+    for i, op in enumerate(opciones):
+        rb = QRadioButton(op)
+        rb.setStyleSheet("QRadioButton { font-size: 14px; font-weight: 600; padding: 6px 10px; }")
+        grupo.addButton(rb, i)
+        fila_r.addWidget(rb)
+    fila_r.addStretch(1)
+    v.addLayout(fila_r)
     k = QCheckBox("Se informó al cliente la solución")
     nota = QPlainTextEdit(placeholderText="Cómo se resolvió (opcional)")
     v.addWidget(k)
@@ -126,6 +140,9 @@ def cerrar(nucleo, rec, parent=None) -> bool:
     b_no.clicked.connect(d.reject)
 
     def ok():
+        if grupo.checkedId() < 0:
+            QMessageBox.information(d, "Cerrar caso", "Elige el resultado: " + " o ".join(opciones) + ".")
+            return
         if not k.isChecked() and QMessageBox.question(
                 d, "Cerrar caso", "No marcaste que se informó al cliente. ¿Cerrar igual?") != QMessageBox.Yes:
             return
@@ -135,7 +152,7 @@ def cerrar(nucleo, rec, parent=None) -> bool:
     fila.addWidget(b_si)
     v.addLayout(fila)
     if d.exec():
-        nucleo.cerrar_caso(rec, k.isChecked(), nota.toPlainText())
+        nucleo.cerrar_caso(rec, k.isChecked(), nota.toPlainText(), opciones[grupo.checkedId()])
         return True
     return False
 
@@ -201,9 +218,10 @@ class DialogoTiposCaso(QDialog):
         v.addWidget(QLabel("<b style='font-size:17px'>Tipos de caso</b><br><span style='color:#4A7560'>Plazo en "
                            "horas (por ejemplo 2, 48, 0.5) o «fin_dia» para «dentro del mismo día». En la plantilla "
                            "puedes usar {cliente}, {numero} y {fecha}.</span>", wordWrap=True))
-        self.t = QTableWidget(0, 3)
-        self.t.setHorizontalHeaderLabels(["Tipo", "Plazo", "Plantilla"])
-        self.t.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.t = QTableWidget(0, 4)
+        self.t.setHorizontalHeaderLabels(["Tipo", "Plazo", "Respuestas al cerrar", "Plantilla"])
+        self.t.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.t.setColumnWidth(2, 170)
         self.t.setColumnWidth(0, 200)
         self.t.setColumnWidth(1, 90)
         self.t.verticalHeader().setDefaultSectionSize(70)
@@ -216,7 +234,8 @@ class DialogoTiposCaso(QDialog):
         b_mas, b_menos = QPushButton("Agregar tipo"), QPushButton("Quitar")
         for b in (b_mas, b_menos):
             b.setProperty("secundario", True)
-        b_mas.clicked.connect(lambda: self._fila({"nombre": "", "plazo": "24", "plantilla": "Cliente: {cliente}\n"
+        b_mas.clicked.connect(lambda: self._fila({"nombre": "", "plazo": "24", "resultados": ["Atendido", "Rechazado"],
+                                                  "plantilla": "Cliente: {cliente}\n"
                                                                                        "N° de caso: {numero}\n"}))
         b_menos.clicked.connect(lambda: self.t.currentRow() >= 0 and self.t.removeRow(self.t.currentRow()))
         fila.addWidget(b_mas)
@@ -235,17 +254,20 @@ class DialogoTiposCaso(QDialog):
         self.t.insertRow(i)
         self.t.setItem(i, 0, QTableWidgetItem(tp.get("nombre", "")))
         self.t.setItem(i, 1, QTableWidgetItem(str(tp.get("plazo", ""))))
+        res = QTableWidgetItem(", ".join(CA.resultados(tp, tp.get("nombre", ""))))
+        res.setToolTip("Separadas por coma, p. ej. «Ingresado, Retenido»")
+        self.t.setItem(i, 2, res)
         it = QTableWidgetItem(tp.get("plantilla", "").replace("\n", " ⏎ "))
         it.setData(Qt.UserRole, tp.get("plantilla", ""))
         it.setFlags(it.flags() & ~Qt.ItemIsEditable)
         it.setToolTip("Doble clic para editar la plantilla")
-        self.t.setItem(i, 2, it)
+        self.t.setItem(i, 3, it)
 
     def _editar_plantilla(self, fila: int, col: int):
-        if col != 2:
+        if col != 3:
             return
         from PySide6.QtWidgets import QInputDialog
-        it = self.t.item(fila, 2)
+        it = self.t.item(fila, 3)
         texto, ok = QInputDialog.getMultiLineText(self, "Plantilla", "Texto que se precarga al elegir este tipo:",
                                                   it.data(Qt.UserRole) or "")
         if ok:
@@ -258,8 +280,9 @@ class DialogoTiposCaso(QDialog):
             nombre = (self.t.item(i, 0).text() if self.t.item(i, 0) else "").strip()
             plazo = (self.t.item(i, 1).text() if self.t.item(i, 1) else "").strip() or "24"
             if nombre:
-                tipos.append({"nombre": nombre, "plazo": plazo,
-                              "plantilla": (self.t.item(i, 2).data(Qt.UserRole) or "") if self.t.item(i, 2) else ""})
+                res = [x.strip() for x in (self.t.item(i, 2).text() if self.t.item(i, 2) else "").split(",") if x.strip()]
+                tipos.append({"nombre": nombre, "plazo": plazo, "resultados": res or ["Atendido", "Rechazado"],
+                              "plantilla": (self.t.item(i, 3).data(Qt.UserRole) or "") if self.t.item(i, 3) else ""})
         if not tipos:
             QMessageBox.information(self, "Tipos de caso", "Deja al menos un tipo.")
             return
@@ -374,7 +397,7 @@ class DialogoCasosEquipo(QDialog):
             e, resta = CA.estado(c)
             if e == "cerrado":
                 plazo = "a tiempo" if c.get("a_tiempo") else "fuera de plazo"
-                est = "cerrado" + (" · informó" if c.get("informado") else "")
+                est = (c.get("resultado") or "cerrado") + (" · informó" if c.get("informado") else "")
             else:
                 plazo = CA.texto_restante(resta)
                 est = "tomado" if c.get("tomado") else "⚠ sin tomar"

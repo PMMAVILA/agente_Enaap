@@ -17,18 +17,30 @@ import re
 from datetime import datetime, time, timedelta
 
 TIPOS_DEFECTO = [
-    {"nombre": "Cancelación", "plazo": "fin_dia",
+    {"nombre": "Cancelación", "plazo": "fin_dia", "resultados": ["Ingresado", "Retenido"],
      "plantilla": "Cliente: {cliente}\nN° de caso: {numero}\nMotivo de la cancelación:\nProducto / servicio:\n"
                   "Fecha de solicitud: {fecha}\nObservaciones:"},
-    {"nombre": "NC", "plazo": "2",
+    {"nombre": "NC", "plazo": "2", "resultados": ["Atendido", "Rechazado"],
      "plantilla": "Cliente: {cliente}\nN° de caso: {numero}\nMonto:\nMotivo de la nota de crédito:\n"
                   "Comprobante relacionado:\nObservaciones:"},
-    {"nombre": "OCC", "plazo": "48",
+    {"nombre": "OCC", "plazo": "48", "resultados": ["Atendido", "Rechazado"],
      "plantilla": "Cliente: {cliente}\nN° de caso: {numero}\nDetalle de la OCC:\nÁrea responsable:\nObservaciones:"},
-    {"nombre": "Escalamiento de visita", "plazo": "1",
+    {"nombre": "Escalamiento de visita", "plazo": "1", "resultados": ["Atendido", "Rechazado"],
      "plantilla": "Cliente: {cliente}\nN° de caso: {numero}\nDirección:\nTeléfono de contacto:\n"
                   "Motivo del escalamiento:\nFecha / franja de la visita:\nObservaciones:"},
 ]
+
+
+RESULTADOS_DEFECTO = ["Atendido", "Rechazado"]
+
+
+def resultados(tipo: dict | None, nombre_tipo: str = "") -> list[str]:
+    """Respuestas posibles al cerrar un caso de ese tipo (Cancelación: Ingresado / Retenido)."""
+    r = [x.strip() for x in ((tipo or {}).get("resultados") or []) if str(x).strip()]
+    if r:
+        return r
+    base = next((t for t in TIPOS_DEFECTO if t["nombre"].lower() == (nombre_tipo or (tipo or {}).get("nombre", "")).lower()), None)
+    return list(base["resultados"]) if base else list(RESULTADOS_DEFECTO)
 
 
 def _hora(txt: str, defecto: str) -> time:
@@ -139,12 +151,15 @@ def resumen(por_usuario: dict, ahora: datetime | None = None, desde: datetime | 
                 continue
             vistos.add(r.id)
             p = out["por_persona"].setdefault(usuario, {"abiertos": 0, "por_vencer": 0, "vencidos": 0, "sin_tomar": 0})
-            t = out["por_tipo"].setdefault(c.get("tipo", "—"), {"abiertos": 0, "vencidos": 0, "cerrados": 0, "a_tiempo": 0})
+            t = out["por_tipo"].setdefault(c.get("tipo", "—"), {"abiertos": 0, "vencidos": 0, "cerrados": 0, "a_tiempo": 0,
+                                                              "resultados": {}})
             if c.get("cerrado"):
                 if desde and c["cerrado"] < desde.isoformat():
                     continue
                 out["cerrados"] += 1
                 t["cerrados"] += 1
+                if c.get("resultado"):
+                    t["resultados"][c["resultado"]] = t["resultados"].get(c["resultado"], 0) + 1
                 if c.get("a_tiempo"):
                     out["a_tiempo"] += 1
                     t["a_tiempo"] += 1

@@ -238,3 +238,31 @@ def test_exportar_bitacora(tmp_path):
                          cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     assert res.returncode == 0, res.stderr[-400:]
     assert os.path.getsize(tmp_path / "c.pdf") > 1000
+
+
+def test_resultado_al_cerrar(tmp_path, monkeypatch):
+    from openpyxl import load_workbook
+    from enaap import bitacora_casos as BC
+    assert CA.resultados(T["Cancelación"]) == ["Ingresado", "Retenido"]
+    assert CA.resultados(T["NC"]) == CA.resultados(T["OCC"]) == CA.resultados(T["Escalamiento de visita"]) == \
+        ["Atendido", "Rechazado"]
+    assert CA.resultados({"nombre": "Cancelación", "plazo": "fin_dia"}) == ["Ingresado", "Retenido"]   # tipos guardados antes
+    red = tmp_path / "red"
+    red.mkdir()
+    n = _nucleo(tmp_path, monkeypatch, red, "supervisor", "lider", "Luis Líder")
+    avisos = []
+    monkeypatch.setattr(n, "enviar_aviso", lambda t, p, urgente=False, dias=1, extra=None: avisos.append((t, p)))
+    r = n.crear("[Cancelación] Baja", ["local"], caso={"tipo": "Cancelación", "creado": datetime.now().isoformat(),
+                                                       "vence": (datetime.now() + timedelta(hours=3)).isoformat(),
+                                                       "creado_por": "agente", "creado_por_nombre": "Ana",
+                                                       "lider": "lider", "tomado": datetime.now().isoformat()})
+    n.cerrar_caso(r, True, "Se le ofreció descuento", "Retenido")
+    assert r.caso["resultado"] == "Retenido" and "«Retenido»" in r.bitacora[-1]["texto"]
+    assert avisos and "RETENIDO" in avisos[-1][0] and avisos[-1][1] == ["agente"]
+    res = CA.resumen({"lider": [r]})
+    assert res["por_tipo"]["Cancelación"]["resultados"] == {"Retenido": 1}
+    ruta = BC.exportar_excel([r], str(tmp_path / "r.xlsx"), "x")
+    wb = load_workbook(ruta)
+    cab = [c.value for c in wb["Casos"][4]]
+    assert wb["Casos"].cell(row=5, column=cab.index("Resultado") + 1).value == "Retenido"
+    assert "Retenido" in [c.value for c in wb["Resumen"][1]]

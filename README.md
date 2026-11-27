@@ -257,7 +257,19 @@ Para que ningún caso pierda seguimiento ni se quede en un correo sin leer:
    PC del líder está apagada, lo envía el Enaap del agente.
 5. **El agente ve todo el tiempo** su caso en Hoy → «Casos» con el semáforo (🟢 🟡 🔴 ⛔), cuánto
    falta, si el líder ya lo tomó, y cuando lo cierran se le cierra solo con la nota de cierre.
-6. **Cerrar** pide marcar «Se informó al cliente» y una nota de cómo se resolvió.
+6. **Cerrar** pide elegir el **resultado** según el tipo (obligatorio), marcar «Se informó al
+   cliente» y una nota de cómo se resolvió. A quien registró el caso le llega el aviso con el resultado.
+
+   | Tipo | Resultados al cerrar |
+   |---|---|
+   | Cancelación | Ingresado · Retenido |
+   | NC | Atendido · Rechazado |
+   | OCC | Atendido · Rechazado |
+   | Escalamiento de visita | Atendido · Rechazado |
+
+   Se editan en «Tipos de caso» (columna «Respuestas al cerrar», separadas por coma). El resultado
+   aparece en Casos del equipo, en el PDF y en el Excel (columna «Resultado» y conteo por tipo en
+   «Resumen»).
 
 7. **Todos los líderes ven todos los casos**: Tablero → Más → «📋 Casos del equipo» (o Hoy → Vistas,
    o Ctrl+K). Filtros por estado (abiertos, vencidos, cerrados), tipo, fechas y búsqueda por cliente,

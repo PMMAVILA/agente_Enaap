@@ -10,7 +10,7 @@ from . import casos as CA
 from .models import parse_iso
 
 COLUMNAS = [("Tipo", 18), ("N° caso", 12), ("Cliente", 22), ("Título", 46), ("Agente", 20), ("Líder", 20),
-            ("Creado", 16), ("Vence", 16), ("Tomado", 16), ("Cerrado", 16), ("Estado", 12), ("A tiempo", 9),
+            ("Creado", 16), ("Vence", 16), ("Tomado", 16), ("Cerrado", 16), ("Estado", 12), ("Resultado", 12), ("A tiempo", 9),
             ("Informó al cliente", 10), ("Alertas", 8), ("Días con alerta", 9), ("Escalado al ejecutivo", 16),
             ("Rellamada", 10), ("Nota de cierre", 40)]
 
@@ -27,7 +27,7 @@ def fila(r) -> list:
     a_tiempo = ("Sí" if c.get("a_tiempo") else "No") if c.get("cerrado") else ("No" if e == "vencido" else "")
     return [c.get("tipo", ""), c.get("numero", ""), c.get("cliente", ""), r.titulo, c.get("creado_por_nombre", ""),
             c.get("lider_nombre", ""), _f(c.get("creado")), _f(c.get("vence")), _f(c.get("tomado")),
-            _f(c.get("cerrado")), estado, a_tiempo, ("Sí" if c.get("informado") else "No") if c.get("cerrado") else "",
+            _f(c.get("cerrado")), estado, c.get("resultado", ""), a_tiempo, ("Sí" if c.get("informado") else "No") if c.get("cerrado") else "",
             len(c.get("alertas") or []), len(c.get("dias_alerta") or []),
             _f(c.get("escalado_ejecutivo")), "Sí" if c.get("rellamada_de") else "", c.get("nota_cierre", "")]
 
@@ -77,9 +77,9 @@ def exportar_excel(recs: list, ruta: str, titulo: str) -> str:
     for r in recs:
         ws.append(fila(r))
         n = ws.max_row
-        for col in (7, 8, 9, 10, 16):
+        for col in (7, 8, 9, 10, 17):
             ws.cell(row=n, column=col).number_format = "dd/mm/yyyy hh:mm"
-        if ws.cell(row=n, column=11).value == "vencido" or ws.cell(row=n, column=12).value == "No":
+        if ws.cell(row=n, column=11).value == "vencido" or ws.cell(row=n, column=13).value == "No":
             for col in range(1, len(COLUMNAS) + 1):
                 ws.cell(row=n, column=col).fill = rojo
     ws.auto_filter.ref = f"A4:{get_column_letter(len(COLUMNAS))}{max(4, ws.max_row)}"
@@ -111,13 +111,15 @@ def exportar_excel(recs: list, ruta: str, titulo: str) -> str:
     # resumen por tipo
     wb3 = wb.create_sheet("Resumen")
     res = CA.resumen({"x": recs})
-    wb3.append(["Tipo", "Abiertos", "Vencidos (abiertos)", "Cerrados", "Cerrados a tiempo", "% a tiempo"])
+    todos_res = sorted({k for x in res["por_tipo"].values() for k in x.get("resultados", {})})
+    wb3.append(["Tipo", "Abiertos", "Vencidos (abiertos)", "Cerrados", "Cerrados a tiempo", "% a tiempo"] + todos_res)
     for cel in wb3[1]:
         cel.font = Font(bold=True, color="FFFFFF")
         cel.fill = PatternFill("solid", fgColor="188A5C")
     for t, x in sorted(res["por_tipo"].items()):
         wb3.append([t, x["abiertos"], x["vencidos"], x["cerrados"], x["a_tiempo"],
-                    round(100 * x["a_tiempo"] / x["cerrados"]) if x["cerrados"] else None])
+                    round(100 * x["a_tiempo"] / x["cerrados"]) if x["cerrados"] else None]
+                   + [x.get("resultados", {}).get(k, 0) for k in todos_res])
     for c, w in zip("ABCDEF", (24, 10, 18, 10, 16, 10)):
         wb3.column_dimensions[c].width = w
     final = Path(ruta)
@@ -139,12 +141,14 @@ def html_reporte(recs: list, titulo: str) -> str:
             html.escape(f[0]), html.escape(f[1]), html.escape(f[2][:22]), html.escape(f[3][:60]), html.escape(f[4][:18]),
             html.escape(f[5][:18]), f"{f[6]:%d/%m %H:%M}" if f[6] else "", f"{f[7]:%d/%m %H:%M}" if f[7] else "",
             f"{f[9]:%d/%m %H:%M}" if f[9] else "", f"<b style='color:{color.get(est, '#16301F')}'>{est}</b>",
-            f[11], f[14] or "", "🔁" if f[16] else ""]) + "</tr>")
+            html.escape(f[11]), f[12], f[15] or "", "🔁" if f[17] else ""]) + "</tr>")
     cab = "".join(f"<th style='background:#188A5C;color:white;padding:3px;text-align:left'>{x}</th>" for x in
                   ["Tipo", "N°", "Cliente", "Título", "Agente", "Líder", "Creado", "Vence", "Cerrado", "Estado",
-                   "A tiempo", "Días alerta", ""])
+                   "Resultado", "A tiempo", "Días alerta", ""])
     tipos = "".join(f"<li>{html.escape(t)}: {x['abiertos']} abiertos · {x['vencidos']} vencidos · {x['cerrados']} cerrados"
-                    f" · {round(100 * x['a_tiempo'] / x['cerrados']) if x['cerrados'] else '—'}% a tiempo</li>"
+                    f" · {round(100 * x['a_tiempo'] / x['cerrados']) if x['cerrados'] else '—'}% a tiempo"
+                    + ("".join(f" · {html.escape(k)}: {v}" for k, v in sorted(x.get('resultados', {}).items())))
+                    + "</li>"
                     for t, x in sorted(res["por_tipo"].items()))
     return (f"<html><body style='font-family:Arial;font-size:8pt;color:#16301F'>"
             f"<h2 style='color:#0D5A3C;margin:0'>{html.escape(titulo)}</h2>"

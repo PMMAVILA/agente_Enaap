@@ -675,17 +675,24 @@ class Nucleo(QObject):
             self.enviar_aviso(f"✋ {self.cfg.nombre_visible} tomó tu caso «{rec.titulo[:80]}» "
                               f"({texto_restante(estado(rec.caso)[1])}).", [quien], dias=1)
 
-    def cerrar_caso(self, rec: Recordatorio, informado: bool, nota: str = "") -> None:
+    def cerrar_caso(self, rec: Recordatorio, informado: bool, nota: str = "", resultado: str = "") -> None:
         ahora = datetime.now().isoformat(timespec="seconds")
         from .casos import estado
         e, _ = estado(rec.caso)
         rec.caso = dict(rec.caso, cerrado=ahora, informado=bool(informado), nota_cierre=nota.strip()[:1000],
-                        a_tiempo=e != "vencido")
+                        a_tiempo=e != "vencido", resultado=resultado.strip(),
+                        cerrado_por=self.cfg.usuario, cerrado_por_nombre=self.cfg.nombre_visible)
         rec.bitacora = list(rec.bitacora or []) + [{"fecha": ahora, "por": self.cfg.usuario,
                                                     "por_nombre": self.cfg.nombre_visible,
-                                                    "texto": "Cerró el caso" + (" · se informó al cliente" if informado else "")
+                                                    "texto": "Cerró el caso" + (f" como «{resultado.strip()}»" if resultado.strip() else "")
+                                                    + (" · se informó al cliente" if informado else "")
                                                     + (f": {nota.strip()}" if nota.strip() else "")}]
         self.completar(rec, True)
+        quien = rec.caso.get("creado_por")
+        if quien and quien != self.cfg.usuario and self.cfg.carpeta_red:
+            self.enviar_aviso(f"✔ {self.cfg.nombre_visible} cerró tu caso «{rec.titulo[:80]}»"
+                              + (f" como {resultado.strip().upper()}" if resultado.strip() else "")
+                              + (f": {nota.strip()[:140]}" if nota.strip() else "") + ".", [quien], dias=2)
 
     def _revisar_casos(self, ahora: datetime) -> None:
         """Casos que me tocan atender: pop-up al llegar, cerca del vencimiento y al vencer."""
@@ -1082,7 +1089,8 @@ class Nucleo(QObject):
             if not suyo.pendiente and suyo.estado != "reasignado":
                 if r.caso and suyo.caso:
                     r.caso = dict(r.caso, **{k: suyo.caso.get(k) for k in ("cerrado", "informado", "nota_cierre",
-                                                                              "a_tiempo", "tomado")})
+                                                                              "a_tiempo", "tomado", "resultado",
+                                                                              "cerrado_por_nombre")})
                 r.bloqueado_por = ""
                 r.marcar_hecho(True, self.cfg.usuario)
                 listos.append(r)
