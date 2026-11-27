@@ -544,6 +544,22 @@ class FormAjustes(QWidget):
         except OSError:
             roles = {}
         fijo = roles.get(self.cfg.usuario)
+        try:
+            from .. import autorizados as AU
+            red = CarpetaCompartida(self.e_carpeta.text())
+            lista = AU.leer(red.raiz) if red.raiz and red.disponible else None
+        except OSError:
+            lista = None
+        if lista is not None:
+            modelo = self.c_perfil.model()
+            for i, p in enumerate(PERFILES):
+                ok = AU.autorizado(lista, self.cfg.usuario, p)
+                it = modelo.item(i) if hasattr(modelo, "item") else None
+                if it is not None:
+                    it.setEnabled(ok)
+                    it.setToolTip("" if ok else "Solo los líderes autorizados por el ejecutivo")
+            if not AU.autorizado(lista, self.cfg.usuario, PERFILES[self.c_perfil.currentIndex()]):
+                self.l_perfil_fijo.setText("(no estás en la lista de líderes autorizados)")
         if fijo in PERFILES:
             self.c_perfil.setCurrentIndex(PERFILES.index(fijo))
             self.c_perfil.setEnabled(False)

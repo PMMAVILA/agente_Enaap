@@ -168,3 +168,50 @@ def resumen(por_usuario: dict, ahora: datetime | None = None, desde: datetime | 
                 p["por_vencer"] += 1
     out["pct_a_tiempo"] = round(100 * out["a_tiempo"] / out["cerrados"]) if out["cerrados"] else None
     return out
+
+
+# --------------------------------------------------------------------------- reincidencia y rellamada
+def registrar_alerta(caso: dict, nivel: str, ahora: datetime | None = None) -> dict:
+    """Anota la alerta en el historial del caso (maximo 60) y el dia en `dias_alerta`."""
+    ahora = ahora or datetime.now()
+    alertas = list(caso.get("alertas") or [])[-59:] + [{"fecha": ahora.isoformat(timespec="minutes"), "nivel": nivel}]
+    dias = sorted(set(caso.get("dias_alerta") or []) | {ahora.date().isoformat()})
+    return dict(caso, alertas=alertas, dias_alerta=dias[-30:])
+
+
+def dias_seguidos(caso: dict, hoy=None) -> int:
+    """Cuantos dias habiles seguidos (terminando hoy) tuvo alertas el caso."""
+    from datetime import date
+    from .feriados import es_habil
+    hoy = hoy or date.today()
+    dias = {date.fromisoformat(d) for d in caso.get("dias_alerta") or []}
+    if hoy not in dias:
+        return 0
+    n, d = 0, hoy
+    while d in dias or (not es_habil(d) and n):
+        if d in dias:
+            n += 1
+        d -= timedelta(days=1)
+        if (hoy - d).days > 40:
+            break
+    return n
+
+
+def _norm(t: str) -> str:
+    from .priority import normalizar
+    return " ".join(normalizar(t or "").split())
+
+
+def rellamadas(nuevo: dict, previos: list, dias: int = 3, ahora: datetime | None = None) -> list:
+    """Casos anteriores (Recordatorio) del mismo N° de caso o del mismo cliente en los ultimos `dias`."""
+    ahora = ahora or datetime.now()
+    limite = (ahora - timedelta(days=dias)).isoformat()
+    num, cli = _norm(nuevo.get("numero")), _norm(nuevo.get("cliente"))
+    out = []
+    for r in previos:
+        c = getattr(r, "caso", None) or {}
+        if not c or c.get("creado", "") < limite:
+            continue
+        if (num and _norm(c.get("numero")) == num) or (cli and len(cli) >= 4 and _norm(c.get("cliente")) == cli):
+            out.append(r)
+    return out

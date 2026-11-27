@@ -198,6 +198,7 @@ class Nucleo(QObject):
     correos_cambio = Signal()
     resumen_listo = Signal(object)         # dict de summary.resumir
     asignados = Signal(list)               # recordatorios que me reasignaron
+    perfil_revocado = Signal(str)          # mi perfil de lider ya no esta autorizado (lista en red)
     caso_alerta = Signal(object, str)      # (recordatorio con caso, "nuevo" | "por_vencer" | "vencido")
     aprobacion_resuelta = Signal(list)     # mis tareas a las que el supervisor dio (o no) el visto bueno
     escalados = Signal(list)               # tareas que asigne/delegue, vencidas y sin cerrar tras avisar
@@ -589,13 +590,23 @@ class Nucleo(QObject):
                 self._tipos_caso_red = tipos
             self._en_fondo(t)
 
+    def _es_lider_valido(self, u: dict, perfil: str) -> bool:
+        from . import autorizados as AU
+        return u.get("perfil") == perfil and AU.autorizado(getattr(self, "_autorizados", None), u.get("usuario", ""), perfil)
+
     def lideres(self) -> list[dict]:
         lista = self.usuarios_red or getattr(self, "directorio", [])
-        return [u for u in lista if u.get("perfil") == "supervisor" and u.get("usuario") != self.cfg.usuario]
+        return [u for u in lista if self._es_lider_valido(u, "supervisor") and u.get("usuario") != self.cfg.usuario]
 
     def ejecutivos(self) -> list[str]:
         lista = self.usuarios_red or getattr(self, "directorio", [])
-        return [u["usuario"] for u in lista if u.get("perfil") == "ejecutivo" and u.get("usuario") != self.cfg.usuario]
+        return [u["usuario"] for u in lista if self._es_lider_valido(u, "ejecutivo") and u.get("usuario") != self.cfg.usuario]
+
+    def soy_lider(self) -> bool:
+        """Supervisor o ejecutivo autorizado (los unicos que ven todos los casos y exportan la bitacora)."""
+        from . import autorizados as AU
+        return self.cfg.perfil in ("supervisor", "ejecutivo") and \
+            AU.autorizado(getattr(self, "_autorizados", None), self.cfg.usuario, self.cfg.perfil)
 
     def crear_caso(self, tipo: dict, titulo: str, texto: str, numero: str = "", cliente: str = "",
                    lider: dict | None = None, correo: Optional[Correo] = None) -> Recordatorio:
@@ -609,8 +620,12 @@ class Nucleo(QObject):
                 "lider": (lider or {}).get("usuario", self.cfg.usuario),
                 "lider_nombre": (lider or {}).get("nombre", self.cfg.nombre_visible),
                 "tomado": None, "cerrado": None, "informado": False, "nota_cierre": "", "escalado_ejecutivo": None}
-        prio = "critica" if (vence - ahora) <= timedelta(hours=2) else "alta"
-        etiqueta = f"[{tipo['nombre']}] {titulo.strip()}"
+        from .casos import rellamadas
+        previos = rellamadas(caso, self.casos(incluir_cerrados=True) + list(getattr(self, "casos_equipo", [])))
+        if previos:
+            caso["rellamada_de"] = sorted({p.id for p in previos})[:5]
+        prio = "critica" if (vence - ahora) <= timedelta(hours=2) or previos else "alta"
+        etiqueta = ("🔁 " if previos else "") + f"[{tipo['nombre']}] {titulo.strip()}"
         detalle = texto.strip()
         kw = {"correo_id": correo.id} if correo else {}
         if lider and lider.get("usuario") != self.cfg.usuario:
@@ -630,6 +645,15 @@ class Nucleo(QObject):
                              en_curso=True, en_curso_desde=ahora.isoformat(timespec="minutes"), **kw)
         if correo:
             self.atender_correo(correo, True)
+        if previos:                                       # rellamada: avisar al lider y al ejecutivo
+            para = [u for u in {caso["lider"]} | set(self.ejecutivos()) if u and u != self.cfg.usuario]
+            if para and self.cfg.carpeta_red:
+                self.enviar_aviso(f"🔁 Rellamada: {caso['cliente'] or 'el cliente'}"
+                                  + (f" (N° {caso['numero']})" if caso["numero"] else "")
+                                  + f" vuelve con «{titulo.strip()[:70]}». Ya tuvo {len(previos)} caso(s) en los "
+                                    "últimos 3 días.", para, urgente=True, dias=2,
+                                  extra={"tipo": "caso_reincidente", "titulo": etiqueta, "caso_tipo": tipo["nombre"],
+                                         "lider": caso["lider_nombre"], "motivo": "rellamada"})
         return mio
 
     def casos(self, incluir_cerrados: bool = False) -> list[Recordatorio]:
@@ -676,12 +700,14 @@ class Nucleo(QObject):
             if e == "vencido":
                 if not previo or previo[0] != "vencido" or ahora - previo[1] >= timedelta(minutes=20):
                     ultimos[r.id] = ("vencido", ahora)
+                    self._anotar_alerta(r, "vencido", ahora)
                     self.caso_alerta.emit(r, "vencido")
                 if not c.get("escalado_ejecutivo"):
                     self._escalar_caso(r)
             elif e == "rojo":
                 if not previo or previo[0] != "rojo" or ahora - previo[1] >= timedelta(minutes=10):
                     ultimos[r.id] = ("rojo", ahora)
+                    self._anotar_alerta(r, "por_vencer", ahora)
                     self.caso_alerta.emit(r, "por_vencer")
             elif not c.get("tomado") and r.creado_por != self.cfg.usuario and not previo:
                 ultimos[r.id] = ("nuevo", ahora)
@@ -692,6 +718,29 @@ class Nucleo(QObject):
         por = dict(self.agendas_equipo or {})
         por[self.cfg.usuario] = self.agenda.mis_recordatorios()
         return resumen(por, desde=desde)
+
+    def _anotar_alerta(self, rec: Recordatorio, nivel: str, ahora: datetime) -> None:
+        """Guarda la alerta en el caso; si lleva 2+ dias habiles seguidos con alertas, avisa (una vez al dia)
+        al lider y al ejecutivo: el caso es reincidente."""
+        from .casos import dias_seguidos, registrar_alerta
+        rec.caso = registrar_alerta(rec.caso, nivel, ahora)
+        seguidos = dias_seguidos(rec.caso, ahora.date())
+        hoy = ahora.date().isoformat()
+        aviso = seguidos >= 2 and rec.caso.get("reincidente_avisado") != hoy
+        if aviso:
+            rec.caso = dict(rec.caso, reincidente_avisado=hoy, dias_seguidos=seguidos)
+        rec.tocar("", self.cfg.usuario)
+        self.agenda.guardar_local(rec)
+        self._publicar(rec)
+        if aviso:
+            self.caso_alerta.emit(rec, "reincidente")
+            para = [u for u in set(self.ejecutivos()) | {rec.caso.get("lider", "")} if u and u != self.cfg.usuario]
+            if para and self.cfg.carpeta_red:
+                c = rec.caso
+                self.enviar_aviso(f"🔁 Caso reincidente: «{rec.titulo[:80]}» lleva {seguidos} días seguidos con "
+                                  f"alertas de plazo · líder: {c.get('lider_nombre', '')}", para, urgente=True, dias=2,
+                                  extra={"tipo": "caso_reincidente", "titulo": rec.titulo, "caso_tipo": c.get("tipo", ""),
+                                         "lider": c.get("lider_nombre", ""), "motivo": f"{seguidos} días seguidos"})
 
     def posponer_alerta_caso(self, rec: Recordatorio, minutos: int = 10) -> None:
         d = self.__dict__.setdefault("_alertas_caso", {})
@@ -758,7 +807,8 @@ class Nucleo(QObject):
     # ------------------------------------------------------------------ aprobaciones (visto bueno)
     def supervisores(self) -> list[dict]:
         lista = self.usuarios_red or getattr(self, "directorio", [])
-        return [u for u in lista if u.get("perfil") in ("supervisor", "ejecutivo") and u.get("usuario") != self.cfg.usuario]
+        return [u for u in lista if u.get("usuario") != self.cfg.usuario
+                and (self._es_lider_valido(u, "supervisor") or self._es_lider_valido(u, "ejecutivo"))]
 
     def pedir_aprobacion(self, rec: Recordatorio, usuario: str, nombre: str, nota: str = "") -> None:
         """La tarea queda bloqueada «esperando visto bueno» hasta que el supervisor la apruebe u observe."""
@@ -1159,6 +1209,13 @@ class Nucleo(QObject):
         self.red_ok = self.agenda.red.disponible
         if llegados:
             self.asignados.emit(llegados)
+        try:                                              # lideres autorizados
+            from . import autorizados as AU
+            self._autorizados = AU.leer(self.agenda.red.raiz)
+            if not AU.autorizado(self._autorizados, self.cfg.usuario, self.cfg.perfil):
+                self.perfil_revocado.emit(self.cfg.perfil)
+        except (OSError, TypeError, AttributeError):
+            pass
         try:                                              # tipos de caso definidos para el equipo
             from .storage import _leer_json
             t = _leer_json(self.agenda.red.raiz / "tipos_caso.json", None)
@@ -1300,6 +1357,20 @@ class Nucleo(QObject):
                 self.reconocimientos_semana = RC.de_la_semana(RC.leer(red.raiz, 8))
             except OSError:
                 pass
+            if self.soy_lider():                   # todos los lideres ven todos los casos
+                try:
+                    casos = []
+                    for u in usuarios:
+                        recs = agendas.get(u["usuario"]) if u["usuario"] in agendas else red.agenda(u["usuario"])
+                        casos += [r for r in recs if r.caso and not r.caso.get("seguimiento") and r.estado != "reasignado"]
+                    vistos, unicos = set(), []
+                    for r in casos:
+                        if r.id not in vistos:
+                            vistos.add(r.id)
+                            unicos.append(r)
+                    self.casos_equipo = unicos
+                except OSError:
+                    pass
             self.equipo_actualizado = datetime.now()
         finally:
             self._equipo_en_curso = False

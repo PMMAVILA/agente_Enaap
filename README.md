@@ -259,6 +259,29 @@ Para que ningún caso pierda seguimiento ni se quede en un correo sin leer:
    falta, si el líder ya lo tomó, y cuando lo cierran se le cierra solo con la nota de cierre.
 6. **Cerrar** pide marcar «Se informó al cliente» y una nota de cómo se resolvió.
 
+7. **Todos los líderes ven todos los casos**: Tablero → Más → «📋 Casos del equipo» (o Hoy → Vistas,
+   o Ctrl+K). Filtros por estado (abiertos, vencidos, cerrados), tipo, fechas y búsqueda por cliente,
+   N°, agente o líder; doble clic abre el detalle con su bitácora.
+8. **Bitácora exportable en PDF y Excel** (solo líderes autorizados): el reporte respeta los
+   filtros. El Excel trae la hoja «Casos» (tipo, N°, cliente, agente, líder, creado, vence, tomado,
+   cerrado, a tiempo, informó al cliente, alertas, días con alerta, escalado, rellamada, nota de
+   cierre), la hoja «Bitácora» (cada comentario, alerta y escalamiento en orden) y un «Resumen» por tipo.
+9. **Reincidencia y rellamada**: si un caso recibe alertas de plazo **2 o más días hábiles
+   seguidos**, se marca como reincidente y salta un pop-up «🔁 Caso reincidente» al líder y al
+   ejecutivo (una vez al día). Si el mismo N° de caso o el mismo cliente vuelve con un caso nuevo
+   en los últimos 3 días, el caso se marca «🔁» y también se alerta al líder y al ejecutivo.
+
+### Líderes autorizados
+
+El ejecutivo define en Ctrl+K o Tablero → Más → **Líderes autorizados** quiénes pueden usar el
+perfil Supervisor o Ejecutivo (se guarda en `lideres_autorizados.json` en la carpeta de red). Si
+alguien que no está en la lista se pone uno de esos perfiles, Enaap **rechaza la conexión** con ese
+perfil, muestra el aviso y **se reinicia con su perfil establecido**; lo mismo si lo quitan de la
+lista mientras está conectado. En Configuración los perfiles no autorizados aparecen deshabilitados.
+Mientras la lista no exista rige lo anterior (roles.json); la crea el primer ejecutivo. Nota: la
+lista vive en la carpeta compartida, así que conviene que en Windows solo los ejecutivos tengan
+permiso de escritura sobre ese archivo.
+
 En el Tablero se ven los casos abiertos, por vencer, vencidos y sin tomar (también por persona:
 📋3 ⛔1), y el PDF de indicadores trae la tabla por tipo con el **% dentro del plazo**.
 

@@ -440,6 +440,9 @@ class Panel(QWidget):
         m_vistas.addAction(icono_svg("hoy"), "Matriz urgente / importante", self._matriz)
         m_vistas.addAction(icono_svg("avance"), "Objetivos de la semana", self._objetivos)
         m_vistas.addAction(icono_svg("resumen"), "Expedientes y documentos", lambda: self._expedientes())
+        if self.n.cfg.perfil in ("supervisor", "ejecutivo"):
+            m_vistas.addSeparator()
+            m_vistas.addAction(icono_svg("tablero"), "📋 Casos del equipo", self._casos_equipo)
         b_kan.setMenu(m_vistas)
         v.addWidget(_fila(self.seg_hoy, "stretch", b_kan, b_hist, b_plan))
         if self.n.cfg.puede("correo"):
@@ -588,6 +591,13 @@ class Panel(QWidget):
             self.aviso.mostrar(f"Caso registrado · vence {c['vence'][11:16]}" +
                                (f" · derivado a {c.get('lider_nombre', '')}" if c.get("seguimiento") else ""))
             self.refrescar_hoy()
+
+    def _casos_equipo(self):
+        if not self.n.soy_lider():
+            QMessageBox.information(self, "Casos", "Solo los líderes autorizados ven todos los casos del equipo.")
+            return
+        from .casos import DialogoCasosEquipo
+        DialogoCasosEquipo(self.n, self).exec()
 
     def _cerrar_caso(self, r):
         from .casos import cerrar

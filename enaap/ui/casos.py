@@ -147,7 +147,9 @@ class PopupCaso(QFrame):
     COLORES = {"nuevo": ("#3E7CB1", "#E6EEF7", "📋 Nuevo caso derivado"),
                "por_vencer": ("#C6821E", "#FBF0DA", "⏰ Caso por vencer"),
                "vencido": ("#C0433C", "#FBE7E5", "⛔ Caso vencido"),
-               "ejecutivo": ("#C0433C", "#FBE7E5", "⛔ Caso vencido en tu equipo")}
+               "ejecutivo": ("#C0433C", "#FBE7E5", "⛔ Caso vencido en tu equipo"),
+               "reincidente": ("#7A1F1A", "#F6D9D6", "🔁 Caso reincidente"),
+               "reincidente_aviso": ("#7A1F1A", "#F6D9D6", "🔁 Reincidencia en tu equipo")}
 
     def __init__(self, nivel: str, titulo: str, lineas: list[str], dato, tomado: bool = True):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -164,13 +166,13 @@ class PopupCaso(QFrame):
             v.addWidget(QLabel(html.escape(x), wordWrap=True))
         fila = QHBoxLayout()
         botones = []
-        if nivel != "ejecutivo":
+        if nivel not in ("ejecutivo", "reincidente_aviso"):
             if not tomado:
                 botones.append(("tomar", "✋ Lo tomo", False))
             botones += [("abrir", "Ver", True), ("cerrar", "Cerrar caso", True)]
         else:
             botones.append(("abrir", "Ver tablero", True))
-        botones.append(("luego", "En 10 min" if nivel != "ejecutivo" else "Entendido", True))
+        botones.append(("luego", "En 10 min" if nivel not in ("ejecutivo", "reincidente_aviso") else "Entendido", True))
         for clave, texto, sec in botones:
             b = QPushButton(texto)
             b.setProperty("secundario", sec)
@@ -263,3 +265,162 @@ class DialogoTiposCaso(QDialog):
             return
         self.n.guardar_tipos_caso(tipos, self.k_equipo.isChecked())
         self.accept()
+
+
+class DialogoCasosEquipo(QDialog):
+    """Todos los casos del equipo (solo lideres autorizados), con filtros y exportacion PDF / Excel."""
+
+    def __init__(self, nucleo, parent=None):
+        super().__init__(parent)
+        from PySide6.QtCore import QDate
+        from PySide6.QtWidgets import QDateEdit
+        self.n = nucleo
+        self.setWindowTitle("Casos del equipo")
+        self.setStyleSheet(QSS)
+        self.resize(1180, 680)
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel("<b style='font-size:17px'>Casos del equipo</b> <span style='color:#4A7560'>· todos los "
+                           "líderes ven todos los casos · doble clic: detalle y bitácora</span>"))
+        fila = QHBoxLayout()
+        self.c_estado = QComboBox()
+        for k, t in (("abiertos", "Abiertos"), ("vencidos", "Vencidos (o cerrados fuera de plazo)"),
+                     ("cerrados", "Cerrados"), ("", "Todos")):
+            self.c_estado.addItem(t, k)
+        self.c_tipo = QComboBox()
+        self.c_tipo.addItem("Todos los tipos", "")
+        for t in nucleo.tipos_caso():
+            self.c_tipo.addItem(t["nombre"], t["nombre"])
+        hoy = QDate.currentDate()
+        self.e_desde = QDateEdit(hoy.addDays(-30), calendarPopup=True)
+        self.e_hasta = QDateEdit(hoy, calendarPopup=True)
+        for e in (self.e_desde, self.e_hasta):
+            e.setDisplayFormat("dd/MM/yyyy")
+        self.e_buscar = QLineEdit(placeholderText="Buscar cliente, N°, título, agente o líder…")
+        for w in (self.c_estado, self.c_tipo):
+            w.currentIndexChanged.connect(lambda *_: self.refrescar())
+        for e in (self.e_desde, self.e_hasta):
+            e.dateChanged.connect(lambda *_: self.refrescar())
+        self.e_buscar.textChanged.connect(lambda *_: self.refrescar())
+        fila.addWidget(self.c_estado)
+        fila.addWidget(self.c_tipo)
+        fila.addWidget(QLabel("del"))
+        fila.addWidget(self.e_desde)
+        fila.addWidget(QLabel("al"))
+        fila.addWidget(self.e_hasta)
+        fila.addWidget(self.e_buscar, 1)
+        v.addLayout(fila)
+        self.l_res = QLabel()
+        v.addWidget(self.l_res)
+        self.t = QTableWidget(0, 9)
+        self.t.setHorizontalHeaderLabels(["", "Tipo", "N°", "Cliente", "Título", "Agente", "Líder", "Plazo", "Estado"])
+        self.t.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
+        for c, w in ((0, 34), (1, 150), (2, 80), (3, 140), (5, 120), (6, 120), (7, 150), (8, 130)):
+            self.t.setColumnWidth(c, w)
+        self.t.verticalHeader().hide()
+        self.t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.t.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.t.cellDoubleClicked.connect(self._detalle)
+        v.addWidget(self.t, 1)
+        abajo = QHBoxLayout()
+        abajo.addWidget(QLabel("El reporte respeta los filtros. El Excel trae además la bitácora completa "
+                               "(comentarios, alertas y escalamientos).", objectName="sub"))
+        abajo.addStretch(1)
+        self.b_pdf, self.b_xls = QPushButton("Exportar PDF"), QPushButton("Exportar Excel")
+        for b in (self.b_pdf, self.b_xls):
+            b.setProperty("secundario", True)
+            b.setVisible(nucleo.soy_lider())
+            abajo.addWidget(b)
+        self.b_pdf.clicked.connect(lambda: self._exportar("pdf"))
+        self.b_xls.clicked.connect(lambda: self._exportar("xlsx"))
+        b = QPushButton("Cerrar")
+        b.clicked.connect(self.accept)
+        abajo.addWidget(b)
+        v.addLayout(abajo)
+        self.refrescar()
+
+    def todos(self) -> list:
+        por_id = {r.id: r for r in getattr(self.n, "casos_equipo", [])}
+        for r in self.n.casos(incluir_cerrados=True):          # mi copia local es la mas reciente
+            if not r.caso.get("seguimiento"):
+                por_id[r.id] = r
+        return list(por_id.values())
+
+    def filtrados(self) -> list:
+        from datetime import datetime as _dt, time as _t
+        from ..bitacora_casos import filtrar
+        from ..priority import normalizar
+        desde = _dt.combine(self.e_desde.date().toPython(), _t.min)
+        hasta = _dt.combine(self.e_hasta.date().toPython(), _t.max)
+        recs = filtrar(self.todos(), desde, hasta, self.c_tipo.currentData(), self.c_estado.currentData())
+        q = normalizar(self.e_buscar.text().strip())
+        if q:
+            recs = [r for r in recs if all(p in normalizar(" ".join(str(r.caso.get(k, "")) for k in
+                                                                     ("cliente", "numero", "creado_por_nombre", "lider_nombre"))
+                                                            + " " + r.titulo) for p in q.split())]
+        return recs
+
+    def refrescar(self):
+        from PySide6.QtGui import QColor
+        recs = self.filtrados()
+        res = CA.resumen({"x": recs})
+        pct = f"{res['pct_a_tiempo']}%" if res["pct_a_tiempo"] is not None else "—"
+        self.l_res.setText(f"<b>{len(recs)}</b> caso(s) · {res['abiertos']} abiertos · <b style='color:#C0433C'>"
+                           f"{res['vencidos']} vencidos</b> · {res['sin_tomar']} sin tomar · {res['cerrados']} cerrados "
+                           f"· <b>{pct}</b> dentro del plazo")
+        self._recs = recs
+        self.t.setRowCount(len(recs))
+        for i, r in enumerate(recs):
+            c = r.caso
+            e, resta = CA.estado(c)
+            if e == "cerrado":
+                plazo = "a tiempo" if c.get("a_tiempo") else "fuera de plazo"
+                est = "cerrado" + (" · informó" if c.get("informado") else "")
+            else:
+                plazo = CA.texto_restante(resta)
+                est = "tomado" if c.get("tomado") else "⚠ sin tomar"
+            if c.get("rellamada_de"):
+                est = "🔁 " + est
+            if c.get("dias_seguidos", 0) >= 2:
+                est += f" · {c['dias_seguidos']} días"
+            vals = [CA.EMOJI.get(e, ""), c.get("tipo", ""), c.get("numero", ""), c.get("cliente", ""), r.titulo,
+                    c.get("creado_por_nombre", ""), c.get("lider_nombre", ""), plazo, est]
+            for j, val in enumerate(vals):
+                it = QTableWidgetItem(val)
+                if j == 7 and (e == "vencido" or (e == "cerrado" and not c.get("a_tiempo"))):
+                    it.setForeground(QColor("#C0433C"))
+                self.t.setItem(i, j, it)
+
+    def _detalle(self, fila: int, _col: int = 0):
+        if 0 <= fila < len(self._recs):
+            from .detalle import DialogoDetalle
+            r = self._recs[fila]
+            DialogoDetalle(self.n, r, "", self, ajena=r.asignado_a != self.n.cfg.usuario).exec()
+
+    def _exportar(self, fmt: str):
+        if not self.n.soy_lider():
+            QMessageBox.warning(self, "Casos", "Solo los líderes autorizados pueden exportar la bitácora de casos.")
+            return
+        from pathlib import Path
+        from PySide6.QtWidgets import QFileDialog
+        from .. import bitacora_casos as BC
+        recs = self.filtrados()
+        if not recs:
+            QMessageBox.information(self, "Casos", "No hay casos con esos filtros.")
+            return
+        d, h = self.e_desde.date().toPython(), self.e_hasta.date().toPython()
+        titulo = f"Bitácora de casos · {d:%d/%m/%Y} al {h:%d/%m/%Y} · {self.c_estado.currentText().lower()}"
+        docs = Path.home() / "Documents"
+        nombre = f"Enaap_casos_{d:%Y%m%d}_{h:%Y%m%d}.{fmt}"
+        filtro = "PDF (*.pdf)" if fmt == "pdf" else "Libro de Excel (*.xlsx)"
+        ruta, _ = QFileDialog.getSaveFileName(self, "Exportar casos", str((docs if docs.is_dir() else Path.home()) / nombre),
+                                              filtro)
+        if not ruta:
+            return
+        try:
+            final = (BC.exportar_pdf if fmt == "pdf" else BC.exportar_excel)(recs, ruta, titulo)
+        except PermissionError:
+            QMessageBox.warning(self, "Casos", "No pude guardar: ¿el archivo está abierto?")
+            return
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl.fromLocalFile(final))

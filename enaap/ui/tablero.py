@@ -167,6 +167,8 @@ class TableroEquipo(QWidget):
         self.b_aprob.clicked.connect(self._aprobaciones)
         self.b_aprob.hide()
         menu.addAction(icono_svg("check"), "Por aprobar (visto bueno)…", self._aprobaciones)
+        menu.addAction(icono_svg("tablero"), "📋 Casos del equipo (y exportar bitácora)…", self._casos_equipo)
+        menu.addAction(icono_svg("ajustes"), "Líderes autorizados…", self._autorizados)
         self.l_aprob_box.addWidget(self.b_aprob)
         for w in (b_agenda, b_tarea, b_aviso, b_mas, b_bal):
             fila.addWidget(w)
@@ -315,6 +317,17 @@ class TableroEquipo(QWidget):
         from .reconocer import pedir_reconocimiento
         if pedir_reconocimiento(self.n, f.usuario, f.nombre, "", self):
             self.l_est.setText(f"👏 Reconocimiento enviado a {f.nombre}")
+
+    def _casos_equipo(self):
+        if not self.n.soy_lider():
+            QMessageBox.information(self, "Casos", "Solo los líderes autorizados ven todos los casos del equipo.")
+            return
+        from .casos import DialogoCasosEquipo
+        DialogoCasosEquipo(self.n, self).exec()
+
+    def _autorizados(self):
+        from .autorizados import DialogoAutorizados
+        DialogoAutorizados(self.n, self).exec()
 
     def _aprobaciones(self):
         from .aprobaciones import DialogoAprobaciones

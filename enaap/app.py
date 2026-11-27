@@ -138,13 +138,32 @@ class App:
     def _aplicar_roles_fijados(self):
         if not self.cfg.carpeta_red:
             return
+        from . import autorizados as AU
         try:
-            fijo = CarpetaCompartida(self.cfg.carpeta_red).roles_fijados().get(self.cfg.usuario)
+            red = CarpetaCompartida(self.cfg.carpeta_red)
+            fijo = red.roles_fijados().get(self.cfg.usuario)
+            lista = AU.leer(red.raiz) if red.raiz and red.disponible else None
         except OSError:
-            fijo = None
+            fijo, lista = None, None
         if fijo in PERFILES and fijo != self.cfg.perfil:
             self.cfg.perfil = fijo
             self.cfg.guardar()
+        establecido = self.cfg.perfil_establecido or fijo or "agente"
+        valido = AU.perfil_valido(lista, self.cfg.usuario, self.cfg.perfil, establecido)
+        if valido != self.cfg.perfil:                     # intento de perfil de lider sin autorizacion
+            intentado = self.cfg.perfil
+            self.cfg.perfil = valido
+            self.cfg.guardar()
+            QMessageBox.warning(None, "Agente Enaap",
+                                f"No estás en la lista de líderes autorizados para el perfil "
+                                f"«{NOMBRE_PERFIL.get(intentado, intentado)}».\n\nEnaap rechazó la conexión con ese "
+                                f"perfil y volvió a tu perfil establecido: «{NOMBRE_PERFIL.get(valido, valido)}».\n\n"
+                                "Si debes ser líder, pide al ejecutivo que te agregue en «Líderes autorizados».")
+        if self.cfg.perfil_establecido != self.cfg.perfil:
+            self.cfg.perfil_establecido = self.cfg.perfil
+            self.cfg.guardar()
+        if hasattr(self, "n"):
+            self.n._autorizados = lista
 
     def _bandeja(self):
         self.tray = QSystemTrayIcon(self.icono)
@@ -189,6 +208,7 @@ class App:
         n.escalados.connect(self._escalados)
         n.aprobacion_resuelta.connect(self._aprobacion_resuelta)
         n.caso_alerta.connect(self._caso_alerta)
+        n.perfil_revocado.connect(self._perfil_revocado)
         n.reconocido.connect(self._reconocido)
         n.espera_clave.connect(self._espera_clave)
         n.sugerir_google.connect(self._sugerir_google)
@@ -340,6 +360,17 @@ class App:
         self.tray.showMessage("Agente Enaap", titulo[:120], QSystemTrayIcon.Warning if nivel != "nuevo"
                               else QSystemTrayIcon.Information, 6000)
 
+    def _perfil_revocado(self, perfil):
+        if getattr(self, "_revocando", False):
+            return
+        self._revocando = True
+        antes = self.cfg.perfil
+        self._aplicar_roles_fijados()
+        if self.cfg.perfil != antes:
+            QTimer.singleShot(300, self.reiniciar)
+        else:
+            self._revocando = False
+
     def _caso_alerta(self, rec, nivel):
         from . import casos as CA
         c = rec.caso
@@ -353,6 +384,9 @@ class App:
         if c.get("creado_por") and c.get("creado_por") != self.cfg.usuario:
             lineas.append(f"Derivado por {c.get('creado_por_nombre', '')}")
         lineas.append(f"{CA.texto_restante(resta)}" + (f" (a las {vence:%H:%M})" if vence else ""))
+        if nivel == "reincidente":
+            lineas.insert(0, f"Lleva {c.get('dias_seguidos', 2)} días seguidos con alertas de plazo. "
+                             "Avisé también al ejecutivo.")
         if not c.get("tomado"):
             lineas.append("Aún no lo tomaste.")
         self._popup(nivel, rec.titulo, lineas, rec, tomado=bool(c.get("tomado")))
@@ -380,6 +414,11 @@ class App:
             self.n.posponer_alerta_caso(rec, 10)
 
     def _aviso_recibido(self, a):
+        if a.get("tipo") == "caso_reincidente":
+            lineas = [f"Tipo: {a.get('caso_tipo', '')}", f"Líder: {a.get('lider', '')}" if a.get("lider") else "",
+                      a.get("texto", "")]
+            self._popup("reincidente_aviso", a.get("titulo") or "Caso reincidente", [x for x in lineas if x], a)
+            return
         if a.get("tipo") == "caso_vencido":
             lineas = [f"Tipo: {a.get('caso_tipo', '')}", f"Líder: {a.get('lider', '')}" if a.get("lider") else "",
                       a.get("texto", "")]
@@ -945,6 +984,10 @@ class App:
         self._decir_original(f"<b>📰 Resumen de la semana:</b> tienes {len(semana)} comunicado(s) y correo(s) en "
                              "copia. ¿Los repasamos en 2 minutos?", 0, [("opc_ver", "Ver resumen"), ("cerrar", "Luego")])
 
+    def abrir_autorizados(self):
+        from .ui.autorizados import DialogoAutorizados
+        DialogoAutorizados(self.n, self._padre()).exec()
+
     def _padre(self):
         return self.panel if self.panel.isVisible() else None
 
@@ -1246,7 +1289,11 @@ class App:
         self.barra = None                       # se rehace con las opciones del nuevo perfil
         self._aplicar_tema()
         self._cargar_modulos_disfraz()
+        antes = cfg.perfil
         self._aplicar_roles_fijados()
+        if self.cfg.perfil != antes:                     # cambio rechazado: se reinicia con el perfil establecido
+            QTimer.singleShot(300, self.reiniciar)
+            return
         self.overlay.cambiar_tam(cfg.tam_avatar)
         self.n.t_correo.stop()
         if cfg.puede("correo"):

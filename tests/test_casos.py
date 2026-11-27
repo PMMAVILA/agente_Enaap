@@ -140,3 +140,101 @@ def test_resumen_y_propio(tmp_path, monkeypatch):
     r = CA.resumen({"luis": [vencido, cerrado, seg], "agente": [yo]}, datetime(2026, 11, 27, 12, 0))
     assert r["abiertos"] == 2 and r["vencidos"] == 1 and r["sin_tomar"] == 1 and r["pct_a_tiempo"] == 100
     assert r["por_persona"]["luis"]["vencidos"] == 1 and r["por_tipo"]["NC"]["cerrados"] == 1
+
+
+def test_lideres_autorizados(tmp_path):
+    from enaap import autorizados as AU
+    assert AU.autorizado(None, "x", "supervisor")                      # sin lista: rige lo anterior
+    AU.guardar(tmp_path, {"eva": {"perfil": "ejecutivo"}, "LUIS": {"perfil": "supervisor"}, "ana": {"perfil": "agente"}},
+               "eva")
+    lista = AU.leer(tmp_path)
+    assert set(lista) == {"eva", "luis"}
+    assert AU.autorizado(lista, "luis", "supervisor") and not AU.autorizado(lista, "luis", "ejecutivo")
+    assert AU.autorizado(lista, "eva", "supervisor")                    # un ejecutivo puede actuar de supervisor
+    assert not AU.autorizado(lista, "ana", "supervisor") and AU.autorizado(lista, "ana", "agente")
+    assert AU.perfil_valido(lista, "ana", "supervisor", "agente") == "agente"
+    assert AU.perfil_valido(lista, "luis", "ejecutivo", "supervisor") == "supervisor"
+    assert AU.puede_editar(lista, "eva", "ejecutivo") and not AU.puede_editar(lista, "luis", "supervisor")
+    assert AU.puede_editar(None, "nuevo", "ejecutivo") and not AU.puede_editar(None, "nuevo", "agente")
+
+
+def test_solo_lideres_autorizados_cuentan(tmp_path, monkeypatch):
+    red = tmp_path / "red"
+    red.mkdir()
+    n = _nucleo(tmp_path, monkeypatch, red, "supervisor", "lider", "Luis Líder")
+    assert n.soy_lider() and [u["usuario"] for u in n.lideres()] == []      # el unico supervisor soy yo
+    n._autorizados = {"jefe": {"perfil": "ejecutivo"}}
+    assert not n.soy_lider() and n.ejecutivos() == ["jefe"]
+    n.usuarios_red.append({"usuario": "falso", "nombre": "Se cree jefe", "perfil": "ejecutivo"})
+    assert n.ejecutivos() == ["jefe"]
+
+
+def test_rellamada_y_reincidencia(tmp_path, monkeypatch):
+    from datetime import date
+    red = tmp_path / "red"
+    red.mkdir()
+    n = _nucleo(tmp_path, monkeypatch, red, "agente", "agente", "Ana")
+    avisos = []
+    monkeypatch.setattr(n, "enviar_aviso", lambda t, p, urgente=False, dias=1, extra=None: avisos.append((t, p, extra)))
+    lider = {"usuario": "lider", "nombre": "Luis Líder"}
+    n.crear_caso(T["NC"], "Cobro doble", "", "777", "Pérez", lider)
+    assert not avisos
+    otro = n.crear_caso(T["OCC"], "Otra vez el cobro", "", "", "pérez", lider)
+    assert otro.caso.get("rellamada_de") and otro.titulo.startswith("🔁")
+    rell = [x for x in avisos if x[2] and x[2].get("motivo") == "rellamada"]
+    assert rell and set(rell[0][1]) == {"lider", "jefe"}
+    # reincidencia: alertas en dos dias habiles seguidos
+    c = CA.registrar_alerta({}, "por_vencer", datetime(2026, 11, 26, 10))
+    c = CA.registrar_alerta(c, "vencido", datetime(2026, 11, 27, 9))
+    assert CA.dias_seguidos(c, date(2026, 11, 27)) == 2
+    c2 = CA.registrar_alerta({}, "vencido", datetime(2026, 11, 27, 9))
+    c2 = CA.registrar_alerta(c2, "vencido", datetime(2026, 11, 30, 9))       # viernes y lunes: seguidos (hábiles)
+    assert CA.dias_seguidos(c2, date(2026, 11, 30)) == 2
+    lid = _nucleo(tmp_path, monkeypatch, red, "supervisor", "lider", "Luis Líder")
+    av2 = []
+    monkeypatch.setattr(lid, "enviar_aviso", lambda t, p, urgente=False, dias=1, extra=None: av2.append((t, p, extra)))
+    rec = lid.crear("[NC] x", ["local"], caso={"tipo": "NC", "creado": "2026-11-26T08:00:00", "vence": "2026-11-26T10:00",
+                                               "lider": "lider", "lider_nombre": "Luis", "tomado": "2026-11-26T08:10"})
+    alertas = []
+    lid.caso_alerta.connect(lambda r, nivel: alertas.append(nivel))
+    lid._revisar_casos(datetime(2026, 11, 26, 11, 0))
+    lid._revisar_casos(datetime(2026, 11, 27, 9, 0))
+    lid._revisar_casos(datetime(2026, 11, 27, 9, 30))
+    assert "reincidente" in alertas and alertas.count("reincidente") == 1
+    re_av = [x for x in av2 if x[2] and x[2].get("tipo") == "caso_reincidente"]
+    assert len(re_av) == 1 and "jefe" in re_av[0][1]
+    rec = lid.casos()[0]
+    assert len(rec.caso["alertas"]) >= 3 and rec.caso["dias_seguidos"] == 2
+
+
+def test_exportar_bitacora(tmp_path):
+    from openpyxl import load_workbook
+    from enaap import bitacora_casos as BC
+    r1 = Recordatorio(titulo="[NC] Cobro", caso={"tipo": "NC", "numero": "1", "cliente": "Pérez", "creado": "2026-11-27T08:00:00",
+                                               "vence": "2026-11-27T10:00", "creado_por_nombre": "Ana", "lider": "l",
+                                               "lider_nombre": "Luis", "creado_por": "a",
+                                               "alertas": [{"fecha": "2026-11-27T09:30", "nivel": "por_vencer"}],
+                                               "dias_alerta": ["2026-11-27"]},
+                      bitacora=[{"fecha": "2026-11-27T08:10:00", "por_nombre": "Luis", "texto": "Tomó el caso"}])
+    r2 = Recordatorio(titulo="[OCC] x", estado="hecho", caso={"tipo": "OCC", "creado": "2026-11-26T08:00:00",
+                                                             "vence": "2026-11-28T08:00", "cerrado": "2026-11-27T08:00:00",
+                                                             "a_tiempo": True, "informado": True, "nota_cierre": "ok"})
+    assert [r.titulo for r in BC.filtrar([r1, r2], estado="cerrados")] == ["[OCC] x"]
+    ruta = BC.exportar_excel([r1, r2], str(tmp_path / "c.xlsx"), "Bitácora")
+    wb = load_workbook(ruta)
+    assert wb.sheetnames == ["Casos", "Bitácora", "Resumen"]
+    assert wb["Casos"].cell(row=5, column=4).value in ("[NC] Cobro", "[OCC] x")
+    eventos = [row[5] for row in wb["Bitácora"].iter_rows(min_row=2, values_only=True)]
+    assert "Tomó el caso" in eventos and "Alerta: por vencer" in eventos and any("registrado" in e for e in eventos)
+    h = BC.html_reporte([r1, r2], "Bitácora")
+    assert "Pérez" in h and "100%" in h
+    import subprocess
+    import sys
+    codigo = ("import os; os.environ['QT_QPA_PLATFORM']='offscreen'\nfrom PySide6.QtWidgets import QApplication\n"
+              "app=QApplication([])\nfrom enaap import bitacora_casos as BC\nfrom enaap.models import Recordatorio\n"
+              "r=Recordatorio(titulo='x', caso={'tipo':'NC','creado':'2026-11-27T08:00:00','vence':'2026-11-27T10:00'})\n"
+              f"BC.exportar_pdf([r], {str(tmp_path / 'c.pdf')!r}, 'Bitácora')")
+    res = subprocess.run([sys.executable, "-c", codigo], capture_output=True, text=True, timeout=60,
+                         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert res.returncode == 0, res.stderr[-400:]
+    assert os.path.getsize(tmp_path / "c.pdf") > 1000
