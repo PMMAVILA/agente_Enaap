@@ -198,6 +198,7 @@ class Nucleo(QObject):
     correos_cambio = Signal()
     resumen_listo = Signal(object)         # dict de summary.resumir
     asignados = Signal(list)               # recordatorios que me reasignaron
+    aprobacion_resuelta = Signal(list)     # mis tareas a las que el supervisor dio (o no) el visto bueno
     escalados = Signal(list)               # tareas que asigne/delegue, vencidas y sin cerrar tras avisar
     reconocido = Signal(list)              # «¡Bien hecho!» que me enviaron
     espera_clave = Signal(object)          # correo de remitente clave que espera mas de lo habitual
@@ -571,6 +572,91 @@ class Nucleo(QObject):
             self.cfg.guardar()
             self.reconocido.emit(nuevos)
 
+    # ------------------------------------------------------------------ aprobaciones (visto bueno)
+    def supervisores(self) -> list[dict]:
+        lista = self.usuarios_red or getattr(self, "directorio", [])
+        return [u for u in lista if u.get("perfil") in ("supervisor", "ejecutivo") and u.get("usuario") != self.cfg.usuario]
+
+    def pedir_aprobacion(self, rec: Recordatorio, usuario: str, nombre: str, nota: str = "") -> None:
+        """La tarea queda bloqueada «esperando visto bueno» hasta que el supervisor la apruebe u observe."""
+        rec.aprobacion = {"estado": "pendiente", "supervisor": usuario, "supervisor_nombre": nombre,
+                          "solicitada": datetime.now().isoformat(timespec="seconds"), "nota": nota.strip()[:500]}
+        if "red" not in rec.destinos:
+            rec.destinos.append("red")
+        self.bloquear(rec, f"visto bueno de {nombre}")
+        rec.bitacora = list(rec.bitacora or []) + [{"fecha": datetime.now().isoformat(timespec="seconds"),
+                                                    "por": self.cfg.usuario, "por_nombre": self.cfg.nombre_visible,
+                                                    "texto": f"Pidió visto bueno a {nombre}" + (f": {nota.strip()}" if nota.strip() else "")}]
+        self.guardar(rec)
+        self.enviar_aviso(f"✅ {self.cfg.nombre_visible} te pide visto bueno: «{rec.titulo[:80]}»"
+                          + (f" — {nota.strip()[:120]}" if nota.strip() else "") + ". Lo ves en Tablero → Por aprobar.",
+                          [usuario], dias=3)
+
+    def por_aprobar(self) -> list[Recordatorio]:
+        return [r for recs in (self.agendas_equipo or {}).values() for r in recs
+                if (r.aprobacion or {}).get("estado") == "pendiente" and r.aprobacion.get("supervisor") == self.cfg.usuario
+                and r.pendiente]
+
+    def resolver_aprobacion(self, rec: Recordatorio, aprobada: bool, comentario: str = "") -> None:
+        texto = ("✅ Aprobada" if aprobada else "✏ Observada") + (f": {comentario.strip()}" if comentario.strip() else "")
+        c = {"fecha": datetime.now().isoformat(timespec="seconds"), "por": self.cfg.usuario,
+             "por_nombre": self.cfg.nombre_visible, "texto": texto, "motivo": comentario.strip()}
+        rec.aprobacion = dict(rec.aprobacion, estado="aprobada" if aprobada else "observada")   # copia en memoria
+
+        def tarea():
+            if not self.agenda.red.disponible:
+                raise OSError("Carpeta de red no disponible")
+            self.agenda.red.resolver_aprobacion(rec.asignado_a, rec.id, aprobada, c, self.cfg.usuario,
+                                                self.cfg.nombre_visible)
+            self._refrescar_equipo()
+        self._en_fondo(tarea)
+        self.enviar_aviso(f"{texto[:2]} {self.cfg.nombre_visible} {'aprobó' if aprobada else 'observó'} "
+                          f"«{rec.titulo[:80]}»" + (f": {comentario.strip()[:160]}" if comentario.strip() else ""),
+                          [rec.asignado_a], dias=2)
+
+    # ------------------------------------------------------------------ matriz urgente / importante
+    def delegar_tarea(self, rec: Recordatorio, usuario: str, nombre: str, nota: str = "") -> Recordatorio:
+        """Pasa una tarea mia a otra persona; me queda bloqueada como seguimiento hasta que la cierre."""
+        detalle = (f"Delegada por {self.cfg.nombre_visible}." + (f"\n{nota.strip()}" if nota.strip() else "")
+                   + (f"\n\n{rec.detalle}" if rec.detalle else ""))
+        suyo = self.asignar_nuevo(usuario, nombre, rec.titulo, detalle=detalle, prioridad=rec.prioridad,
+                                  compromiso=rec.compromiso, proyecto=rec.proyecto, fecha=rec.fecha)
+        rec.delegado = {"usuario": usuario, "nombre": nombre, "rec_id": suyo.id}
+        rec.cuadrante = ""
+        self.bloquear(rec, nombre)
+        return suyo
+
+    def descartar(self, rec: Recordatorio, motivo: str = "") -> None:
+        rec.bitacora = list(rec.bitacora or []) + [{"fecha": datetime.now().isoformat(timespec="seconds"),
+                                                    "por": self.cfg.usuario, "por_nombre": self.cfg.nombre_visible,
+                                                    "texto": "Descartada" + (f": {motivo}" if motivo else "")}]
+        rec.tocar("descartada", self.cfg.usuario)
+        self.completar(rec, True)
+
+    def poner_cuadrante(self, rec: Recordatorio, cuadrante: str) -> None:
+        rec.cuadrante = cuadrante
+        if cuadrante == "hacer" and rec.prioridad in ("media", "baja"):
+            rec.prioridad = "alta"
+        self.guardar(rec)
+
+    # ------------------------------------------------------------------ expedientes, objetivos y jornada
+    def expedientes(self) -> dict:
+        from .expedientes import agrupar
+        actas = self.indice_actas().actas if hasattr(self, "indice_actas") else []
+        return agrupar(self.correos, self.agenda.mis_recordatorios(), actas, self.registro.datos)
+
+    def objetivos(self):
+        from .objetivos import Objetivos
+        if not hasattr(self, "_objetivos"):
+            self._objetivos = Objetivos(dir_datos() / "objetivos.json")
+        return self._objetivos
+
+    def jornada(self):
+        from .jornada import Jornada
+        if not hasattr(self, "_jornada"):
+            self._jornada = Jornada(dir_datos() / "jornada.json")
+        return self._jornada
+
     # ------------------------------------------------------------------ kanban
     def columna_kanban(self, r: Recordatorio) -> str:
         if not r.pendiente:
@@ -896,6 +982,10 @@ class Nucleo(QObject):
             self._revisar_reconocimientos()
         except OSError:
             pass
+        resueltas = getattr(self.agenda, "aprobaciones_resueltas", [])
+        if resueltas:
+            self.agenda.aprobaciones_resueltas = []
+            self.aprobacion_resuelta.emit(resueltas)
         nuevos = getattr(self.agenda, "comentarios_nuevos", [])
         if nuevos:
             self.agenda.comentarios_nuevos = []
@@ -1623,6 +1713,11 @@ class Nucleo(QObject):
                 from .preguntas import detectar as preguntas
                 cp[c.id] = preguntas(c.cuerpo) if c.cuerpo else []
             c.preguntas = cp[c.id]
+            ce = self.__dict__.setdefault("_expedientes_cache", {})
+            if c.id not in ce:
+                from .expedientes import detectar as expedientes
+                ce[c.id] = expedientes(f"{c.asunto}\n{(c.cuerpo or '')[:3000]}")
+            c.expedientes = ce[c.id]
         for c in correos:
             priority.evaluar_correo(c, self.cfg.asuntos)
         self.correos = priority.ordenar_correos(correos)

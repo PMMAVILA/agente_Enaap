@@ -218,6 +218,17 @@ class Paleta(QWidget):
                    "Por hacer · En curso · Bloqueada · Hecho", "Ir a", claves="kanban columnas tablero tarjetas"),
             Opcion("Mi tiempo por proyecto", "avance", lambda: a.abrir_mi_tiempo(),
                    "En qué se te fue la semana (cronómetro)", "Acciones", claves="tiempo horas proyecto cronometro"),
+            Opcion("Matriz urgente / importante", "hoy", lambda: a.abrir_vista("matriz"),
+                   "Hacer ya · planificar · delegar · descartar", "Ir a", claves="matriz eisenhower urgente importante"),
+            Opcion("Objetivos de la semana", "avance", lambda: a.abrir_vista("objetivos"),
+                   "Hasta 5, con tareas vinculadas y avance", "Ir a", claves="objetivos metas semana okr"),
+            Opcion("Expedientes y documentos", "resumen", lambda: a.abrir_vista("expedientes"),
+                   "Todo lo de un mismo Exp., Oficio, Memo, HR…", "Ir a",
+                   claves="expediente oficio memorando informe hoja ruta resolucion documento"),
+            Opcion("Mi jornada (entradas y salidas)", "agenda", lambda: a.abrir_vista("jornada"),
+                   "Registro aproximado del mes, solo para ti", "Acciones", claves="jornada horas entrada salida asistencia"),
+            Opcion("Enviarme el resumen del día por correo", "correo", lambda: a.enviar_resumen_correo(forzar=True),
+                   "Pendientes, compromisos y reuniones de hoy", "Acciones", claves="resumen correo celular email dia"),
             Opcion("Agenda de la semana en PDF", "agenda", lambda: a.agenda_pdf(),
                    "Una página para imprimir o enviar", "Crear", claves="pdf imprimir agenda semana"),
             Opcion("Anotar acta de reunión", "resumen", a.abrir_acta, "Acuerdos y tareas de la última reunión",
@@ -320,12 +331,32 @@ class Paleta(QWidget):
                     continue
                 ops.append(Opcion(c.asunto or "(sin asunto)", "correo", lambda c=c: n.abrir_correo(c),
                                   f"{c.remitente} · {c.recibido:%d/%m} · atendido", "Correos atendidos",
-                                  color=COLORS["text_muted"], claves=c.remitente))
+                                  color=COLORS["text_muted"],
+                                  claves=" ".join([c.remitente, " ".join(c.expedientes or []), (c.cuerpo or "")[:400]])))
         for r in n.agenda.mis_recordatorios():
             if r.estado == "hecho":
                 ops.append(Opcion(r.titulo, "check", lambda r=r: n.completar(r, False),
                                   f"Hecho {(r.hecho_en or '')[8:10]}/{(r.hecho_en or '')[5:7]} · Enter lo reabre",
-                                  "Hechos", color=COLORS["text_muted"], claves=r.detalle or ""))
+                                  "Hechos", color=COLORS["text_muted"],
+                                  claves=" ".join([r.detalle or "", r.proyecto or ""]
+                                                  + [c.get("texto", "") for c in r.bitacora or []])))
+        leidos = {c.id for c in n.correos}
+        for cid, d in list(n.registro.datos.items())[-3000:]:          # atendidos antiguos (ya no se leen)
+            if cid in leidos:
+                continue
+            ops.append(Opcion(d.get("asunto") or "(sin asunto)", "correo", lambda: a.abrir_historial(),
+                              f"{d.get('remitente', '')} · atendido el {d.get('fecha', '')[8:10]}/{d.get('fecha', '')[5:7]}"
+                              " · Enter abre el historial", "Correos atendidos", color=COLORS["text_muted"],
+                              claves=d.get("remitente", "")))
+        try:
+            from ..expedientes import agrupar
+            exps = agrupar(n.correos, n.agenda.mis_recordatorios(), [], {})
+        except Exception:
+            exps = {}
+        for k, g in exps.items():
+            ops.append(Opcion(k, "resumen", lambda k=k: a.abrir_vista("expedientes", k),
+                              f"{len(g['correos'])} correo(s) · {len(g['tareas'])} tarea(s) · Enter muestra todo",
+                              "Expedientes", color="#7A4FC9", claves="expediente " + k))
         for p in n.plantillas_respuesta().items:
             ops.append(Opcion(f"Plantilla: {p['nombre']}", "correo", lambda p=p: self._copiar_plantilla(p),
                               "Enter la copia (con la fecha de hoy) para pegarla", "Plantillas", claves=p["texto"]))
@@ -354,7 +385,8 @@ class Paleta(QWidget):
             ops.append(Opcion(r.titulo, "reunion" if r.es_reunion else "recordatorio",
                               lambda r=r: self._completar(r), f"{cuando} · Enter lo marca como hecho",
                               "Pendientes", color=COLOR_PRIORIDAD.get(r.prioridad, COLORS["accent"]),
-                              claves=r.detalle or ""))
+                              claves=" ".join([r.detalle or "", r.proyecto or "", r.bloqueado_por or ""]
+                                              + [c.get("texto", "") for c in r.bitacora or []])))
         ahora = datetime.now()
         for ev in self.n.eventos_externos():
             if ev["inicio"] < ahora - timedelta(hours=1) or ev["inicio"] > ahora + timedelta(days=14):
@@ -370,7 +402,8 @@ class Paleta(QWidget):
             for c in self.n.correos_pendientes()[:400]:
                 ops.append(Opcion(c.asunto or "(sin asunto)", "correo", lambda c=c: self.n.abrir_correo(c),
                                   f"{c.remitente} · Enter abre el correo", "Correos",
-                                  color=COLOR_PRIORIDAD.get(c.prioridad, COLORS["accent"]), claves=c.remitente))
+                                  color=COLOR_PRIORIDAD.get(c.prioridad, COLORS["accent"]),
+                                  claves=" ".join([c.remitente, " ".join(c.expedientes or []), (c.cuerpo or "")[:600]])))
         return ops
 
     def _disfraces(self) -> list[Opcion]:
@@ -482,7 +515,7 @@ class Paleta(QWidget):
                 else:
                     grupos = {"Crear": [(0, o) for o in crear]}
         orden = ["Crear", "Concentración", "Disfraces", "Esperando respuesta", "Ir a", "Pendientes", "Agenda",
-                 "Correos", "Notas", "Actas", "Avisos", "Plantillas", "Correos atendidos", "Hechos", "Acciones", "Enaap"]
+                 "Correos", "Expedientes", "Notas", "Actas", "Avisos", "Plantillas", "Correos atendidos", "Hechos", "Acciones", "Enaap"]
         if q and "Crear" in grupos and len(grupos) > 1:
             orden = orden[1:] + ["Crear"]
         if not q:

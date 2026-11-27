@@ -187,6 +187,7 @@ class App:
         n.comentados.connect(self._comentados)
         n.delegados_listos.connect(self._delegados_listos)
         n.escalados.connect(self._escalados)
+        n.aprobacion_resuelta.connect(self._aprobacion_resuelta)
         n.reconocido.connect(self._reconocido)
         n.espera_clave.connect(self._espera_clave)
         n.sugerir_google.connect(self._sugerir_google)
@@ -628,6 +629,9 @@ class App:
                                 "a_tope": "Ánimo: prioriza lo crítico y apóyate en el Plan del día. 💪",
                                 "ayuda": "Le avisé a tu supervisor que necesitas apoyo. 🙋"}.get(valor, "Anotado."), 5)
             return
+        if clave == "objetivos_ver":
+            self.abrir_vista("objetivos")
+            return
         if clave == "opc_ver":
             self.abrir_resumen_opcionales()
             return
@@ -900,6 +904,85 @@ class App:
         from .ui.respuesta import DialogoRespuesta
         DialogoRespuesta(self.n, self._padre()).exec()
 
+    def abrir_vista(self, cual: str, dato: str = ""):
+        padre = self._padre()
+        if cual == "matriz":
+            from .ui.matriz import DialogoMatriz
+            DialogoMatriz(self.n, padre).exec()
+        elif cual == "objetivos":
+            from .ui.objetivos import DialogoObjetivos
+            DialogoObjetivos(self.n, padre).exec()
+        elif cual == "expedientes":
+            from .ui.expedientes import DialogoExpedientes
+            DialogoExpedientes(self.n, padre, dato).exec()
+        elif cual == "jornada":
+            from .ui.jornada import DialogoJornada
+            DialogoJornada(self.n, padre).exec()
+        self.panel.refrescar()
+
+    def enviar_resumen_correo(self, forzar: bool = False):
+        from . import resumen_correo as RC
+        if not forzar and not RC.toca(self.cfg):
+            return
+        para = self.cfg.resumen_correo_para or (self.cfg.mis_correos[0] if self.cfg.mis_correos else "")
+        if not para:
+            if forzar:
+                self.overlay.decir("Dime a qué correo te lo envío: Configuración → Jornada → «Resumen del día por "
+                                   "correo».", 6)
+            return
+        self.cfg.resumen_correo_ultimo = datetime.now().date().isoformat()
+        self.cfg.guardar()
+
+        def tarea():
+            try:
+                import pythoncom
+                pythoncom.CoInitialize()
+            except ImportError:
+                pass
+            estado = RC.enviar(self.n, para)
+            self.n.decir.emit("📧 Te envié el resumen del día a tu correo." if estado == "enviado" else
+                              "📧 Dejé listo el correo con tu resumen del día: solo pulsa «Enviar».", 5)
+        self.n._en_fondo(tarea, pool=self.n.pool_correo)
+
+    def _registrar_jornada(self):
+        if not self.cfg.registro_jornada:
+            return
+        from . import pausas as PA
+        if PA.segundos_inactivo() < 120:
+            self.n.jornada().actividad(datetime.now())
+
+    def _pedir_objetivos(self):
+        from datetime import date as _date
+        from .objetivos import semana_de
+        hoy = _date.today()
+        semana = semana_de(hoy)
+        if (not self.cfg.objetivos_preguntar or self.cfg.objetivos_ultimo == semana or not es_habil(hoy)
+                or hoy.weekday() > 2 or self.n.foco or self._reunion_actual or self.n.objetivos().de(semana)):
+            return
+        try:
+            h, m = (int(x) for x in self.cfg.jornada_inicio.split(":")[:2])
+        except ValueError:
+            h, m = 8, 30
+        ahora = datetime.now()
+        if ahora < ahora.replace(hour=h, minute=m) + timedelta(minutes=20):
+            return
+        self.cfg.objetivos_ultimo = semana
+        self.cfg.guardar()
+        self._decir_original("<b>🎯 Nueva semana:</b> ¿cuáles son tus 3 objetivos? Vincúlales tareas y te muestro el "
+                             "avance cada día.", 0, [("objetivos_ver", "Definirlos"), ("cerrar", "Luego")])
+
+    def _aprobacion_resuelta(self, recs):
+        r = recs[0]
+        a = r.aprobacion or {}
+        if a.get("estado") == "aprobada":
+            self.overlay.celebrar()
+            texto = f"<b>✅ {html.escape(a.get('por_nombre', ''))} aprobó</b> «{html.escape(r.titulo[:60])}»."
+        else:
+            texto = (f"<b>✏ {html.escape(a.get('por_nombre', ''))} observó</b> «{html.escape(r.titulo[:60])}»:"
+                     f"<br>{html.escape(a.get('comentario', '')[:200])}")
+        self.overlay.decir(texto + (f"<br><small>y {len(recs) - 1} más</small>" if len(recs) > 1 else ""), 0,
+                           [("panel", "Ver"), ("cerrar", "Ok")])
+
     def abrir_resumen_opcionales(self):
         from .ui.opcionales import DialogoOpcionales
         DialogoOpcionales(self.n, self.panel if self.panel.isVisible() else None).exec()
@@ -934,6 +1017,9 @@ class App:
         self._revisar_pausa()
         self._preguntar_pulso()
         self._ofrecer_opcionales()
+        self._registrar_jornada()
+        self._pedir_objetivos()
+        self.enviar_resumen_correo()
         from . import alerta_bandeja as AB
         try:
             equipo = self.n.equipo if self.n.cfg.permisos["ver_agenda_de"] else None
@@ -1122,6 +1208,11 @@ class App:
         QProcess.startDetached(sys.executable, args)
 
     def salir(self):
+        if self.cfg.registro_jornada:
+            try:
+                self.n.jornada().actividad(datetime.now(), forzar_guardado=True)
+            except OSError:
+                pass
         self._guardar_posicion()
         self.atajos.detener()
         self.n.detener()

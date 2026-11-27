@@ -14,6 +14,7 @@ ROL = Qt.UserRole + 20
 PRIO = {"critica": ("Crítica", "#C0433C", "#FBE7E5", "#9E2F29"), "alta": ("Alta", "#C6821E", "#FBF0DA", "#7A5010"),
         "media": ("Media", "#188A5C", "#DCEEE3", "#12704A"), "baja": ("Baja", "#8AA898", "#EDF3EE", "#3D5F4C"),
         "espera": ("Esperando", "#3E7CB1", "#E6EEF7", "#2B5F8C"),
+        "objetivo": ("Objetivo", "#7A4FC9", "#EFE8FB", "#4B2E8C"),
         "aviso": ("Aviso", "#3E7CB1", "#E6EEF7", "#2B5F8C"), "urgente": ("Urgente", "#C0433C", "#FBE7E5", "#9E2F29")}
 
 

@@ -234,6 +234,10 @@ class ListaMeter(QWidget):
 
 
 class PanelAvance(QWidget):
+    def _jornada(self):
+        from .jornada import DialogoJornada
+        DialogoJornada(self.n, self).exec()
+
     def _mi_tiempo(self):
         from .mi_tiempo import DialogoMiTiempo
         DialogoMiTiempo(self.n, self).exec()
@@ -261,6 +265,12 @@ class PanelAvance(QWidget):
         self.b_tiempo.setProperty("secundario", True)
         self.b_tiempo.clicked.connect(self._mi_tiempo)
         cab.addWidget(self.b_tiempo)
+        self.b_jornada = QPushButton("🕘 Mi jornada")
+        self.b_jornada.setProperty("secundario", True)
+        self.b_jornada.setToolTip("Entradas y salidas aproximadas del mes (solo tú lo ves)")
+        self.b_jornada.clicked.connect(self._jornada)
+        self.b_jornada.setVisible(self.n.cfg.registro_jornada)
+        cab.addWidget(self.b_jornada)
         cab.addWidget(self.b_excel)
         v.addLayout(cab)
 

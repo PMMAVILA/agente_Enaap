@@ -175,6 +175,12 @@ class Config:
     opcionales_resumen: bool = True    # los viernes, resumen de los opcionales de la semana
     opcionales_ultimo: str = ""        # semana (lunes ISO) del ultimo resumen ofrecido
     reconocimientos_vistos: list = field(default_factory=list)
+    resumen_correo_activo: bool = False   # enviarme cada mañana el resumen del dia por correo
+    resumen_correo_para: str = ""
+    resumen_correo_ultimo: str = ""
+    registro_jornada: bool = True      # anotar primera y ultima actividad del dia (privado)
+    objetivos_preguntar: bool = True   # el lunes, pedir los objetivos de la semana
+    objetivos_ultimo: str = ""
     plan_matutino: bool = True         # ofrecer el plan del dia al empezar la jornada
     plan_ultimo: str = ""              # dia en que se ofrecio por ultima vez
     cierre_activo: bool = True         # resumen al terminar la jornada

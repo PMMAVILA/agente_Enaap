@@ -67,3 +67,55 @@ class Plantillas:
 
     def buscar(self, nombre: str) -> dict | None:
         return next((p for p in self.items if p["nombre"].lower() == nombre.lower()), None)
+
+
+# --------------------------------------------------------------------------- plantilla sugerida
+TIPOS_CORREO = [
+    ("convocatoria", ("convocatoria", "invitacion", "reunion", "capacitacion", "taller", "sesion", "citacion")),
+    ("conformidad", ("conformidad", "visto bueno", "aprobacion", "aprobar", "validar", "validacion", "v°b°", "vb")),
+    ("solicitud", ("solicitud", "solicito", "requerimiento", "se requiere", "pedido", "necesito", "requiero")),
+    ("consulta", ("consulta", "pregunta", "duda", "podrias indicar", "me indicas", "informacion sobre")),
+    ("reclamo", ("reclamo", "queja", "incumplimiento", "malestar", "observacion", "observado")),
+    ("plazo", ("plazo", "a mas tardar", "fecha limite", "urgente", "vence")),
+    ("agradecimiento", ("gracias", "agradezco", "agradecimiento")),
+]
+# palabras de la plantilla (nombre o texto) que encajan con cada tipo de correo
+AFINIDAD = {"convocatoria": ("asistencia", "confirmo", "asistire", "convocatoria", "reunion"),
+            "conformidad": ("conformidad", "apruebo", "visto bueno"),
+            "solicitud": ("derivado", "recibido", "reviso", "atendere", "solicitud"),
+            "consulta": ("recibido", "reviso", "consulta", "respondo"),
+            "reclamo": ("disculpa", "lamento", "revisare", "recibido"),
+            "plazo": ("plazo", "tiempo", "recibido"),
+            "agradecimiento": ("gracias", "agradezco")}
+
+
+def tipo_de(correo) -> str:
+    from .priority import normalizar
+    asunto = normalizar(getattr(correo, "asunto", ""))
+    cuerpo = normalizar((getattr(correo, "cuerpo", "") or "")[:1500])
+    if getattr(correo, "es_convocatoria", False):
+        return "convocatoria"
+    for tipo, palabras in TIPOS_CORREO:                  # el asunto manda
+        if any(p in asunto for p in palabras):
+            return tipo
+    for tipo, palabras in TIPOS_CORREO:
+        if any(p in cuerpo for p in palabras):
+            return tipo
+    return ""
+
+
+def sugerir(correo, plantillas: list[dict]) -> dict | None:
+    """La plantilla que mejor encaja con el tipo de correo (o None)."""
+    from .priority import normalizar
+    tipo = tipo_de(correo)
+    if not tipo or not plantillas:
+        return None
+    mejor, puntos = None, 0
+    for p in plantillas:
+        nombre, texto = normalizar(p["nombre"]), normalizar(p["texto"])
+        pts = sum(3 for w in AFINIDAD.get(tipo, ()) if w in nombre) + sum(1 for w in AFINIDAD.get(tipo, ()) if w in texto)
+        if tipo in nombre or tipo in normalizar(p.get("tipo", "")):
+            pts += 5
+        if pts > puntos:
+            mejor, puntos = p, pts
+    return mejor

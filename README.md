@@ -230,6 +230,66 @@ la carpeta `respaldos` de tus datos, y conserva las últimas 14 (configurable). 
 **Copia de seguridad**: crear una copia ahora, abrir la carpeta o **Restaurar…**: eliges la copia,
 Enaap guarda antes cómo están tus datos ahora (por si te arrepientes) y se reinicia con la copia.
 
+## Expedientes y documentos
+
+Enaap reconoce números de **Exp., Oficio, Memo/Memorando, Informe, Carta, Hoja de ruta (HR),
+Resolución, Solicitud, Contrato y Orden de compra/servicio** («Oficio N° 123-2026-GG», «Exp. 2481»)
+en asuntos, textos, tareas y actas. En Hoy el correo muestra «📁 Exp. 2481»; con clic derecho →
+**Ver todo de «Exp. 2481»** (o Hoy → Vistas → Expedientes, o Ctrl+K escribiendo el número) ves en
+una línea de tiempo todos los correos (también los ya atendidos que no se leen), tareas y actas de
+ese número, aunque vengan de cadenas distintas.
+
+## Plantilla sugerida
+
+Según el tipo de correo (solicitud, consulta, convocatoria, conformidad, reclamo, plazo,
+agradecimiento) Enaap marca con ⭐ la plantilla de respuesta que mejor encaja, arriba en
+«Responder con…» (Hoy y Correos). Si una plantilla tiene `"tipo": "solicitud"` en el archivo, gana.
+
+## Visto bueno (aprobaciones)
+
+Clic derecho en una tarea → **Pedir visto bueno a mi supervisor…** (con una nota). La tarea queda
+«⏳ espera visto bueno de …» y no cuenta como atraso. Al supervisor le llega un aviso y en el
+Tablero aparece **Por aprobar (N)**: **✅ Aprobar** u **✏ Observar** con lo que hay que corregir.
+La respuesta queda en la bitácora y a la persona le aparece el globo «Jefa aprobó / observó…».
+
+## Matriz urgente / importante
+
+Hoy → Vistas → **Matriz urgente / importante**: Hacer ya · Planificar · Delegar · Descartar.
+Urgente = vencida o para hoy/mañana; importante = crítica, alta o de un proyecto. Arrastrar a
+«Hacer ya» la sube a alta; a «Delegar» te pregunta a quién y se la pasa (te queda bloqueada como
+seguimiento); a «Descartar» la cierra como descartada (o la deja ahí para después).
+
+## Objetivos de la semana
+
+Los lunes (hasta el miércoles) el avatar pide tus objetivos; también en Hoy → Vistas → Objetivos.
+Hasta 5, con tareas vinculadas: el avance (▰▰▱▱▱ 40%) se calcula solo y aparece arriba en Hoy; sin
+tareas, los marcas como logrados. Entran al reporte semanal en la hoja «Objetivos».
+
+## Mi jornada
+
+Avance → **🕘 Mi jornada** (o Ctrl+K): entrada y salida aproximadas de cada día (primera y última
+actividad de teclado o mouse en la PC, menos el almuerzo), total y promedio del mes, y Excel. Es
+privado: no se publica en la carpeta de red. Se desactiva en Configuración → Jornada.
+
+## Resumen del día por correo
+
+En Configuración → Jornada marca **«Cada mañana, enviarme el resumen del día por correo a…»**. Al
+empezar la jornada llega un correo con tus reuniones, compromisos que vencen, pendientes y correos
+por atender, para verlo desde el celular. Con Outlook se envía solo; con Thunderbird se abre listo
+para «Enviar». También: Ctrl+K → «Enviarme el resumen del día por correo».
+
+## Indicadores para gerencia
+
+Tablero → Más → **Indicadores para gerencia (PDF)**: una página con personas, completadas en la
+semana (y la diferencia con la anterior), pendientes, vencidas, cumplimiento de la meta, alertas
+(carga alta, pedidos de ayuda, tareas vencidas que asignaste) y la tabla por persona.
+
+## Buscar en todo (Ctrl+K)
+
+Ctrl+K busca a la vez en pendientes (incluidas notas de la tarea, proyecto y **bitácora**),
+correos (también el texto y los expedientes), correos atendidos antiguos del historial,
+expedientes, notas, actas, avisos, plantillas y tareas hechas.
+
 ## Preguntas que te hacen en un correo
 
 Enaap lee el texto nuevo del correo (sin la cadena citada de abajo) y detecta lo que te preguntan o

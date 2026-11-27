@@ -279,6 +279,26 @@ class CarpetaCompartida:
         self.modificar_agenda(rec.asignado_a, lambda items: _fusionar(items, [rec]))
         return str(self._agenda(rec.asignado_a))
 
+    def resolver_aprobacion(self, usuario: str, rec_id: str, aprobada: bool, comentario: dict,
+                            por: str, por_nombre: str) -> bool:
+        """El supervisor aprueba u observa una tarea en la agenda de su dueno (bajo bloqueo)."""
+        hecho = []
+
+        def cambiar(items):
+            for r in items:
+                if r.id == rec_id and (r.aprobacion or {}).get("estado") == "pendiente":
+                    r.aprobacion = dict(r.aprobacion, estado="aprobada" if aprobada else "observada",
+                                        resuelta=comentario["fecha"], por=por, por_nombre=por_nombre,
+                                        comentario=comentario.get("motivo", comentario.get("texto", "")))
+                    if r.bloqueado_por.startswith("visto bueno"):
+                        r.bloqueado_por, r.bloqueado_desde = "", None
+                    r.bitacora = _unir_bitacora(r.bitacora, [comentario])
+                    r.tocar(("aprobada" if aprobada else "observada") + f" por {por_nombre}", por)
+                    hecho.append(r)
+            return items
+        self.modificar_agenda(usuario, cambiar)
+        return bool(hecho)
+
     def comentar(self, usuario: str, rec_id: str, comentario: dict) -> bool:
         """Agrega un comentario a la bitacora de una tarea de otra persona (bajo bloqueo)."""
         hecho = []
@@ -466,10 +486,14 @@ class Agenda:
             llegados = [r for r in remotos if r.id not in ids_locales and r.pendiente]
             por_id = {r.id: r for r in locales}
             self.comentarios_nuevos = []           # comentarios de otros en mis tareas
+            self.aprobaciones_resueltas = []       # visto bueno resuelto por el supervisor
             for r in remotos:
                 previo = por_id.get(r.id)
                 if previo is None:
                     continue
+                if (previo.aprobacion or {}).get("estado") == "pendiente" \
+                        and (r.aprobacion or {}).get("estado") in ("aprobada", "observada"):
+                    self.aprobaciones_resueltas.append(r)
                 vistos = {(c.get("fecha"), c.get("por"), c.get("texto")) for c in previo.bitacora or []}
                 for c in r.bitacora or []:
                     if c.get("por") != self.cfg.usuario and (c.get("fecha"), c.get("por"), c.get("texto")) not in vistos:

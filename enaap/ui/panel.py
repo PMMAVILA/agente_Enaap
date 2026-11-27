@@ -430,9 +430,14 @@ class Panel(QWidget):
         self.c_proy.currentIndexChanged.connect(lambda *_: self.refrescar_hoy())
         self.c_proy.hide()
         self.c_proy.setMinimumWidth(220)
-        b_kan = _boton_ic("Kanban", "tablero")
-        b_kan.setToolTip("Tus tareas en columnas: Por hacer · En curso · Bloqueada · Hecho")
-        b_kan.clicked.connect(self._kanban)
+        b_kan = _boton_ic("Vistas", "tablero")
+        b_kan.setToolTip("Kanban, matriz urgente/importante, objetivos de la semana y expedientes")
+        m_vistas = QMenu(b_kan)
+        m_vistas.addAction(icono_svg("tablero"), "Kanban (Por hacer · En curso · Bloqueada · Hecho)", self._kanban)
+        m_vistas.addAction(icono_svg("hoy"), "Matriz urgente / importante", self._matriz)
+        m_vistas.addAction(icono_svg("avance"), "Objetivos de la semana", self._objetivos)
+        m_vistas.addAction(icono_svg("resumen"), "Expedientes y documentos", lambda: self._expedientes())
+        b_kan.setMenu(m_vistas)
         v.addWidget(_fila(self.seg_hoy, "stretch", b_kan, b_hist, b_plan))
         if self.n.cfg.puede("correo"):
             v.addWidget(_fila(self.c_proy, self.l_estado_hoy, "stretch", QLabel("Correos:", objectName="sub"),
@@ -541,7 +546,14 @@ class Panel(QWidget):
             extra.append(f"↻ {describir(r.repetir)}")
         if r.proyecto:
             extra.insert(0, f"#{r.proyecto}")
-        if r.bloqueado_por:
+        ap = r.aprobacion or {}
+        if ap.get("estado") == "pendiente":
+            extra.insert(0, f"⏳ espera visto bueno de {ap.get('supervisor_nombre', '').split(' ')[0]}")
+        elif ap.get("estado") == "observada" and r.pendiente:
+            extra.insert(0, f"✏ observada: {ap.get('comentario', '')[:60]}")
+        elif ap.get("estado") == "aprobada":
+            extra.insert(0, "✅ aprobada")
+        if r.bloqueado_por and ap.get("estado") != "pendiente":
             desde = parse_iso(r.bloqueado_desde)
             extra.insert(0, f"⛔ esperando a {r.bloqueado_por}" + (f" desde el {desde:%d/%m}" if desde else ""))
         if r.en_curso and not completado:
@@ -564,6 +576,25 @@ class Panel(QWidget):
         return {"tipo": "rec", "id": r.id, "titulo": r.titulo, "detalle": " · ".join(extra),
                 "prio": r.prioridad, "hecho": completado, "completado": completado,
                 "hora": hora, "vencido": r.vencido and not completado}
+
+    def _matriz(self):
+        from .matriz import DialogoMatriz
+        DialogoMatriz(self.n, self).exec()
+        self.refrescar_hoy()
+
+    def _objetivos(self):
+        from .objetivos import DialogoObjetivos
+        DialogoObjetivos(self.n, self).exec()
+        self.refrescar_hoy()
+
+    def _expedientes(self, elegir: str = ""):
+        from .expedientes import DialogoExpedientes
+        DialogoExpedientes(self.n, self, elegir).exec()
+
+    def _pedir_visto_bueno(self, r):
+        from .aprobaciones import pedir
+        if pedir(self.n, r, self):
+            self.aviso.mostrar("Pedí el visto bueno: queda bloqueada hasta que respondan")
 
     def _kanban(self):
         from .kanban import DialogoKanban
@@ -648,6 +679,20 @@ class Panel(QWidget):
                 {"tipo": "aviso", "id": a["id"], "titulo": a["texto"][:120], "prio": "urgente" if a.get("urgente") else "aviso",
                  "hecho": False, "detalle": f"de {a.get('de_nombre', '')} · {a.get('creado', '')[11:16]}",
                  "hora": ""} for a in avisos], "✔ entendido · doble clic: responder"))
+        from ..objetivos import avance as av_obj
+        objs = self.n.objetivos().de()
+        if objs:
+            todos = self.n.agenda.mis_recordatorios()
+            filas_o = []
+            for o in objs:
+                h_, t_, pct = av_obj(o, todos)
+                filas_o.append({"tipo": "objetivo", "id": o["id"], "titulo": o["texto"], "prio": "objetivo",
+                                "hecho": pct >= 100, "completado": pct >= 100,
+                                "detalle": f"{'▰' * round(pct / 20)}{'▱' * (5 - round(pct / 20))} {int(pct)}%"
+                                           + (f" · {h_}/{t_} tareas" if any(r.objetivo == o["id"] for r in todos)
+                                              else " · sin tareas vinculadas"),
+                                "hora": ""})
+            secciones.append(("Objetivos de la semana", filas_o, "doble clic: editar"))
         if curso:
             secciones.append(("En curso", [self._fila_rec(r) for r in curso], "lo que ya estás atendiendo"))
         secciones += [("Tareas y reuniones", [self._fila_rec(r) for r in pend] or
@@ -673,6 +718,8 @@ class Panel(QWidget):
                 if c.plazo and not c.compromiso:
                     from ..plazos import texto_corto
                     det = texto_corto(c.plazo, c.plazo_frase) + " · " + det.replace(f"pide «{c.plazo_frase}», ", "")
+                if c.expedientes:
+                    det = f"📁 {c.expedientes[0]} · " + det
                 pend_preg = self.n.preguntas_pendientes(c)
                 if pend_preg:
                     det = f"❓ {len(pend_preg)} pregunta{'s' if len(pend_preg) != 1 else ''} · " + det
@@ -727,6 +774,7 @@ class Panel(QWidget):
             secciones.append(("Completado hoy", filas, ""))
         # pestañas: cada seccion pertenece a una vista
         grupo = {"Avisos del equipo": "tareas", "Tareas y reuniones": "tareas", "En curso": "tareas",
+                 "Objetivos de la semana": "tareas",
                  "Esperando a otros (bloqueadas)": "tareas", "Esperando respuesta": "tareas",
                  "Próximos días": "tareas", "Correos por atender": "correos",
                  "En copia y comunicados (opcional)": "opcionales", "Completado hoy": "hecho"}
@@ -760,6 +808,10 @@ class Panel(QWidget):
         entrar(self.lista_hoy, 6, 160)
 
     def _marcado_hoy(self, d: dict, hecho: bool, punto):
+        if d["tipo"] == "objetivo":
+            self.n.objetivos().marcar(d["id"], hecho)
+            self.refrescar_hoy()
+            return
         if d["tipo"] == "aviso":
             if hecho:
                 self.n.confirmar_aviso(d["id"])
@@ -1023,9 +1075,17 @@ class Panel(QWidget):
                 m.addAction(icono_svg("equipo"), "Delegar a…",
                             lambda: self._delegar(c, getattr(self, "_hilos_hoy", {}).get(c.id)))
             self._menu_despues(m, c)
+            from ..plantillas_respuesta import sugerir
+            items = self.n.plantillas_respuesta().items
+            sug = sugerir(c, items)
+            if sug:
+                m.addAction(icono_svg("correo"), f"⭐ Responder con «{sug['nombre']}» (sugerida)",
+                            lambda n=sug["nombre"]: self.n.responder_plantilla(c, n))
             sub = m.addMenu(icono_svg("correo"), "Responder con…")
-            for p in self.n.plantillas_respuesta().items:
-                sub.addAction(p["nombre"], lambda n=p["nombre"]: self.n.responder_plantilla(c, n))
+            for p in items:
+                sub.addAction(("⭐ " if p is sug else "") + p["nombre"], lambda n=p["nombre"]: self.n.responder_plantilla(c, n))
+            for k in c.expedientes[:2]:
+                m.addAction(icono_svg("resumen"), f"Ver todo de «{k}»", lambda k=k: self._expedientes(k))
             m.addAction(icono_svg("check"), "Marcar atendido", lambda: self.n.atender_correo(c, True))
             opcionales = self.n.correos_opcionales()
             seccion = opcionales if c in opcionales else self.n.correos_pendientes()
@@ -1047,6 +1107,8 @@ class Panel(QWidget):
                 else:
                     m.addAction(icono_svg("hoy"), "🔵 Marcar «En curso» (ya la estoy atendiendo)",
                                 lambda: (self.n.poner_en_curso(r, True), self.aviso.mostrar(f"En curso: «{r.titulo[:40]}»")))
+            if self.n.cfg.carpeta_red and not r.es_reunion and (r.aprobacion or {}).get("estado") != "pendiente":
+                m.addAction(icono_svg("check"), "Pedir visto bueno a mi supervisor…", lambda: self._pedir_visto_bueno(r))
             from .delegar import menu_tarea
             m.addSeparator()
             menu_tarea(self, m, r)
@@ -1124,6 +1186,9 @@ class Panel(QWidget):
         self.aviso.mostrar(f"«{r.titulo[:40]}» pasó al {cuando:%d/%m %H:%M}")
 
     def _abrir_item_hoy(self, d: dict):
+        if d.get("tipo") == "objetivo":
+            self._objetivos()
+            return
         if d.get("tipo") == "aviso":
             a = next((x for x in self.n.avisos_pendientes if x["id"] == d["id"]), None)
             if a:
@@ -1231,6 +1296,9 @@ class Panel(QWidget):
         self._menu_comp.aboutToShow.connect(self._llenar_menu_comp)
         menu_mas.addAction(icono_svg("recordatorio"), "Recordármelo en…", self._recordar_correo)
         menu_mas.addAction(icono_svg("equipo"), "Delegar a alguien del equipo…", self._delegar_sel)
+        menu_mas.addAction(icono_svg("resumen"), "Expediente del correo…",
+                           lambda: self._expedientes(self._correo_sel().expedientes[0]
+                                                     if self._correo_sel() and self._correo_sel().expedientes else ""))
         menu_mas.addAction(icono_svg("check"), "Preguntas que me hacen…",
                            lambda: self._correo_sel() and self._preguntas_sel())
         menu_mas.addSeparator()
@@ -1294,8 +1362,16 @@ class Panel(QWidget):
         if c is None:
             self._menu_plant.addAction("Elige un correo de la lista").setEnabled(False)
             return
-        for p in self.n.plantillas_respuesta().items:
-            self._menu_plant.addAction(p["nombre"], lambda n=p["nombre"], c=c: self.n.responder_plantilla(c, n))
+        from ..plantillas_respuesta import sugerir, tipo_de
+        items = self.n.plantillas_respuesta().items
+        sug = sugerir(c, items)
+        if sug:
+            self._menu_plant.addAction(f"⭐ {sug['nombre']}  (sugerida para una {tipo_de(c)})",
+                                       lambda n=sug["nombre"], c=c: self.n.responder_plantilla(c, n))
+            self._menu_plant.addSeparator()
+        for p in items:
+            if p is not sug:
+                self._menu_plant.addAction(p["nombre"], lambda n=p["nombre"], c=c: self.n.responder_plantilla(c, n))
         self._menu_plant.addSeparator()
         self._menu_plant.addAction("Editar plantillas…", self.pedir_plantillas.emit)
 

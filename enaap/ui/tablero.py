@@ -98,6 +98,7 @@ class TableroEquipo(QWidget):
         self.b_reparto = _boton("Ver reparto sugerido", "equipo", False)
         self.b_reparto.clicked.connect(self.reparto_sugerido)
         ha.addWidget(self.b_reparto)
+        self.l_aprob_box = ha
         self.caja_alerta.hide()
         v.addWidget(self.caja_alerta)
         self.l_reto = QLabel(wordWrap=True)
@@ -155,11 +156,18 @@ class TableroEquipo(QWidget):
         b_mas = _boton("Más", "mas")
         menu = QMenu(b_mas)
         menu.addAction(icono_svg("check"), "👏 Reconocer a la persona elegida…", self._reconocer)
+        menu.addAction(icono_svg("resumen"), "Indicadores para gerencia (PDF)", self._indicadores)
         menu.addSeparator()
         menu.addAction(icono_svg("avance"), "Tendencias (8 semanas)", self._tendencias)
         menu.addAction(icono_svg("avance"), "Reporte semanal (Excel)", self.pedir_reporte.emit)
         menu.addAction(icono_svg("avance"), "Reto de la semana", self.pedir_retos.emit)
         b_mas.setMenu(menu)
+        self.b_aprob = _boton("Por aprobar", "check", False)
+        self.b_aprob.setToolTip("Tareas de tu equipo que esperan tu visto bueno")
+        self.b_aprob.clicked.connect(self._aprobaciones)
+        self.b_aprob.hide()
+        menu.addAction(icono_svg("check"), "Por aprobar (visto bueno)…", self._aprobaciones)
+        self.l_aprob_box.addWidget(self.b_aprob)
         for w in (b_agenda, b_tarea, b_aviso, b_mas, b_bal):
             fila.addWidget(w)
         fila.addStretch(1)
@@ -240,6 +248,14 @@ class TableroEquipo(QWidget):
         self.b_reparto.setVisible(bool(self._reparto) and bool(altos))
         self.l_alerta.setVisible(bool(altos or ayuda))
         self.caja_alerta.setVisible(bool(altos or ayuda))
+        n_ap = len(self.n.por_aprobar())
+        self.b_aprob.setText(f" Por aprobar ({n_ap})")
+        self.b_aprob.setVisible(bool(n_ap))
+        if n_ap:
+            txt = self.l_alerta.text() if self.l_alerta.isVisible() else ""
+            self.l_alerta.setText((txt + "  ·  " if txt else "") + f"✅ {n_ap} tarea(s) esperan tu visto bueno.")
+            self.l_alerta.setVisible(True)
+            self.caja_alerta.setVisible(True)
         if self.n.red_ok is False:
             self.l_est.setText(f"La carpeta {self.n.cfg.carpeta_red} no responde")
         elif self.n.equipo_actualizado:
@@ -281,6 +297,26 @@ class TableroEquipo(QWidget):
         from .reconocer import pedir_reconocimiento
         if pedir_reconocimiento(self.n, f.usuario, f.nombre, "", self):
             self.l_est.setText(f"👏 Reconocimiento enviado a {f.nombre}")
+
+    def _aprobaciones(self):
+        from .aprobaciones import DialogoAprobaciones
+        DialogoAprobaciones(self.n, self).exec()
+        self.refrescar()
+
+    def _indicadores(self):
+        from datetime import date
+        from pathlib import Path
+        from PySide6.QtWidgets import QFileDialog
+        from .. import indicadores as IN
+        docs = Path.home() / "Documents"
+        ruta, _ = QFileDialog.getSaveFileName(self, "Indicadores del equipo", str((docs if docs.is_dir() else Path.home())
+                                              / f"Enaap_indicadores_{date.today():%Y%m%d}.pdf"), "PDF (*.pdf)")
+        if not ruta:
+            return
+        final = IN.exportar(IN.datos(self.n), self.n.cfg.nombre_visible, ruta)
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl.fromLocalFile(final))
 
     def _tendencias(self):
         from .tendencias import DialogoTendencias

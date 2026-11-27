@@ -148,6 +148,17 @@ def generar(nucleo, ruta: str | Path, hoy: date | None = None) -> Path:
         if not enviados:
             ws.append(["", "(no enviaste avisos esta semana)"])
 
+    # ---------------------------------------------------------------- objetivos de la semana
+    if hasattr(nucleo, "objetivos"):
+        from .objetivos import avance
+        objs = nucleo.objetivos().de(lunes.isoformat())
+        if objs:
+            ws = hoja("Objetivos", [("Objetivo", 60), ("Avance", 10), ("Tareas", 10), ("Logrado", 10)])
+            recs = nucleo.agenda.mis_recordatorios()
+            for o in objs:
+                h_, t_, pct = avance(o, recs)
+                ws.append([o["texto"], f"{int(pct)}%", f"{h_}/{t_}", "Sí" if pct >= 100 else ""])
+
     ruta = Path(ruta)
     if ruta.suffix.lower() != ".xlsx":
         ruta = ruta.with_suffix(".xlsx")

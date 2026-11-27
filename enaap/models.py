@@ -70,6 +70,9 @@ class Recordatorio:
     delegado: dict = field(default_factory=dict)   # {"usuario", "nombre", "rec_id"} si lo delegue
     en_curso: bool = False                 # ya la estoy atendiendo («En curso»)
     en_curso_desde: Optional[str] = None
+    aprobacion: dict = field(default_factory=dict)  # visto bueno: {estado, supervisor, supervisor_nombre, ...}
+    cuadrante: str = ""                    # matriz urgente/importante elegida a mano ("" = automatico)
+    objetivo: str = ""                     # id del objetivo de la semana al que aporta
 
     # ---------------------------------------------------------------------
     def tocar(self, accion: str = "", por: str = "") -> None:
@@ -142,6 +145,8 @@ class Recordatorio:
         r.pasos = [dict(p) for p in (r.pasos or []) if isinstance(p, dict) and p.get("texto")]
         if not isinstance(r.delegado, dict):
             r.delegado = {}
+        if not isinstance(r.aprobacion, dict):
+            r.aprobacion = {}
         r.bitacora = [dict(c) for c in (r.bitacora or []) if isinstance(c, dict) and c.get("texto")]
         if r.prioridad not in PRIORIDADES:
             r.prioridad = "media"
@@ -173,6 +178,7 @@ class Correo:
     plazo: str = ""                          # fecha que pide el correo («para el viernes») AAAA-MM-DD
     plazo_frase: str = ""
     preguntas: list = field(default_factory=list)   # preguntas / pedidos que te hacen en el texto nuevo
+    expedientes: list = field(default_factory=list)  # «Exp. 2481», «Oficio 123-2026»… que menciona
     # calculados por el motor de prioridad
     prioridad: str = "baja"
     puntaje: float = 0.0
