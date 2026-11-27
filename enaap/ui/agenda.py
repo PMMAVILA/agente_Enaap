@@ -187,19 +187,22 @@ class MiAgenda(QWidget):
         self.c_vista = QComboBox()
         self.c_vista.addItem("Vista: día", "dia")
         self.c_vista.addItem("Vista: semana", "semana")
-        self.b_nueva = _boton_ic("Nueva reunión / sesión", "mas", False)
-        self.b_google = _boton_ic("Actualizar calendarios", "refrescar")
-        self.b_pdf = _boton_ic("PDF de la semana", "resumen")
+        self.b_nueva = _boton_ic("Nueva reunión", "mas", False)
+        self.b_nueva.setToolTip("Nueva reunión o sesión")
+        self.b_google = _boton_ic("Actualizar", "refrescar")
+        self.b_google.setToolTip("Volver a leer Google, Outlook y Thunderbird")
+        self.b_pdf = _boton_ic("PDF semana", "resumen")
         self.b_pdf.setToolTip("Una página con tus reuniones, compromisos y tareas de la semana, para imprimir o enviar")
         self.b_pdf.clicked.connect(self._pdf)
         self.l_estado = QLabel(objectName="sub")
         for w in (self.b_hoy, self.c_vista, self.b_nueva, self.b_google, self.b_pdf):
             barra.addWidget(w)
         barra.addStretch(1)
-        barra.addWidget(self.l_estado)
         v.addLayout(barra)
+        self.l_estado.setWordWrap(True)
         filtros = QHBoxLayout()
         filtros.addWidget(QLabel("Mostrar:", objectName="sub"))
+        self._filtros_estado = filtros
         self.k_fuentes = {}
         for k, t in (("enaap", "⏰ Enaap"), ("google", "🌐 Google"), ("outlook", "📘 Outlook"),
                      ("thunderbird", "🐦 Thunderbird")):
@@ -209,6 +212,7 @@ class MiAgenda(QWidget):
             self.k_fuentes[k] = c
             filtros.addWidget(c)
         filtros.addStretch(1)
+        filtros.addWidget(self.l_estado, 1)            # el estado de los calendarios, a la derecha de los filtros
         v.addLayout(filtros)
 
         sp = QSplitter()
@@ -235,10 +239,12 @@ class MiAgenda(QWidget):
         self.lista.itemDoubleClicked.connect(self._abrir)
         dv.addWidget(self.lista)
         fila = QHBoxLayout()
-        self.b_hecho = _boton_ic("Hecho / reabrir", "check")
-        self.b_abrir = _boton("Ver detalle")
-        self.b_gcal = _boton_ic("Agregar a Google", "agenda")
-        self.b_tb = _boton_ic("Enviar a Thunderbird", "correo")
+        self.b_hecho = _boton_ic("Hecho", "check")
+        self.b_hecho.setToolTip("Marcar hecho o reabrir")
+        self.b_abrir = _boton("Detalle")
+        self.b_gcal = _boton_ic("Google", "agenda")
+        self.b_gcal.setToolTip("Agregar a Google Calendar")
+        self.b_tb = _boton_ic("Thunderbird", "correo")
         self.b_tb.setVisible(bool(nucleo.perfiles_thunderbird()))
         self.b_tb.setToolTip("Lo agrega al calendario «Agente Enaap» de Thunderbird (sin importar archivos). "
                              "La primera vez, vuelve a abrir Thunderbird para verlo.")

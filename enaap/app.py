@@ -53,6 +53,8 @@ class Asistente(QDialog):
         v.addLayout(cab)
         sc = QScrollArea()
         sc.setWidgetResizable(True)
+        sc.setFrameShape(QScrollArea.NoFrame)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.form = FormAjustes(cfg, asistente=True)
         self.form.guardado.connect(lambda _: self.accept())
         sc.setWidget(self.form)

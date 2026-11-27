@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateTimeEdit, QFrame, QMenu,
                                QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
-                               QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTableWidget,
+                               QPlainTextEdit, QPushButton, QSplitter, QTableWidget,
                                QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 
 from ..config import NOMBRE_PERFIL
@@ -1735,11 +1735,13 @@ class Panel(QWidget):
         self.t_equipo.cellDoubleClicked.connect(lambda f, _c: self._detalle_equipo(f))
         dv.addWidget(self.t_equipo)
         b_re = _boton_ic("Reasignar a…", "abrir", False)
-        b_nuevo = _boton_ic("Nueva tarea para este usuario", "mas")
-        b_mio = _boton_ic("Reasignar uno mío a este usuario", "equipo")
+        b_nuevo = _boton_ic("Nueva tarea", "mas")
+        b_nuevo.setToolTip("Crear una tarea en la agenda de esta persona")
+        b_mio = _boton_ic("Pasarle una mía", "equipo")
+        b_mio.setToolTip("Reasignar una de tus tareas a esta persona")
         b_act = _boton_ic("", "refrescar", tip="Actualizar")
         b_re.clicked.connect(self._reasignar)
-        self._b_reconocer = _boton_ic("👏 Reconocer", "check")
+        self._b_reconocer = _boton_ic("Reconocer", "check")
         self._b_reconocer.setToolTip("Envía un «¡Bien hecho!» a esta persona (por la tarea elegida, si hay una)")
         self._b_reconocer.clicked.connect(self._reconocer_equipo)
         b_nuevo.clicked.connect(self._tarea_para)
@@ -1898,13 +1900,10 @@ class Panel(QWidget):
 
     # ------------------------------------------------------------------ ajustes
     def _tab_ajustes(self):
-        sc = QScrollArea()
-        sc.setWidgetResizable(True)
-        self.form = FormAjustes(self.n.cfg)
+        self.form = FormAjustes(self.n.cfg)          # trae su propia navegacion y desplazamiento
         self.form.guardado.connect(self._ajustes_guardados)
         self.form.conectar_google.connect(self._conectar_google)
-        sc.setWidget(self.form)
-        return sc
+        return self.form
 
     def _ajustes_guardados(self, cfg):
         self.n.aplicar_config(cfg)

@@ -60,9 +60,14 @@ QListWidget::item:selected, QTableWidget::item:selected, QTableView::item:select
 QListWidget::item:hover {{ background: #F4F8F5; }}
 QHeaderView::section {{ background: {C['card']}; color: {C['text_dim']}; border: none;
                         border-bottom: 1px solid #EDF3EE; padding: 8px 6px; font-weight: 600; }}
-QGroupBox {{ background: {C['card']}; border: 1px solid #E3ECE6; border-radius: 16px;
-            margin-top: 16px; padding: 14px 12px 12px; font-weight: 600; }}
-QGroupBox::title {{ subcontrol-origin: margin; left: 14px; padding: 0 6px; color: {C['accent']}; }}
+QGroupBox {{ background: {C['card']}; border: 1px solid #E3ECE6; border-radius: 18px;
+            margin-top: 10px; padding: 44px 16px 14px 16px; font-size: 15px; font-weight: 800; }}
+QGroupBox::title {{ subcontrol-origin: padding; subcontrol-position: top left; left: 18px; top: 15px;
+                   padding: 0; color: {C['accent']}; }}
+QGroupBox QLabel, QGroupBox QCheckBox, QGroupBox QRadioButton, QGroupBox QLineEdit, QGroupBox QComboBox,
+QGroupBox QSpinBox, QGroupBox QTimeEdit, QGroupBox QDateEdit, QGroupBox QDateTimeEdit, QGroupBox QListWidget,
+QGroupBox QTableWidget, QGroupBox QPlainTextEdit, QGroupBox QTextEdit {{ font-size: 13px; font-weight: 500; }}
+QGroupBox QPushButton {{ font-size: 13px; font-weight: 600; }}
 QCheckBox::indicator {{ width: 18px; height: 18px; }}
 QLabel#titulo {{ font-size: 24px; font-weight: 800; color: {C['text']}; }}
 QLabel#sub {{ color: {C['text_dim']}; }}

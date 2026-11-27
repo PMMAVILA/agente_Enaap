@@ -6,7 +6,7 @@ import sys
 import threading
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGroupBox,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
                                QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
@@ -35,6 +35,82 @@ def _boton(texto: str, secundario: bool = True) -> QPushButton:
     return b
 
 
+SECCIONES = [
+    ("perfil", "Perfil", "Tu nombre y tu rol en el equipo", "equipo"),
+    ("equipo", "Equipo y red", "Carpeta compartida del equipo", "tablero"),
+    ("correo", "Correo", "Cuentas, prioridades y opcionales", "correo"),
+    ("calendarios", "Calendarios", "Google Calendar", "agenda"),
+    ("jornada", "Jornada", "Horario, feriados, plan y cierre", "hoy"),
+    ("productividad", "Productividad", "Reuniones, bloqueos y objetivos", "foco"),
+    ("casos", "Casos", "Plazos, días de trabajo y cobertura", "recordatorio"),
+    ("alertas", "Bienestar y avisos", "Pulso, pausas y correos automáticos", "resumen"),
+    ("metas", "Racha y metas", "Meta diaria y concentración", "avance"),
+    ("avatar", "Avatar y disfraces", "Tamaño, sonidos y módulos", "disfraz"),
+    ("respaldo", "Copia de seguridad", "Respaldos y restauración", "refrescar"),
+]
+
+QSS_AJUSTES = """
+QFrame#navcfg { background: #FFFFFF; border-right: 1px solid #E3ECE6; }
+QFrame#itemcfg { background: transparent; border: 1px solid transparent; border-radius: 14px; }
+QFrame#itemcfg:hover { background: #F4F8F5; }
+QFrame#itemcfg[activo="true"] { background: #E3F1E8; border: 1px solid #CFE6D7; }
+QLabel#itemtit { font-size: 14px; font-weight: 700; color: #16301F; background: transparent; }
+QLabel#itemsub { font-size: 11px; color: #5C7A69; background: transparent; }
+QLabel#cfgtitulo { font-size: 24px; font-weight: 800; color: #16301F; }
+QLabel#cfgsub { font-size: 13px; color: #4A7560; }
+QFrame#barracfg { background: #FFFFFF; border-top: 1px solid #E3ECE6; }
+QGroupBox { background: #FFFFFF; border: 1px solid #E3ECE6; border-radius: 18px; margin-top: 14px;
+            padding: 46px 20px 16px 20px; font-size: 15px; font-weight: 800; }
+QGroupBox QLabel, QGroupBox QCheckBox, QGroupBox QRadioButton, QGroupBox QLineEdit, QGroupBox QComboBox,
+QGroupBox QSpinBox, QGroupBox QTimeEdit, QGroupBox QListWidget, QGroupBox QTableWidget, QGroupBox QPlainTextEdit {
+            font-size: 13px; font-weight: 500; }
+QGroupBox QPushButton { font-size: 13px; font-weight: 600; }
+QGroupBox QLabel#sub { color: #5C7A69; font-size: 12px; }
+QGroupBox::title { subcontrol-origin: padding; subcontrol-position: top left; left: 20px; top: 16px;
+                   padding: 0; color: #0D5A3C; }
+QFrame#resultado { background: #FFFFFF; border: 1px solid #E3ECE6; border-radius: 12px; }
+QFrame#resultado:hover { background: #F4F8F5; }
+"""
+
+
+class _ItemNav(QFrame):
+    """Tarjeta de la navegacion de Configuracion: icono, titulo y descripcion."""
+    clic = Signal(str)
+
+    def __init__(self, clave: str, titulo: str, sub: str, icono: str):
+        super().__init__()
+        from .iconos import icono as svg
+        self.clave = clave
+        self.setObjectName("itemcfg")
+        self.setCursor(Qt.PointingHandCursor)
+        h = QHBoxLayout(self)
+        h.setContentsMargins(12, 9, 12, 9)
+        h.setSpacing(12)
+        ic = QLabel()
+        ic.setPixmap(svg(icono, "#188A5C", 20).pixmap(20, 20))
+        ic.setFixedSize(34, 34)
+        ic.setAlignment(Qt.AlignCenter)
+        ic.setStyleSheet("background: #E3F1E8; border-radius: 10px;")
+        h.addWidget(ic)
+        v = QVBoxLayout()
+        v.setSpacing(1)
+        t = QLabel(titulo, objectName="itemtit")
+        d = QLabel(sub, objectName="itemsub")
+        d.setWordWrap(True)
+        v.addWidget(t)
+        v.addWidget(d)
+        h.addLayout(v, 1)
+
+    def activar(self, si: bool):
+        self.setProperty("activo", si)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def mousePressEvent(self, e):
+        self.clic.emit(self.clave)
+        super().mousePressEvent(e)
+
+
 class FormAjustes(QWidget):
     guardado = Signal(object)
     conectar_google = Signal()
@@ -44,7 +120,10 @@ class FormAjustes(QWidget):
         super().__init__()
         self.cfg = cfg
         self.asistente = asistente
-        lay = QVBoxLayout(self)
+        self._secciones: dict[str, list] = {}
+
+        def poner(seccion: str, tarjeta: QWidget) -> None:
+            self._secciones.setdefault(seccion, []).append(tarjeta)
 
         # --- identidad ----------------------------------------------------------
         g = QGroupBox("Identidad")
@@ -59,7 +138,7 @@ class FormAjustes(QWidget):
         self.c_perfil.setCurrentIndex(PERFILES.index(cfg.perfil))
         self.l_perfil_fijo = QLabel("", objectName="sub")
         f.addRow("Perfil:", _fila(self.c_perfil, self.l_perfil_fijo))
-        lay.addWidget(g)
+        poner("perfil", g)
 
         # --- carpeta de red ----------------------------------------------------
         g = QGroupBox("Carpeta compartida en red")
@@ -76,10 +155,10 @@ class FormAjustes(QWidget):
         f.addRow("Carpeta:", _fila(self.e_carpeta, self.b_examinar, self.b_probar))
         self.l_red = QLabel("", objectName="sub", wordWrap=True)
         f.addRow("", self.l_red)
-        lay.addWidget(g)
+        poner("equipo", g)
 
         # --- correo --------------------------------------------------------------
-        self.g_correo = QGroupBox("Correo")
+        self.g_correo = QGroupBox("Cuentas de correo")
         f = QFormLayout(self.g_correo)
         # Lista con casillas: se puede trabajar con varias cuentas a la vez,
         # de Outlook, de Thunderbird o de ambos.
@@ -109,7 +188,11 @@ class FormAjustes(QWidget):
                                        "(no enviados, borradores, papelera, spam ni archivados)")
         self.k_subcarpetas.setChecked(cfg.todas_carpetas_correo)
         f.addRow("", self.k_subcarpetas)
+        poner("correo", self.g_correo)
         # para mi / en copia / exonerados
+        g_clas = QGroupBox("Qué es pendiente y qué es opcional")
+        f = QFormLayout(g_clas)
+        poner("correo", g_clas)
         self.e_mis = QLineEdit(", ".join(cfg.mis_correos), placeholderText="tu.correo@empresa.pe (además de tus cuentas)")
         self.e_mis.setToolTip("Para saber si un correo es «para ti» o estás en copia. Las direcciones de tus cuentas "
                               "se usan solas; agrega aquí alias u otras direcciones.")
@@ -134,6 +217,10 @@ class FormAjustes(QWidget):
         f.addRow("Opcional (asuntos con):", self.e_opc_pal)
         f.addRow("Opcional (remitentes):", self.e_opc_rem)
         # seguimiento de enviados
+        g_seg = QGroupBox("Seguimiento de enviados y reuniones")
+        f = QFormLayout(g_seg)
+        poner("correo", g_seg)
+        self._g_correo_extra = [g_clas, g_seg]
         self.k_seg = QCheckBox("Avisarme si un correo que envié no tiene respuesta")
         self.k_seg.setChecked(cfg.seguimiento_activo)
         self.s_seg = QSpinBox(minimum=1, maximum=30, value=cfg.seguimiento_dias, suffix=" días hábiles")
@@ -155,7 +242,6 @@ class FormAjustes(QWidget):
         self.s_prep.setEnabled(cfg.preparar_activo)
         f.addRow("Preparar reunión:", self.k_prep)
         f.addRow("", self.s_prep)
-        lay.addWidget(self.g_correo)
 
         # --- asuntos -------------------------------------------------------------
         self.g_asuntos = QGroupBox("Asuntos vigilados (palabra → criticidad 1-5)")
@@ -172,7 +258,7 @@ class FormAjustes(QWidget):
         b_menos.clicked.connect(lambda: self.t_asuntos.removeRow(self.t_asuntos.currentRow()))
         v.addWidget(self.t_asuntos)
         v.addWidget(_fila(b_mas, b_menos))
-        lay.addWidget(self.g_asuntos)
+        poner("correo", self.g_asuntos)
 
         # --- google --------------------------------------------------------------
         from ..gcal import credencial_incluida
@@ -205,7 +291,7 @@ class FormAjustes(QWidget):
         self.k_avanzado.toggled.connect(self.w_cred.setVisible)
         f.addRow(self.k_avanzado)
         f.addRow(self.w_cred)
-        lay.addWidget(self.g_google)
+        poner("calendarios", self.g_google)
 
         # --- avatar ------------------------------------------------------------------
         if not asistente:
@@ -225,7 +311,8 @@ class FormAjustes(QWidget):
             self.e_pago = QLineEdit(", ".join(str(x) for x in cfg.dias_pago), placeholderText="15, 30")
             self.e_pago.setToolTip("Días del mes en que te pagan (30 = fin de mes). Enaap se pone «recién pagado».")
             f.addRow("Días de pago:", self.e_pago)
-            self.k_sonidos = QCheckBox("Sonidos (pop al tachar, campanita, alerta, ¡yay!)")
+            self.k_sonidos = QCheckBox("Activar sonidos")
+            self.k_sonidos.setToolTip("Pop al tachar, campanita, alerta y ¡yay!")
             self.k_sonidos.setChecked(cfg.sonidos)
             self.s_volumen = QSpinBox(minimum=5, maximum=100, singleStep=5, value=cfg.sonido_volumen, suffix=" %")
             b_probar = _boton("Probar")
@@ -238,7 +325,7 @@ class FormAjustes(QWidget):
             self.k_inicio.setChecked(_autoinicio_activo())
             self.k_inicio.setEnabled(sys.platform == "win32")
             f.addRow("", self.k_inicio)
-            lay.addWidget(g)
+            poner("avatar", g)
 
             # --- modulos de disfraces: cada usuario elige cuales usar; se agregan sin recompilar
             g = QGroupBox("Módulos de disfraces")
@@ -257,17 +344,18 @@ class FormAjustes(QWidget):
             b_carp.clicked.connect(self._abrir_carpeta_disfraces)
             b_ej.clicked.connect(self._crear_ejemplo)
             b_rel.clicked.connect(self._releer_modulos)
-            fila = QHBoxLayout()
-            for b in (b_inst, b_carp, b_ej, b_rel):
-                fila.addWidget(b)
-            fila.addStretch(1)
+            from PySide6.QtWidgets import QGridLayout
+            fila = QGridLayout()                      # 2 columnas: cabe en pantallas angostas
+            fila.setHorizontalSpacing(8)
+            for i, b in enumerate((b_inst, b_carp, b_ej, b_rel)):
+                fila.addWidget(b, i // 2, i % 2)
             v.addLayout(fila)
-            lay.addWidget(g)
+            poner("avatar", g)
 
         if not asistente:
             from PySide6.QtCore import QTime
             from PySide6.QtWidgets import QTimeEdit
-            g = QGroupBox("Jornada (Plan del día y cierre)")
+            g = QGroupBox("Horario y calendario")
             f = QFormLayout(g)
 
             def hora(txt, defecto):
@@ -290,15 +378,29 @@ class FormAjustes(QWidget):
             if prox:
                 f.addRow("", QLabel("Próximos feriados: " + ", ".join(f"{d:%d/%m} {n}" for d, n in prox[:4]),
                                     objectName="sub", wordWrap=True))
+            poner("jornada", g)
+            fj = f
+            g_prod = QGroupBox("Reuniones, tareas y objetivos")
+            fp = QFormLayout(g_prod)
+            poner("productividad", g_prod)
+            g_bien = QGroupBox("Bienestar")
+            fb = QFormLayout(g_bien)
+            poner("alertas", g_bien)
+            g_auto = QGroupBox("Correos automáticos")
+            fa = QFormLayout(g_auto)
+            poner("alertas", g_auto)
+            g_casos = QGroupBox("Plazos y cobertura de los casos")
+            fc = QFormLayout(g_casos)
+            poner("casos", g_casos)
             self.k_silencio = QCheckBox("Durante mis reuniones, el avatar no habla (me resume al salir)")
             self.k_silencio.setChecked(cfg.silencio_reuniones)
             self.k_tiempos = QCheckBox("El plan del día usa lo que realmente me toman las tareas (cronómetro)")
             self.k_tiempos.setChecked(cfg.tiempos_reales)
             self.s_bloq = QSpinBox(minimum=1, maximum=15, value=cfg.bloqueo_dias, suffix=" días hábiles")
             self.s_bloq.setMaximumWidth(180)
-            f.addRow("", self.k_silencio)
-            f.addRow("", self.k_tiempos)
-            f.addRow("Tareas bloqueadas: recordar cada", self.s_bloq)
+            fp.addRow("", self.k_silencio)
+            fp.addRow("", self.k_tiempos)
+            fp.addRow("Tareas bloqueadas: recordar cada", self.s_bloq)
             self.k_escalar = QCheckBox("Si una tarea que asigné o delegué vence: avisar a la persona y, al día hábil "
                                        "siguiente, al supervisor")
             self.k_escalar.setChecked(cfg.escalar_activo)
@@ -311,29 +413,29 @@ class FormAjustes(QWidget):
             self.s_pausa.setMaximumWidth(180)
             self.k_opc = QCheckBox("Los viernes, ofrecerme el resumen de opcionales de la semana")
             self.k_opc.setChecked(cfg.opcionales_resumen)
-            f.addRow("", self.k_escalar)
-            f.addRow("", self.k_pulso)
-            f.addRow("", _fila(self.k_pausas, self.s_pausa, "stretch"))
-            f.addRow("", self.k_opc)
+            fp.addRow("", self.k_escalar)
+            fb.addRow("", self.k_pulso)
+            fb.addRow("", _fila(self.k_pausas, self.s_pausa, "stretch"))
+            fp.addRow("", self.k_opc)
             self.k_obj = QCheckBox("Los lunes, pedirme los objetivos de la semana")
             self.k_obj.setChecked(cfg.objetivos_preguntar)
             self.k_jor = QCheckBox("Registrar mi jornada (primera y última actividad del día, solo para mí)")
             self.k_jor.setChecked(cfg.registro_jornada)
-            self.k_resc = QCheckBox("Cada mañana, enviarme el resumen del día por correo a")
+            self.k_resc = QCheckBox("Enviarme cada mañana el resumen del día a")
             self.k_resc.setChecked(cfg.resumen_correo_activo)
             self.e_resc = QLineEdit(cfg.resumen_correo_para or (cfg.mis_correos[0] if cfg.mis_correos else ""),
                                     placeholderText="tu.correo@empresa.pe")
             self.e_resc.setToolTip("Con Outlook se envía solo; con Thunderbird se abre listo para «Enviar»")
-            f.addRow("", self.k_obj)
-            f.addRow("", self.k_jor)
-            f.addRow("", _fila(self.k_resc, self.e_resc))
+            fp.addRow("", self.k_obj)
+            fb.addRow("", self.k_jor)
+            fa.addRow("", _fila(self.k_resc, self.e_resc))
             self.s_cob = QSpinBox(minimum=0, maximum=240, singleStep=5, value=cfg.caso_cobertura_min,
                                   suffix=" min")
             self.s_cob.setSpecialValueText("sin cobertura")
             self.s_cob.setMaximumWidth(180)
             self.s_cob.setToolTip("Si el líder no toma el caso en este tiempo (o el 25 % del plazo, lo que sea "
                                   "menor), o está ausente/desconectado, el caso pasa al siguiente líder disponible")
-            f.addRow("Casos: cobertura si no lo toman en", self.s_cob)
+            fc.addRow("Cobertura si el líder no lo toma en", self.s_cob)
             self.k_dias = []
             dias_w = []
             for i, letra in enumerate("LMXJVSD"):
@@ -341,16 +443,16 @@ class FormAjustes(QWidget):
                 k.setChecked(i in (cfg.casos_dias or []))
                 self.k_dias.append(k)
                 dias_w.append(k)
-            f.addRow("Casos: días de trabajo para los plazos", _fila(*dias_w, "stretch"))
+            fc.addRow("Días de trabajo para los plazos", _fila(*dias_w, "stretch"))
             self.k_fer = QCheckBox("Los feriados también son días de trabajo")
             self.k_fer.setChecked(cfg.casos_feriados)
-            f.addRow("", self.k_fer)
+            fc.addRow("", self.k_fer)
             self.e_sab = QLineEdit(cfg.casos_sabado, placeholderText="igual que la jornada")
             self.e_dom = QLineEdit(cfg.casos_domingo, placeholderText="igual que la jornada")
             for e in (self.e_sab, self.e_dom):
                 e.setMaximumWidth(170)
                 e.setToolTip("Solo si ese día el horario es otro, p. ej. 09:00-13:00")
-            f.addRow("Horario sábado / domingo:", _fila(self.e_sab, QLabel("/"), self.e_dom, "stretch"))
+            fc.addRow("Horario sábado / domingo:", _fila(self.e_sab, QLabel("/"), self.e_dom, "stretch"))
             if cfg.perfil in ("supervisor", "ejecutivo"):
                 self.c_repc = QComboBox()
                 for k, t in (("", "No enviarme el reporte de casos"), ("diario", "Reporte de casos por correo: cada día"),
@@ -358,14 +460,13 @@ class FormAjustes(QWidget):
                     self.c_repc.addItem(t, k)
                 self.c_repc.setCurrentIndex(max(0, self.c_repc.findData(cfg.reporte_casos)))
                 self.e_repc = QLineEdit(cfg.reporte_casos_para, placeholderText="correo (si no, el del resumen)")
-                f.addRow("", _fila(self.c_repc, self.e_repc))
+                fa.addRow("Reporte de casos:", _fila(self.c_repc, self.e_repc))
             self.k_plan = QCheckBox("Al empezar la jornada, proponerme el plan del día")
             self.k_plan.setChecked(cfg.plan_matutino)
             self.k_cierre = QCheckBox("Al terminar la jornada, mostrarme el cierre del día")
             self.k_cierre.setChecked(cfg.cierre_activo)
-            f.addRow("", self.k_plan)
-            f.addRow("", self.k_cierre)
-            lay.addWidget(g)
+            fj.addRow("", self.k_plan)
+            fj.addRow("", self.k_cierre)
 
         if not asistente:
             g = QGroupBox("Racha de pendientes 🔥")
@@ -380,7 +481,7 @@ class FormAjustes(QWidget):
             self.s_foco = QSpinBox(minimum=5, maximum=240, singleStep=5, value=cfg.foco_minutos, suffix=" min")
             self.s_foco.setToolTip("Duración por defecto de «Concentrarme» (Ctrl+K, barra rápida o bandeja)")
             f.addRow("Bloque de concentración:", self.s_foco)
-            lay.addWidget(g)
+            poner("metas", g)
 
             g = QGroupBox("Copia de seguridad")
             f = QFormLayout(g)
@@ -403,12 +504,11 @@ class FormAjustes(QWidget):
             f.addRow("", _fila(b_crear, b_rest, b_carp, "stretch"))
             f.addRow("", self.l_resp)
             self._pintar_respaldo()
-            lay.addWidget(g)
+            poner("respaldo", g)
 
         self.b_guardar = QPushButton("Comenzar" if asistente else "Guardar cambios")
         self.b_guardar.setCursor(Qt.PointingHandCursor)
-        lay.addWidget(self.b_guardar, alignment=Qt.AlignRight)
-        lay.addStretch(1)
+        self._montar(asistente)
 
         # señales
         self.c_perfil.currentIndexChanged.connect(self._visibilidad)
@@ -426,7 +526,270 @@ class FormAjustes(QWidget):
             self._roles_fijados()
         self._visibilidad()
 
-    # ------------------------------------------------------------------
+    # ------------------------------------------------------------------ diseño
+    def _montar(self, asistente: bool):
+        """Asistente: las tarjetas en una columna. Panel: navegacion por secciones con buscador."""
+        from PySide6.QtWidgets import QScrollArea, QStackedWidget
+        if asistente:
+            self.setStyleSheet(QSS_AJUSTES)
+            lay = QVBoxLayout(self)
+            lay.setContentsMargins(4, 0, 12, 8)
+            lay.setSpacing(4)
+            for clave, titulo, sub, _ic in SECCIONES:
+                for g in self._secciones.get(clave, []):
+                    self._adaptar(g)
+                    lay.addWidget(g)
+            lay.addWidget(self.b_guardar, alignment=Qt.AlignRight)
+            lay.addStretch(1)
+            return
+        self.setStyleSheet(QSS_AJUSTES)
+        raiz = QHBoxLayout(self)
+        raiz.setContentsMargins(0, 0, 0, 0)
+        raiz.setSpacing(0)
+        # navegacion
+        nav = QFrame(objectName="navcfg")
+        nav.setFixedWidth(280)
+        nv = QVBoxLayout(nav)
+        nv.setContentsMargins(14, 16, 14, 14)
+        nv.setSpacing(6)
+        self.e_buscar_cfg = QLineEdit(placeholderText="Buscar un ajuste…")
+        self.e_buscar_cfg.setClearButtonEnabled(True)
+        self.e_buscar_cfg.textChanged.connect(self._buscar_ajuste)
+        nv.addWidget(self.e_buscar_cfg)
+        nv.addSpacing(6)
+        self._navs: dict[str, _ItemNav] = {}
+        self._paginas: dict[str, int] = {}
+        self.pila = QStackedWidget()
+        self._lista_nav = QWidget()
+        ln = QVBoxLayout(self._lista_nav)
+        ln.setContentsMargins(0, 0, 0, 0)
+        ln.setSpacing(4)
+        for clave, titulo, sub, ic in SECCIONES:
+            tarjetas = self._secciones.get(clave, [])
+            if not tarjetas:
+                continue
+            item = _ItemNav(clave, titulo, sub, ic)
+            item.clic.connect(self.ir_a_seccion)
+            ln.addWidget(item)
+            self._navs[clave] = item
+            pagina = QScrollArea()
+            pagina.setWidgetResizable(True)
+            pagina.setFrameShape(QFrame.NoFrame)
+            pagina.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            for g in tarjetas:
+                self._adaptar(g)
+            cont = QWidget()
+            pv = QVBoxLayout(cont)
+            pv.setContentsMargins(28, 0, 28, 24)
+            pv.setSpacing(4)
+            for g in tarjetas:
+                pv.addWidget(g)
+            pv.addStretch(1)
+            pagina.setWidget(cont)
+            self._paginas[clave] = self.pila.addWidget(pagina)
+        ln.addStretch(1)
+        sc_nav = QScrollArea()
+        sc_nav.setWidgetResizable(True)
+        sc_nav.setFrameShape(QFrame.NoFrame)
+        sc_nav.setWidget(self._lista_nav)
+        nv.addWidget(sc_nav, 1)
+        self._resultados = QWidget()
+        self._res_lay = QVBoxLayout(self._resultados)
+        self._res_lay.setContentsMargins(0, 0, 0, 0)
+        self._res_lay.setSpacing(6)
+        sc_res = QScrollArea()
+        sc_res.setWidgetResizable(True)
+        sc_res.setFrameShape(QFrame.NoFrame)
+        sc_res.setWidget(self._resultados)
+        sc_res.hide()
+        self._sc_res, self._sc_nav = sc_res, sc_nav
+        nv.addWidget(sc_res, 1)
+        raiz.addWidget(nav)
+        # contenido
+        der = QWidget()
+        dv = QVBoxLayout(der)
+        dv.setContentsMargins(0, 0, 0, 0)
+        dv.setSpacing(0)
+        cab = QWidget()
+        cv = QVBoxLayout(cab)
+        cv.setContentsMargins(28, 20, 28, 4)
+        cv.setSpacing(2)
+        self.l_cfg_tit = QLabel(objectName="cfgtitulo")
+        self.l_cfg_sub = QLabel(objectName="cfgsub")
+        cv.addWidget(self.l_cfg_tit)
+        cv.addWidget(self.l_cfg_sub)
+        dv.addWidget(cab)
+        dv.addWidget(self.pila, 1)
+        barra = QFrame(objectName="barracfg")
+        bh = QHBoxLayout(barra)
+        bh.setContentsMargins(28, 12, 28, 12)
+        self.l_cambios = QLabel("Todo guardado", objectName="sub")
+        bh.addWidget(self.l_cambios)
+        bh.addStretch(1)
+        bh.addWidget(self.b_guardar)
+        dv.addWidget(barra)
+        raiz.addWidget(der, 1)
+        self._indice = self._indexar()
+        self._vigilar_cambios()
+        self.ir_a_seccion(next(iter(self._navs)))
+
+    @staticmethod
+    def _adaptar(g: QWidget):
+        """La tarjeta se acomoda al ancho: textos que bajan de linea y etiquetas encima en pantallas angostas."""
+        from PySide6.QtWidgets import QFormLayout as _F, QSizePolicy
+        lay = g.layout()
+        if isinstance(lay, _F):
+            lay.setRowWrapPolicy(_F.WrapAllRows)            # etiqueta arriba, campo abajo: se lee mejor
+            lay.setFieldGrowthPolicy(_F.AllNonFixedFieldsGrow)
+            lay.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            lay.setHorizontalSpacing(18)
+            lay.setVerticalSpacing(10)
+        for lbl in g.findChildren(QLabel):
+            if len(lbl.text()) > 40:
+                lbl.setWordWrap(True)
+                lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        if isinstance(lay, _F):                            # casillas solas en su fila: bajan de linea
+            for fila in range(lay.rowCount()):
+                item = lay.itemAt(fila, _F.FieldRole) or lay.itemAt(fila, _F.SpanningRole)
+                k = item.widget() if item else None
+                if isinstance(k, QCheckBox) and len(k.text()) > 34:
+                    k.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+                    k.setMinimumWidth(160)
+                    k.setToolTip(k.toolTip() or k.text())
+        for c in g.findChildren(QComboBox):
+            c.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            c.setMinimumContentsLength(14)
+        # filas de 3+ botones: en dos columnas para que quepan en pantallas angostas
+        from PySide6.QtWidgets import QGridLayout, QHBoxLayout as _H, QPushButton as _B
+        for w in [g] + g.findChildren(QWidget):
+            lay2 = w.layout()
+            if not isinstance(lay2, _H) or w is g:
+                continue
+            items = [lay2.itemAt(i).widget() for i in range(lay2.count())]
+            botones = [x for x in items if isinstance(x, _B)]
+            if len(botones) < 3 or len(botones) != len([x for x in items if x is not None]):
+                continue
+            while lay2.count():
+                lay2.takeAt(0)
+            QWidget().setLayout(lay2)                       # suelta el layout viejo
+            grid = QGridLayout(w)
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setHorizontalSpacing(8)
+            grid.setVerticalSpacing(8)
+            for i, b in enumerate(botones):
+                b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+                b.setMinimumWidth(0)
+                grid.addWidget(b, i // 2, i % 2)
+
+    def ir_a_seccion(self, clave: str, foco: QWidget | None = None):
+        if clave not in self._paginas:
+            return
+        for k, n in self._navs.items():
+            n.activar(k == clave)
+        titulo, sub = next((t, d) for c, t, d, _i in SECCIONES if c == clave)
+        self.l_cfg_tit.setText(titulo)
+        self.l_cfg_sub.setText(sub)
+        self.pila.setCurrentIndex(self._paginas[clave])
+        if foco is not None:
+            from PySide6.QtCore import QTimer
+            pagina = self.pila.currentWidget()
+            QTimer.singleShot(60, lambda: (pagina.ensureWidgetVisible(foco, 40, 80), self._resaltar(foco)))
+
+    def _resaltar(self, w: QWidget):
+        from PySide6.QtCore import QTimer
+        previo = w.styleSheet()
+        w.setStyleSheet(previo + "; background: #FBF0DA; border-radius: 8px;")
+        w.setFocus()
+        QTimer.singleShot(1400, lambda: w.setStyleSheet(previo))
+
+    def _indexar(self) -> list[tuple[str, str, QWidget]]:
+        """(seccion, texto visible, widget) de cada ajuste, para el buscador."""
+        from PySide6.QtWidgets import QFormLayout as _F
+        from ..priority import normalizar
+        out = []
+        for clave, titulo, sub, _ic in SECCIONES:
+            for g in self._secciones.get(clave, []):
+                titulo_g = g.title() if isinstance(g, QGroupBox) else ""
+                lay = g.layout()
+                if isinstance(lay, _F):
+                    for fila in range(lay.rowCount()):
+                        et = lay.itemAt(fila, _F.LabelRole)
+                        ca = lay.itemAt(fila, _F.FieldRole) or lay.itemAt(fila, _F.SpanningRole)
+                        w = ca.widget() if ca else None
+                        if w is None:
+                            continue
+                        textos = [et.widget().text() if et and et.widget() else ""]
+                        for x in [w] + w.findChildren(QWidget):
+                            for attr in ("text", "placeholderText", "toolTip"):
+                                f = getattr(x, attr, None)
+                                if callable(f) and not isinstance(x, QComboBox):
+                                    try:
+                                        textos.append(f())
+                                    except TypeError:
+                                        pass
+                        etiqueta = next((t for t in textos if t and len(t) > 2 and not t.startswith("<")), titulo_g)
+                        out.append((clave, etiqueta.rstrip(":"), w,
+                                    normalizar(" ".join([titulo_g] + [t for t in textos if t]))))
+                else:
+                    out.append((clave, titulo_g, g, normalizar(" ".join([titulo, titulo_g]))))
+        return out
+
+    def _buscar_ajuste(self, texto: str):
+        from ..priority import normalizar
+        q = normalizar(texto.strip())
+        while self._res_lay.count():
+            it = self._res_lay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        if not q:
+            self._sc_res.hide()
+            self._sc_nav.show()
+            return
+        self._sc_nav.hide()
+        self._sc_res.show()
+        hallados = [x for x in self._indice if all(p in x[3] for p in q.split())
+                    and self._navs.get(x[0]) is not None and not self._navs[x[0]].isHidden()]
+        titulos = {c: t for c, t, _d, _i in SECCIONES}
+        self._res_lay.addWidget(QLabel(f"{len(hallados)} ajuste(s)" if hallados else "Nada coincide con tu búsqueda.",
+                                       objectName="sub"))
+        for clave, etiqueta, w, _t in hallados[:40]:
+            caja = QFrame(objectName="resultado")
+            caja.setCursor(Qt.PointingHandCursor)
+            h = QVBoxLayout(caja)
+            h.setContentsMargins(10, 7, 10, 7)
+            h.setSpacing(0)
+            t = QLabel(etiqueta[:80], objectName="itemtit", wordWrap=True)
+            t.setStyleSheet("font-size: 13px;")
+            h.addWidget(t)
+            h.addWidget(QLabel(titulos.get(clave, ""), objectName="itemsub"))
+            caja.mousePressEvent = lambda _e, c=clave, x=w: self.ir_a_seccion(c, x)
+            self._res_lay.addWidget(caja)
+        self._res_lay.addStretch(1)
+
+    def _vigilar_cambios(self):
+        from PySide6.QtWidgets import QAbstractSpinBox, QDateTimeEdit
+        self._sucio = False
+
+        def marcar(*_):
+            if not self._sucio:
+                self._sucio = True
+                self.l_cambios.setText("● Tienes cambios sin guardar")
+                self.l_cambios.setStyleSheet("color: #C6821E; font-weight: 700;")
+        for g in [g for gs in self._secciones.values() for g in gs]:
+            for w in g.findChildren(QWidget):
+                if isinstance(w, QLineEdit):
+                    w.textEdited.connect(marcar)
+                elif isinstance(w, QCheckBox):
+                    w.clicked.connect(marcar)
+                elif isinstance(w, QComboBox):
+                    w.activated.connect(marcar)
+                elif isinstance(w, QDateTimeEdit):
+                    w.dateTimeChanged.connect(marcar)
+                elif isinstance(w, QAbstractSpinBox) and hasattr(w, "valueChanged"):
+                    w.valueChanged.connect(marcar)
+                elif isinstance(w, QTableWidget):
+                    w.itemChanged.connect(marcar)
+
     # ------------------------------------------------------------------ cuentas
     def buscar_cuentas(self, todas_las_unidades: bool = True):
         """Escanea Outlook y Thunderbird en segundo plano (Outlook puede tardar en abrir).
@@ -565,6 +928,12 @@ class FormAjustes(QWidget):
         from ..config import PERMISOS
         perm = PERMISOS[self._perfil()]
         self.g_correo.setVisible(perm["correo"])
+        for g in getattr(self, "_g_correo_extra", []):
+            g.setVisible(perm["correo"])
+        for clave, ok in (("correo", perm["correo"]), ("calendarios", perm["google"])):
+            nav = getattr(self, "_navs", {}).get(clave)
+            if nav is not None:
+                nav.setVisible(ok)
         if perm["correo"] and not getattr(self, "_buscado", False):
             self.buscar_cuentas()           # escaneo automatico (al abrir o al elegir un perfil con correo)
         self.g_asuntos.setVisible(perm["correo"])
