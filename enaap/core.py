@@ -2493,6 +2493,9 @@ class Nucleo(QObject):
                 hoy = datetime.now()
                 self.eventos_google = g.eventos(hoy - timedelta(days=7), hoy + timedelta(days=60))
                 self.eventos_google_error = ""
+            except PermissionError as e:            # permiso vencido o revocado: avisar una vez
+                self.eventos_google_error = "permiso vencido: vuelve a conectar"
+                self.decir.emit(str(e), 15)
             except Exception as e:
                 self.eventos_google_error = str(e)
             self.agenda_google_cambio.emit()

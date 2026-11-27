@@ -760,6 +760,11 @@ Mientras Google no verifique la app, cada usuario verá una vez el aviso "Google
 app" y tendrá que pulsar *Configuración avanzada → Ir a Agente Enaap*. Sin verificación, el límite
 es de 100 usuarios.
 
+**Si el permiso vence o se revoca** («invalid_grant: Token has been expired or revoked»), Enaap
+borra el permiso guardado, avisa con el avatar y al pulsar **Conectar con Google** lo pide de nuevo.
+Si vence cada 7 días, la app de Google Cloud sigue en modo «Prueba»: en Google Auth Platform →
+Público pulsa **Publicar app**.
+
 La credencial de una app de escritorio no es un secreto real: Google sabe que se puede extraer del
 `.exe`. Aun así, no publiques el ZIP fuera de la empresa. Las autorizaciones de cada usuario se
 guardan solo en su equipo, en `google_token.json`.

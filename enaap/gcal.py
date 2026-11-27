@@ -16,6 +16,7 @@ red quedan enlazados.
 
 from __future__ import annotations
 
+import logging
 import sys
 import webbrowser
 from datetime import datetime, timedelta, timezone
@@ -24,6 +25,8 @@ from urllib.parse import urlencode
 
 from .config import dir_datos
 from .models import Recordatorio
+
+log = logging.getLogger(__name__)
 
 SCOPES = ["https://www.googleapis.com/auth/calendar.events"]
 MARCA_NAVEGADOR = "navegador"       # enlace de un evento agregado a mano desde el navegador
@@ -65,6 +68,16 @@ def enlace_de_recordatorio(rec: Recordatorio) -> str:
     ini = rec.inicio_dt or datetime.now()
     return enlace_agregar(rec.titulo, ini, rec.fin_dt, rec.detalle, rec.lugar)
 
+
+
+PERMISO_VENCIDO = ("El permiso de Google venció o fue revocado. Ve a Configuración → Calendarios "
+                   "y pulsa «Conectar con Google» para darlo de nuevo.")
+
+
+def _permiso_vencido(e: Exception) -> bool:
+    """¿El error de renovación es un permiso vencido o revocado (y no un problema de red)?"""
+    txt = f"{type(e).__name__} {e}".lower()
+    return "invalid_grant" in txt or ("refresherror" in txt and ("expired" in txt or "revoked" in txt))
 
 class GoogleEnlace:
     """Modo sin configuracion: abre el evento prellenado en el navegador."""
@@ -113,9 +126,23 @@ class GoogleCalendar:
 
         creds = None
         if self.token_path.exists():
-            creds = Credentials.from_authorized_user_file(str(self.token_path), SCOPES)
+            try:
+                creds = Credentials.from_authorized_user_file(str(self.token_path), SCOPES)
+            except Exception:                       # archivo dañado: se vuelve a pedir el permiso
+                log.warning("google_token.json ilegible; se pedirá el permiso de nuevo")
+                creds = None
         if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
+            try:
+                creds.refresh(Request())
+            except Exception as e:
+                if not _permiso_vencido(e):
+                    raise
+                # «invalid_grant»: el permiso venció o se revocó. Se borra y se pide de nuevo.
+                log.warning("El permiso de Google venció o fue revocado: %s", e)
+                self.token_path.unlink(missing_ok=True)
+                creds = None
+                if not interactivo:
+                    raise PermissionError(PERMISO_VENCIDO) from e
         if not creds or not creds.valid:
             if not interactivo:
                 raise RuntimeError("Google Calendar no autorizado (Configuración > Conectar Google)")
@@ -150,7 +177,10 @@ class GoogleCalendar:
         return self._srv
 
     def conectar(self, al_url=None) -> None:
+        """«Conectar con Google» siempre pide el permiso de nuevo: así un permiso vencido o
+        revocado nunca bloquea la reconexión."""
         self._srv = None
+        self.token_path.unlink(missing_ok=True)
         self.servicio(interactivo=True, al_url=al_url)
 
     def desconectar(self) -> None:

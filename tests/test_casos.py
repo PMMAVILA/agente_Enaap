@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -98,7 +98,10 @@ def test_circuito_completo(tmp_path, monkeypatch):
     jefe_lider.agenda.sincronizar()
     alertas = []
     jefe_lider.caso_alerta.connect(lambda r, nivel: alertas.append(nivel))
-    ahora = datetime.now()
+    # a las 10:00: si la prueba corre de noche, +95 min cruzaria la medianoche y seria «reincidente»
+    ahora = datetime.combine(datetime.now().date(), time(10, 0))
+    for r in jefe_lider.casos():
+        r.caso["creado"], r.caso["vence"] = ahora.isoformat(), (ahora + timedelta(hours=2)).isoformat()
     jefe_lider._revisar_casos(ahora)
     assert alertas == ["nuevo"]
     rec = jefe_lider.casos()[0]
