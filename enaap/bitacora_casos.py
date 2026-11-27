@@ -12,7 +12,8 @@ from .models import parse_iso
 COLUMNAS = [("Tipo", 18), ("N° caso", 12), ("Cliente", 22), ("Título", 46), ("Agente", 20), ("Líder", 20),
             ("Creado", 16), ("Vence", 16), ("Tomado", 16), ("Cerrado", 16), ("Estado", 12), ("Resultado", 12), ("Motivo", 20), ("A tiempo", 9),
             ("Informó al cliente", 10), ("Alertas", 8), ("Días con alerta", 9), ("Escalado al ejecutivo", 16),
-            ("Rellamada", 10), ("Nota de cierre", 40)]
+            ("Rellamada", 10), ("Reasignaciones", 9), ("Detalle de reasignaciones", 46),
+            ("Sin líder: aviso al ejecutivo", 16), ("Nota de cierre", 40)]
 
 
 def _f(iso: str | None) -> datetime | None:
@@ -29,7 +30,12 @@ def fila(r) -> list:
             c.get("lider_nombre", ""), _f(c.get("creado")), _f(c.get("vence")), _f(c.get("tomado")),
             _f(c.get("cerrado")), estado, c.get("resultado", ""), c.get("motivo", ""), a_tiempo, ("Sí" if c.get("informado") else "No") if c.get("cerrado") else "",
             len(c.get("alertas") or []), len(c.get("dias_alerta") or []),
-            _f(c.get("escalado_ejecutivo")), "Sí" if c.get("rellamada_de") else "", c.get("nota_cierre", "")]
+            _f(c.get("escalado_ejecutivo")), "Sí" if c.get("rellamada_de") else "",
+            len(c.get("reasignaciones") or []),
+            " | ".join(f"{(x.get('fecha') or '')[8:10]}/{(x.get('fecha') or '')[5:7]} {(x.get('fecha') or '')[11:16]} "
+                       f"{x.get('de', '')} → {x.get('a', '')} ({x.get('por', '')}: {x.get('motivo', '')})"
+                       for x in c.get("reasignaciones") or []),
+            _f(c.get("sin_lider_avisado")), c.get("nota_cierre", "")]
 
 
 def filtrar(recs: list, desde: datetime | None = None, hasta: datetime | None = None, tipo: str = "",
@@ -77,7 +83,7 @@ def exportar_excel(recs: list, ruta: str, titulo: str) -> str:
     for r in recs:
         ws.append(fila(r))
         n = ws.max_row
-        for col in (7, 8, 9, 10, 18):
+        for col in (7, 8, 9, 10, 18, 22):
             ws.cell(row=n, column=col).number_format = "dd/mm/yyyy hh:mm"
         if ws.cell(row=n, column=11).value == "vencido" or ws.cell(row=n, column=14).value == "No":
             for col in range(1, len(COLUMNAS) + 1):
@@ -95,8 +101,10 @@ def exportar_excel(recs: list, ruta: str, titulo: str) -> str:
     eventos = []
     for r in recs:
         c = r.caso
+        reasig = c.get("reasignaciones") or []
+        primero = reasig[0].get("de") if reasig else c.get("lider_nombre")
         eventos.append((c.get("creado", ""), r, c.get("creado_por_nombre", ""), "Caso registrado"
-                        + (f" y derivado a {c.get('lider_nombre')}" if c.get("lider_nombre") and c.get("lider") != c.get("creado_por") else "")))
+                        + (f" y derivado a {primero}" if primero and c.get("lider") != c.get("creado_por") else "")))
         for b in r.bitacora or []:
             eventos.append((b.get("fecha", ""), r, b.get("por_nombre", ""), b.get("texto", "")))
         for a in c.get("alertas") or []:
@@ -104,6 +112,16 @@ def exportar_excel(recs: list, ruta: str, titulo: str) -> str:
                             .get(a.get("nivel"), f"Alerta: {a.get('nivel')}")))
         if c.get("escalado_ejecutivo"):
             eventos.append((c["escalado_ejecutivo"], r, "Enaap", "Escalado al ejecutivo (vencido)"))
+        textos_bit = {b.get("texto", "") for b in r.bitacora or []}
+        fechas_bit = {(b.get("fecha", "")[:16]) for b in r.bitacora or []
+                      if b.get("texto", "").startswith(("Reasignó", "Cobertura"))}
+        for x in reasig:
+            if (x.get("fecha", "")[:16]) in fechas_bit:       # ya esta en la bitacora
+                continue
+            eventos.append((x.get("fecha", ""), r, x.get("por", ""),
+                            f"Reasignado de {x.get('de', '')} a {x.get('a', '')} ({x.get('motivo', '')})"))
+        if c.get("sin_lider_avisado") and not any(t.startswith("Sin líder") for t in textos_bit):
+            eventos.append((c["sin_lider_avisado"], r, "Enaap", "Sin líder disponible: se avisó al ejecutivo"))
     for f, r, quien, texto in sorted(eventos, key=lambda e: e[0]):
         wb2.append([_f(f), r.titulo, r.caso.get("tipo", ""), r.caso.get("numero", ""), quien, texto])
         wb2.cell(row=wb2.max_row, column=1).number_format = "dd/mm/yyyy hh:mm"
@@ -166,7 +184,7 @@ def html_reporte(recs: list, titulo: str) -> str:
             html.escape(f[5][:18]), f"{f[6]:%d/%m %H:%M}" if f[6] else "", f"{f[7]:%d/%m %H:%M}" if f[7] else "",
             f"{f[9]:%d/%m %H:%M}" if f[9] else "", f"<b style='color:{color.get(est, '#16301F')}'>{est}</b>",
             html.escape(f[11]) + (f" · {html.escape(f[12])}" if f[12] else ""), f[13], f[16] or "",
-            "🔁" if f[18] else ""]) + "</tr>")
+            (f"↪{f[19]}" if f[19] else "") + (" ⚠" if f[21] else "") + (" 🔁" if f[18] else "")]) + "</tr>")
     cab = "".join(f"<th style='background:#188A5C;color:white;padding:3px;text-align:left'>{x}</th>" for x in
                   ["Tipo", "N°", "Cliente", "Título", "Agente", "Líder", "Creado", "Vence", "Cerrado", "Estado",
                    "Resultado / motivo", "A tiempo", "Días alerta", ""])
@@ -184,6 +202,8 @@ def html_reporte(recs: list, titulo: str) -> str:
             f"<table width='100%' cellspacing='0'><tr>{cab}</tr>{''.join(filas)}</table>"
             + ("<p style='color:#6B8577'>(se muestran los primeros 400; el Excel trae todos)</p>" if len(recs) > 400 else "")
             + _metricas_html(recs)
+            + "<p style='color:#6B8577'>↪N = reasignado N veces · ⚠ = sin líder disponible, se avisó al ejecutivo · "
+              "🔁 = rellamada</p>"
             + "<p style='color:#8AA597'>La bitácora completa (comentarios, alertas y escalamientos) está en el Excel.</p>"
             "</body></html>")
 

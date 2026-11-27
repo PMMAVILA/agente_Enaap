@@ -283,17 +283,22 @@ Para que ningún caso pierda seguimiento ni se quede en un correo sin leer:
    ejecutivo (una vez al día). Si el mismo N° de caso o el mismo cliente vuelve con un caso nuevo
    en los últimos 3 días, el caso se marca «🔁» y también se alerta al líder y al ejecutivo.
 
-10. **Plazos en horario laboral** (por tipo, columna «Horario laboral» en Tipos de caso; viene
-    marcado en NC, OCC y Escalamiento de visita): el plazo cuenta solo dentro de tu jornada y en días
-    hábiles (con feriados). Una NC registrada el viernes a las 17:00 vence el lunes a las 10:00; una
-    OCC de «48 horas» son **2 días hábiles** a la misma hora.
+10. **Plazos en días hábiles** (lunes a **sábado**, sin domingos ni feriados; no «útiles»): por tipo,
+    columna «Horario laboral» en Tipos de caso (marcado en NC, OCC y Escalamiento de visita). El plazo
+    corre dentro del horario de lunes a viernes (tu jornada) y del sábado (09:00–13:00 por defecto,
+    editable en Configuración → Jornada). Una NC registrada el viernes 17:00 vence el **sábado 10:30**;
+    una OCC de «48 horas» son **2 días hábiles** a la misma hora (viernes 10:00 → lunes 10:00).
 11. **Líder sugerido y de turno**: al registrar, Enaap propone tu líder habitual; si está ausente,
     desconectado o fuera de su horario (almuerzo, salida), propone al **líder de turno** de esa franja
     (Tablero → Más → «Líder de turno…», lo define un líder autorizado) u otro disponible.
-12. **Cobertura automática**: si el líder no toma el caso en 15 min (o el 25 % del plazo, lo que sea
-    menor; se configura en Configuración → Jornada) o está ausente/desconectado, el caso pasa al
-    siguiente líder disponible (primero el de turno), hasta 2 veces. Queda en la bitácora y se avisa
-    a los dos líderes.
+12. **Si el líder no está, pasa a otro o al ejecutivo**: si no toma el caso en 15 min (o el 25 % del
+    plazo, lo que sea menor) o está ausente, desconectado o fuera de su horario, el caso pasa al
+    siguiente líder disponible (primero el de turno), hasta 2 veces. **Si no hay ningún líder
+    disponible, se avisa al ejecutivo** con un pop-up «⚠ Caso sin líder disponible» y el botón
+    **↪ Reasignar…** (también en Casos del equipo → «↪ Reasignar a otro líder…»). Cada paso queda en el
+    reporte: columnas «Reasignaciones», «Detalle de reasignaciones» (de quién a quién, quién y por qué)
+    y «Sin líder: aviso al ejecutivo», más cada evento en la hoja «Bitácora»; en el PDF ↪N y ⚠. El agente
+    sigue viendo su caso aunque lo muevan.
 13. **Promesa al cliente**: al registrar («Le prometí respuesta para el…») o con clic derecho →
     «📞 Promesa al cliente…». Pop-up 30 min antes y a la hora a quien tiene el caso (y al agente); si
     pasan 15 min sin «✔ Ya le respondí», se marca **incumplida** y se alerta al líder.

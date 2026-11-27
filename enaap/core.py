@@ -299,6 +299,8 @@ class Nucleo(QObject):
                 pass
         from . import feriados
         feriados.poner_extra(cfg.dias_no_laborables, getattr(self, "_feriados_red", []))
+        from . import casos as _casos
+        _casos.configurar(cfg.casos_sabado_habil, cfg.sabado_inicio, cfg.sabado_fin)
         self.agenda.reconfigurar(cfg)
         self.google = None
         if cfg.puede("google"):
@@ -799,13 +801,17 @@ class Nucleo(QObject):
         nota = {"fecha": ahora.isoformat(timespec="seconds"), "por": self.cfg.usuario, "por_nombre": "Enaap",
                 "texto": f"Cobertura: pasó de {suyo.asignado_a_nombre or suyo.asignado_a} a {nombre} ({motivo})"}
         suyo.bitacora = list(suyo.bitacora or []) + [nota]
+        reg = {"fecha": nota["fecha"], "de": suyo.asignado_a_nombre or suyo.asignado_a, "a": nombre,
+               "por": "Enaap (cobertura)", "motivo": motivo}
         suyo.caso = dict(suyo.caso, lider=nuevo["usuario"], lider_nombre=nombre,
-                         coberturas=list(suyo.caso.get("coberturas") or []) + [nota["texto"]])
+                         coberturas=list(suyo.caso.get("coberturas") or []) + [nota["texto"]],
+                         reasignaciones=list(suyo.caso.get("reasignaciones") or []) + [reg])
         movido = self.agenda.red.reasignar(suyo, nuevo["usuario"], nombre, self.cfg.usuario)
         mio.delegado = {"usuario": nuevo["usuario"], "nombre": nombre, "rec_id": movido.id}
         mio.bloqueado_por = nombre
         mio.caso = dict(mio.caso, lider=nuevo["usuario"], lider_nombre=nombre,
-                        coberturas_de=sorted(ya), coberturas=suyo.caso["coberturas"])
+                        coberturas_de=sorted(ya), coberturas=suyo.caso["coberturas"],
+                        reasignaciones=suyo.caso["reasignaciones"])
         mio.bitacora = list(mio.bitacora or []) + [nota]
         self.agenda.guardar_local(mio)
         self.enviar_aviso(f"📋 Te pasé por cobertura el caso «{suyo.titulo[:70]}» ({motivo}). Tómalo desde Hoy.",
@@ -813,6 +819,85 @@ class Nucleo(QObject):
         self.enviar_aviso(f"↪ El caso «{suyo.titulo[:70]}» pasó a {nombre} por cobertura ({motivo}).",
                           [suyo.asignado_a], dias=1)
         return True
+
+    def _avisar_sin_lider(self, mio: Recordatorio, suyo: Recordatorio, motivo: str) -> None:
+        """(hilo de red) Ningun otro lider disponible: se avisa al ejecutivo para que lo reasigne."""
+        ahora = datetime.now().isoformat(timespec="seconds")
+        ejecutivos = self.ejecutivos()
+        texto = (f"Sin líder disponible ({motivo}): se avisó al ejecutivo para reasignar" if ejecutivos else
+                 f"Sin líder disponible ({motivo}) y no hay ejecutivo registrado")
+        evento = {"fecha": ahora, "por": self.cfg.usuario, "por_nombre": "Enaap", "texto": texto}
+
+        def marcar(items):
+            for x in items:
+                if x.id == suyo.id:
+                    x.caso = dict(x.caso, sin_lider_avisado=ahora)
+                    x.bitacora = list(x.bitacora or []) + [evento]
+                    x.tocar("sin líder disponible", self.cfg.usuario)
+            return items
+        try:
+            self.agenda.red.modificar_agenda(suyo.asignado_a, marcar)
+        except (OSError, TimeoutError):
+            pass
+        mio.caso = dict(mio.caso, sin_lider_avisado=ahora)
+        mio.bitacora = list(mio.bitacora or []) + [evento]
+        self.agenda.guardar_local(mio)
+        if ejecutivos:
+            from .casos import estado, texto_restante
+            self.enviar_aviso(f"⚠ Caso sin líder disponible: «{suyo.titulo[:80]}» ({motivo}; "
+                              f"{texto_restante(estado(suyo.caso)[1])}). Reasígnalo a un líder.", ejecutivos,
+                              urgente=True, dias=2,
+                              extra={"tipo": "caso_sin_lider", "caso_id": suyo.id, "duenio": suyo.asignado_a,
+                                     "titulo": suyo.titulo, "caso_tipo": suyo.caso.get("tipo", ""),
+                                     "lider": suyo.asignado_a_nombre or suyo.asignado_a, "motivo": motivo})
+
+    def reasignar_caso(self, caso_id: str, duenio: str, nuevo: dict, motivo: str = "") -> None:
+        """Ejecutivo o lider: pasa un caso (que esta en la agenda de `duenio`) a otro lider. Queda en el reporte."""
+        nombre = nuevo.get("nombre") or nuevo["usuario"]
+
+        def tarea():
+            if not self.agenda.red.disponible:
+                raise OSError("Carpeta de red no disponible")
+            rec = next((x for x in self.agenda.red.agenda(duenio) if x.id == caso_id and x.pendiente), None)
+            if rec is None:
+                raise OSError("Ese caso ya no está pendiente (quizás ya lo tomaron o cerraron)")
+            ahora = datetime.now().isoformat(timespec="seconds")
+            reg = {"fecha": ahora, "de": rec.asignado_a_nombre or rec.asignado_a, "a": nombre,
+                   "por": self.cfg.nombre_visible, "motivo": motivo or "reasignado por el líder/ejecutivo"}
+            rec.caso = dict(rec.caso, lider=nuevo["usuario"], lider_nombre=nombre, tomado=None,
+                            reasignaciones=list(rec.caso.get("reasignaciones") or []) + [reg])
+            rec.bitacora = list(rec.bitacora or []) + [{"fecha": ahora, "por": self.cfg.usuario,
+                                                        "por_nombre": self.cfg.nombre_visible,
+                                                        "texto": f"Reasignó el caso de {reg['de']} a {nombre}"
+                                                        + (f" ({motivo})" if motivo else "")}]
+            self.agenda.red.reasignar(rec, nuevo["usuario"], nombre, self.cfg.usuario)
+            para = [u for u in {nuevo["usuario"], rec.caso.get("creado_por"), duenio} if u and u != self.cfg.usuario]
+            if para:
+                self.enviar_aviso(f"↪ {self.cfg.nombre_visible} reasignó el caso «{rec.titulo[:70]}» a {nombre}.",
+                                  para, urgente=nuevo["usuario"] in para, dias=1)
+            self._refrescar_equipo()
+        self._en_fondo(tarea)
+
+    def _seguir_caso_reasignado(self, r: Recordatorio, agendas: dict) -> Optional[Recordatorio]:
+        """(hilo de red) El caso que derive se movio a otro lider: lo encuentro y actualizo mi seguimiento."""
+        for u in [x["usuario"] for x in self.lideres() + [{"usuario": e} for e in self.ejecutivos()]]:
+            if u == r.delegado.get("usuario"):
+                continue
+            if u not in agendas:
+                try:
+                    agendas[u] = {x.id: x for x in self.agenda.red.agenda(u)}
+                except OSError:
+                    agendas[u] = {}
+            x = agendas[u].get(r.delegado["rec_id"])
+            if x is not None and x.estado != "reasignado":
+                nombre = x.asignado_a_nombre or u
+                r.delegado = dict(r.delegado, usuario=u, nombre=nombre)
+                r.bloqueado_por = nombre
+                r.caso = dict(r.caso, lider=u, lider_nombre=nombre, reasignaciones=x.caso.get("reasignaciones", []),
+                              tomado=x.caso.get("tomado"))
+                self.agenda.guardar_local(r)
+                return x
+        return None
 
     def metricas_casos(self, recs: list | None = None) -> dict:
         from .casos import metricas
@@ -908,6 +993,8 @@ class Nucleo(QObject):
         ejecutivos = self.ejecutivos()
         for r in [x for x in self.agenda.pendientes() if x.caso.get("seguimiento") and x.delegado.get("rec_id")]:
             suyo = agendas.get(r.delegado.get("usuario"), {}).get(r.delegado["rec_id"])
+            if suyo is not None and suyo.estado == "reasignado":
+                suyo = self._seguir_caso_reasignado(r, agendas)
             if suyo is None:
                 continue
             cambio = False
@@ -933,6 +1020,9 @@ class Nucleo(QObject):
                     motivo = "ausente o desconectado"
                 if motivo and self._cubrir_caso(r, suyo, motivo):
                     continue
+                if motivo and not r.caso.get("sin_lider_avisado"):
+                    self._avisar_sin_lider(r, suyo, motivo)
+                    cambio = True
             e, _ = estado(suyo.caso)
             if e == "vencido" and not suyo.caso.get("escalado_ejecutivo") and not r.caso.get("escalado_ejecutivo"):
                 marcado = []
@@ -2080,7 +2170,8 @@ class Nucleo(QObject):
         d["ausente_motivo"] = self.cfg.ausencia_motivo if self.cfg.ausencia_estado else ""
         d["ausencia"] = AU.resumen(self.cfg)
         d["jornada"] = {"inicio": self.cfg.jornada_inicio, "fin": self.cfg.jornada_fin, "almuerzo": self.cfg.almuerzo,
-                        "almuerzo_min": self.cfg.almuerzo_min}
+                        "almuerzo_min": self.cfg.almuerzo_min, "sabado_inicio": self.cfg.sabado_inicio,
+                        "sabado_fin": self.cfg.sabado_fin}
         if self.cfg.pulso_fecha == date.today().isoformat() and self.cfg.pulso_valor:
             d["pulso"] = self.cfg.pulso_valor
         if self.reto_actual:

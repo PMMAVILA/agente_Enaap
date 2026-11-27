@@ -52,13 +52,19 @@ def test_plazos_por_tipo():
     assert CA.estado(caso, c + timedelta(minutes=100))[0] == "rojo"
     assert CA.estado(caso, c + timedelta(minutes=130))[0] == "vencido"
     assert CA.texto_restante(timedelta(minutes=-75)) == "venció hace 1 h 15 min"
-    # en horario laboral (por defecto): viernes 17:00 + 2 h -> lunes 10:00; OCC 48 h = 2 dias habiles
-    assert CA.vencimiento(TH["NC"], datetime(2026, 11, 27, 17, 0), "17:30", "08:30") == datetime(2026, 11, 30, 10, 0)
-    assert CA.vencimiento(TH["OCC"], datetime(2026, 11, 27, 10, 0), "17:30", "08:30") == datetime(2026, 12, 1, 10, 0)
-    assert CA.vencimiento(TH["OCC"], datetime(2026, 11, 27, 19, 0), "17:30", "08:30") == datetime(2026, 12, 2, 8, 30)
+    # dias HABILES = lunes a sabado (sabado 09:00-13:00), sin domingos ni feriados
+    assert CA.vencimiento(TH["NC"], datetime(2026, 11, 27, 17, 0), "17:30", "08:30") == datetime(2026, 11, 28, 10, 30)
+    assert CA.vencimiento(TH["NC"], datetime(2026, 11, 28, 12, 30), "17:30", "08:30") == datetime(2026, 11, 30, 10, 0)
+    assert CA.vencimiento(TH["OCC"], datetime(2026, 11, 27, 10, 0), "17:30", "08:30") == datetime(2026, 11, 30, 10, 0)
+    assert CA.vencimiento(TH["OCC"], datetime(2026, 11, 27, 19, 0), "17:30", "08:30") == datetime(2026, 12, 1, 9, 0)
+    CA.configurar(sabado_habil=False)                                     # si el sabado no fuera habil
+    try:
+        assert CA.vencimiento(TH["NC"], datetime(2026, 11, 27, 17, 0), "17:30", "08:30") == datetime(2026, 11, 30, 10, 0)
+    finally:
+        CA.configurar(sabado_habil=True)
     assert CA.vencimiento(TH["Escalamiento de visita"], datetime(2026, 12, 7, 17, 0), "17:30", "08:30") == \
         datetime(2026, 12, 10, 9, 0)                                         # 8 y 9 de diciembre son feriados
-    assert CA.plazo_texto(TH["OCC"]) == "2 días hábiles" and CA.plazo_texto(TH["NC"]) == "2 horas laborales"
+    assert CA.plazo_texto(TH["OCC"]) == "2 días hábiles" and CA.plazo_texto(TH["NC"]) == "2 horas hábiles"
     assert CA.habiles({"nombre": "OCC", "plazo": "48"})                    # tipos guardados antes: por defecto
     assert CA.detectar_numero("RE: Ticket #45210 de Pérez") == "45210"
     assert "Cliente: Pérez" in CA.completar_plantilla(T["NC"]["plantilla"], "Pérez", "45210")
@@ -196,9 +202,12 @@ def test_rellamada_y_reincidencia(tmp_path, monkeypatch):
     c = CA.registrar_alerta({}, "por_vencer", datetime(2026, 11, 26, 10))
     c = CA.registrar_alerta(c, "vencido", datetime(2026, 11, 27, 9))
     assert CA.dias_seguidos(c, date(2026, 11, 27)) == 2
-    c2 = CA.registrar_alerta({}, "vencido", datetime(2026, 11, 27, 9))
-    c2 = CA.registrar_alerta(c2, "vencido", datetime(2026, 11, 30, 9))       # viernes y lunes: seguidos (hábiles)
+    c2 = CA.registrar_alerta({}, "vencido", datetime(2026, 11, 28, 9))
+    c2 = CA.registrar_alerta(c2, "vencido", datetime(2026, 11, 30, 9))       # sabado y lunes: seguidos (domingo no cuenta)
     assert CA.dias_seguidos(c2, date(2026, 11, 30)) == 2
+    c3 = CA.registrar_alerta({}, "vencido", datetime(2026, 11, 27, 9))
+    c3 = CA.registrar_alerta(c3, "vencido", datetime(2026, 11, 30, 9))       # viernes y lunes: falta el sabado
+    assert CA.dias_seguidos(c3, date(2026, 11, 30)) == 1
     lid = _nucleo(tmp_path, monkeypatch, red, "supervisor", "lider", "Luis Líder")
     av2 = []
     monkeypatch.setattr(lid, "enviar_aviso", lambda t, p, urgente=False, dias=1, extra=None: av2.append((t, p, extra)))
@@ -365,3 +374,49 @@ def test_promesa_al_cliente(tmp_path, monkeypatch):
     r2 = lid.casos()[0]
     lid.cumplir_promesa(r2)
     assert CA.estado_promesa(r2.caso) == "cumplida"
+
+
+
+def test_sin_lider_avisa_al_ejecutivo_y_reasigna(tmp_path, monkeypatch):
+    red = tmp_path / "red"
+    red.mkdir()
+    ag = _nucleo(tmp_path, monkeypatch, red, "agente", "agente", "Ana Agente")
+    avisos = []
+    monkeypatch.setattr(ag, "enviar_aviso", lambda t, p, urgente=False, dias=1, extra=None: avisos.append((t, p, extra)))
+    mio = ag.crear_caso(T["OCC"], "Reclamo", "", lider={"usuario": "lider", "nombre": "Luis Líder"})
+    viejo = (datetime.now() - timedelta(hours=2)).isoformat()
+    ag.usuarios_red = [{"usuario": "lider", "nombre": "Luis Líder", "perfil": "supervisor", "ultima_conexion": viejo},
+                       {"usuario": "jefe", "nombre": "Eva Ejecutiva", "perfil": "ejecutivo"}]
+    monkeypatch.setattr(ag, "_refrescar_equipo", lambda: None)
+    ag._revisar_delegados()                                              # el lider esta desconectado y no hay otro
+    sin = [x for x in avisos if x[2] and x[2].get("tipo") == "caso_sin_lider"]
+    assert len(sin) == 1 and sin[0][1] == ["jefe"] and sin[0][2]["duenio"] == "lider"
+    ag._revisar_delegados()
+    assert len([x for x in avisos if x[2] and x[2].get("tipo") == "caso_sin_lider"]) == 1   # una sola vez
+    carpeta = CarpetaCompartida(str(red))
+    suyo = [r for r in carpeta.agenda("lider") if r.caso][0]
+    assert suyo.caso["sin_lider_avisado"] and "se avisó al ejecutivo" in suyo.bitacora[-1]["texto"]
+    # el ejecutivo lo reasigna
+    eje = _nucleo(tmp_path, monkeypatch, red, "ejecutivo", "jefe", "Eva Ejecutiva")
+    monkeypatch.setattr(eje, "enviar_aviso", lambda *a, **k: None)
+    monkeypatch.setattr(eje, "_refrescar_equipo", lambda: None)
+    eje.reasignar_caso(suyo.id, "lider", {"usuario": "lider2", "nombre": "Rosa Líder"}, "Luis no está")
+    nuevo = [r for r in carpeta.agenda("lider2") if r.caso][0]
+    assert nuevo.caso["lider"] == "lider2" and nuevo.caso["reasignaciones"][-1]["por"] == "Eva Ejecutiva"
+    assert [r for r in carpeta.agenda("lider") if r.caso][0].estado == "reasignado"
+    # el agente sigue el caso movido
+    ag.usuarios_red.append({"usuario": "lider2", "nombre": "Rosa Líder", "perfil": "supervisor",
+                            "ultima_conexion": datetime.now().isoformat()})
+    ag._revisar_delegados()
+    mio = [r for r in ag.agenda.mis_recordatorios() if r.id == mio.id][0]
+    assert mio.pendiente and mio.delegado["usuario"] == "lider2" and mio.caso["lider_nombre"] == "Rosa Líder"
+    # queda en el reporte
+    from enaap import bitacora_casos as BC
+    from openpyxl import load_workbook
+    ruta = BC.exportar_excel([nuevo], str(tmp_path / "r.xlsx"), "x")
+    wb = load_workbook(ruta)
+    cab = [c.value for c in wb["Casos"][4]]
+    assert wb["Casos"].cell(row=5, column=cab.index("Reasignaciones") + 1).value == 1
+    assert wb["Casos"].cell(row=5, column=cab.index("Sin líder: aviso al ejecutivo") + 1).value is not None
+    eventos = [row[5] for row in wb["Bitácora"].iter_rows(min_row=2, values_only=True)]
+    assert any("Luis Líder a Rosa Líder" in e for e in eventos)

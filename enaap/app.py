@@ -396,6 +396,15 @@ class App:
 
     def _accion_caso(self, clave, dato):
         if isinstance(dato, dict):                       # aviso al ejecutivo
+            if clave == "reasignar" and dato.get("caso_id"):
+                from .ui.casos import elegir_lider
+                u = elegir_lider(self.n, None, excluir=dato.get("duenio", ""))
+                if u:
+                    self.n.reasignar_caso(dato["caso_id"], dato.get("duenio", ""), u,
+                                          f"sin líder disponible ({dato.get('motivo', '')})")
+                    self.overlay.decir(f"Listo: el caso pasa a {html.escape(u.get('nombre', ''))}.", 4)
+                else:
+                    return                               # el aviso sigue pendiente
             if clave == "abrir":
                 self.abrir_panel()
                 if hasattr(self.panel, "tablero"):
@@ -420,6 +429,11 @@ class App:
             self.overlay.decir("Anotado: promesa cumplida ✔", 3)
 
     def _aviso_recibido(self, a):
+        if a.get("tipo") == "caso_sin_lider":
+            lineas = [f"Tipo: {a.get('caso_tipo', '')}", f"Estaba con: {a.get('lider', '')}",
+                      f"Motivo: {a.get('motivo', '')}", "Reasígnalo a un líder disponible."]
+            self._popup("sin_lider", a.get("titulo") or "Caso sin líder", lineas, a)
+            return
         if a.get("tipo") == "caso_reincidente":
             lineas = [f"Tipo: {a.get('caso_tipo', '')}", f"Líder: {a.get('lider', '')}" if a.get("lider") else "",
                       a.get("texto", "")]

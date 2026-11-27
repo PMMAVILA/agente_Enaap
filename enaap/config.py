@@ -178,7 +178,10 @@ class Config:
     tipos_caso: list = field(default_factory=list)   # [] = los de casos.TIPOS_DEFECTO (o los del equipo en red)
     caso_lider: str = ""
     perfil_establecido: str = ""
-    caso_cobertura_min: int = 15       # si el lider no toma el caso en este tiempo (o no esta), pasa a otro
+    caso_cobertura_min: int = 15
+    casos_sabado_habil: bool = True    # plazos de casos en dias HABILES: lunes a sabado (no utiles)
+    sabado_inicio: str = "09:00"
+    sabado_fin: str = "13:00"       # si el lider no toma el caso en este tiempo (o no esta), pasa a otro
     reporte_casos: str = ""            # "" | diario | semanal: el PDF de casos llega por correo (lideres)
     reporte_casos_para: str = ""
     reporte_casos_ultimo: str = ""       # ultimo perfil validado (al que se vuelve si se intenta uno no autorizado)               # ultimo lider (supervisor) al que derive un caso

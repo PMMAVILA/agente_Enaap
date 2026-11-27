@@ -280,6 +280,7 @@ class PopupCaso(QFrame):
                "ejecutivo": ("#C0433C", "#FBE7E5", "⛔ Caso vencido en tu equipo"),
                "reincidente": ("#7A1F1A", "#F6D9D6", "🔁 Caso reincidente"),
                "reincidente_aviso": ("#7A1F1A", "#F6D9D6", "🔁 Reincidencia en tu equipo"),
+               "sin_lider": ("#C0433C", "#FBE7E5", "⚠ Caso sin líder disponible"),
                "promesa": ("#3E7CB1", "#E6EEF7", "📞 Promesa al cliente"),
                "promesa_incumplida": ("#C0433C", "#FBE7E5", "📞 Promesa al cliente incumplida")}
 
@@ -298,15 +299,18 @@ class PopupCaso(QFrame):
             v.addWidget(QLabel(html.escape(x), wordWrap=True))
         fila = QHBoxLayout()
         botones = []
-        if nivel in ("promesa", "promesa_incumplida"):
+        if nivel == "sin_lider":
+            botones += [("reasignar", "↪ Reasignar…", False), ("abrir", "Ver tablero", True)]
+        elif nivel in ("promesa", "promesa_incumplida"):
             botones += [("abrir", "Ver", True), ("cumplida", "✔ Ya le respondí", False)]
-        elif nivel not in ("ejecutivo", "reincidente_aviso"):
+        elif nivel not in ("ejecutivo", "reincidente_aviso", "sin_lider"):
             if not tomado:
                 botones.append(("tomar", "✋ Lo tomo", False))
             botones += [("abrir", "Ver", True), ("cerrar", "Cerrar caso", True)]
         else:
             botones.append(("abrir", "Ver tablero", True))
-        botones.append(("luego", "En 10 min" if nivel not in ("ejecutivo", "reincidente_aviso") else "Entendido", True))
+        if nivel != "sin_lider":
+            botones.append(("luego", "En 10 min" if nivel not in ("ejecutivo", "reincidente_aviso") else "Entendido", True))
         for clave, texto, sec in botones:
             b = QPushButton(texto)
             b.setProperty("secundario", sec)
@@ -520,6 +524,11 @@ class DialogoCasosEquipo(QDialog):
         abajo.addWidget(QLabel("El reporte respeta los filtros. El Excel trae además la bitácora completa "
                                "(comentarios, alertas y escalamientos).", objectName="sub"))
         abajo.addStretch(1)
+        self.b_reasig = QPushButton("↪ Reasignar a otro líder…")
+        self.b_reasig.setProperty("secundario", True)
+        self.b_reasig.setVisible(nucleo.soy_lider())
+        self.b_reasig.clicked.connect(self._reasignar)
+        abajo.addWidget(self.b_reasig)
         self.b_pdf, self.b_xls = QPushButton("Exportar PDF"), QPushButton("Exportar Excel")
         for b in (self.b_pdf, self.b_xls):
             b.setProperty("secundario", True)
@@ -607,6 +616,23 @@ class DialogoCasosEquipo(QDialog):
             from .detalle import DialogoDetalle
             r = self._recs[fila]
             DialogoDetalle(self.n, r, "", self, ajena=r.asignado_a != self.n.cfg.usuario).exec()
+
+    def _reasignar(self):
+        fila = self.t.currentRow()
+        if not (0 <= fila < len(self._recs)):
+            QMessageBox.information(self, "Reasignar", "Elige un caso de la lista.")
+            return
+        r = self._recs[fila]
+        if not r.pendiente or r.caso.get("cerrado"):
+            QMessageBox.information(self, "Reasignar", "Ese caso ya está cerrado.")
+            return
+        u = elegir_lider(self.n, self, excluir=r.asignado_a)
+        if u:
+            from PySide6.QtWidgets import QInputDialog
+            motivo, _ = QInputDialog.getText(self, "Reasignar", "Motivo (queda en el reporte):",
+                                             text="El líder no está disponible")
+            self.n.reasignar_caso(r.id, r.asignado_a, u, motivo.strip())
+            QMessageBox.information(self, "Reasignar", f"Listo: «{r.titulo[:50]}» pasa a {u.get('nombre', '')}.")
 
     def _exportar(self, fmt: str):
         if not self.n.soy_lider():
@@ -812,3 +838,20 @@ class PantallaVivo(QDialog):
                 if j == 5:
                     it.setForeground(QColor(color.get(e, "#E8F3EC")))
                 self.lista.setItem(i, j, it)
+
+
+def elegir_lider(nucleo, parent=None, excluir: str = "") -> dict | None:
+    """Lista de lideres con su disponibilidad, para reasignar un caso."""
+    from PySide6.QtWidgets import QInputDialog
+    ahora = datetime.now()
+    lideres = [u for u in nucleo.lideres() if u["usuario"] != excluir]
+    if nucleo.cfg.perfil == "supervisor" and nucleo.cfg.usuario != excluir:
+        lideres.append({"usuario": nucleo.cfg.usuario, "nombre": nucleo.cfg.nombre_visible + " (yo)",
+                        "ultima_conexion": ahora.isoformat()})
+    if not lideres:
+        QMessageBox.information(parent, "Reasignar", "No hay otros líderes registrados en Enaap.")
+        return None
+    etiquetas = [f"{u.get('nombre') or u['usuario']} — {'disponible' if CA.disponible(u, ahora) else 'no disponible'}"
+                 for u in lideres]
+    elec, ok = QInputDialog.getItem(parent, "Reasignar caso", "¿A qué líder se lo paso?", etiquetas, 0, False)
+    return lideres[etiquetas.index(elec)] if ok else None

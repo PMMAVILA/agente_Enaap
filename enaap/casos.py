@@ -33,6 +33,39 @@ TIPOS_DEFECTO = [
 
 RESULTADOS_DEFECTO = ["Atendido", "Rechazado"]
 
+# Calendario de los plazos de casos: dias HABILES = lunes a sabado (no «utiles», lunes a viernes),
+# sin domingos ni feriados. El sabado tiene su propio horario.
+CALENDARIO = {"sabado_habil": True, "sabado_inicio": "09:00", "sabado_fin": "13:00"}
+
+
+def configurar(sabado_habil: bool = True, sabado_inicio: str = "09:00", sabado_fin: str = "13:00") -> None:
+    CALENDARIO.update(sabado_habil=bool(sabado_habil), sabado_inicio=sabado_inicio or "09:00",
+                      sabado_fin=sabado_fin or "13:00")
+
+
+def es_dia_habil(d) -> bool:
+    """Dia habil para los plazos de casos: lunes a sabado (si el sabado es habil), sin feriados."""
+    from .feriados import feriado
+    d = d.date() if isinstance(d, datetime) else d
+    ultimo = 5 if CALENDARIO["sabado_habil"] else 4
+    return d.weekday() <= ultimo and not feriado(d)
+
+
+def horario_del_dia(d, jornada_inicio: str, jornada_fin: str) -> tuple[time, time]:
+    d = d.date() if isinstance(d, datetime) else d
+    if d.weekday() == 5:
+        return _hora(CALENDARIO["sabado_inicio"], "09:00"), _hora(CALENDARIO["sabado_fin"], "13:00")
+    return _hora(jornada_inicio, "08:30"), _hora(jornada_fin, "17:30")
+
+
+def sumar_dias_habiles(desde: datetime, n: int) -> datetime:
+    x = desde
+    for _ in range(max(0, n)):
+        x += timedelta(days=1)
+        while not es_dia_habil(x):
+            x += timedelta(days=1)
+    return x
+
 
 def resultados(tipo: dict | None, nombre_tipo: str = "") -> list[str]:
     """Respuestas posibles al cerrar un caso de ese tipo (Cancelación: Ingresado / Retenido)."""
@@ -64,7 +97,7 @@ def plazo_texto(tipo: dict) -> str:
     if hab and h >= 24 and h % 24 == 0:
         return f"{int(h // 24)} día{'s' if h != 24 else ''} hábil{'es' if h != 24 else ''}"
     txt = f"{int(round(h * 60))} min" if h < 1 else f"{int(h) if h == int(h) else h} hora{'s' if h != 1 else ''}"
-    return txt + ((" laboral" if h == 1 else " laborales") if hab else "")
+    return txt + ((" hábil" if h == 1 else " hábiles") if hab else "")
 
 
 def habiles(tipo: dict | None) -> bool:
@@ -77,16 +110,15 @@ def habiles(tipo: dict | None) -> bool:
 
 def sumar_horas_laborales(desde: datetime, horas: float, jornada_inicio: str = "08:30",
                           jornada_fin: str = "17:30") -> datetime:
-    """`horas` de trabajo contadas solo dentro de la jornada, en dias habiles (con feriados)."""
-    from .feriados import es_habil
-    ini_t, fin_t = _hora(jornada_inicio, "08:30"), _hora(jornada_fin, "17:30")
+    """`horas` de trabajo contadas solo dentro del horario, en dias habiles (lunes a sabado, sin feriados)."""
     resto = timedelta(hours=horas)
     actual = desde
     for _ in range(400):
         d = actual.date()
+        ini_t, fin_t = horario_del_dia(d, jornada_inicio, jornada_fin)
         inicio, fin = datetime.combine(d, ini_t), datetime.combine(d, fin_t)
-        if not es_habil(d) or actual >= fin:
-            actual = datetime.combine(d + timedelta(days=1), ini_t)
+        if not es_dia_habil(d) or actual >= fin:
+            actual = datetime.combine(d + timedelta(days=1), time(0, 0))
             continue
         if actual < inicio:
             actual = inicio
@@ -94,7 +126,7 @@ def sumar_horas_laborales(desde: datetime, horas: float, jornada_inicio: str = "
         if resto <= disponible:
             return actual + resto
         resto -= disponible
-        actual = datetime.combine(d + timedelta(days=1), ini_t)
+        actual = datetime.combine(d + timedelta(days=1), time(0, 0))
     return actual
 
 
@@ -102,7 +134,7 @@ def vencimiento(tipo: dict, creado: datetime, jornada_fin: str = "17:30", jornad
     """Momento en que vence un caso de ese tipo creado en `creado`."""
     p = str(tipo.get("plazo", "")).strip()
     if p == "fin_dia":
-        fin = datetime.combine(creado.date(), _hora(jornada_fin, "17:30"))
+        fin = datetime.combine(creado.date(), horario_del_dia(creado, jornada_inicio, jornada_fin)[1])
         return fin if fin > creado + timedelta(minutes=30) else datetime.combine(creado.date(), time(23, 59))
     try:
         horas = float(p)
@@ -111,9 +143,8 @@ def vencimiento(tipo: dict, creado: datetime, jornada_fin: str = "17:30", jornad
     horas = max(0.05, horas)
     if habiles(tipo):
         if horas >= 24 and horas % 24 == 0:              # «48 horas» = 2 dias habiles, a la misma hora
-            from .feriados import sumar_habiles
             inicio = sumar_horas_laborales(creado, 0, jornada_inicio, jornada_fin)   # si llega fuera de horario
-            return sumar_habiles(inicio, int(horas // 24))
+            return sumar_dias_habiles(inicio, int(horas // 24))
         return sumar_horas_laborales(creado, horas, jornada_inicio, jornada_fin)
     return creado + timedelta(hours=horas)
 
@@ -237,13 +268,12 @@ def registrar_alerta(caso: dict, nivel: str, ahora: datetime | None = None) -> d
 def dias_seguidos(caso: dict, hoy=None) -> int:
     """Cuantos dias habiles seguidos (terminando hoy) tuvo alertas el caso."""
     from datetime import date
-    from .feriados import es_habil
     hoy = hoy or date.today()
     dias = {date.fromisoformat(d) for d in caso.get("dias_alerta") or []}
     if hoy not in dias:
         return 0
     n, d = 0, hoy
-    while d in dias or (not es_habil(d) and n):
+    while d in dias or (not es_dia_habil(d) and n):
         if d in dias:
             n += 1
         d -= timedelta(days=1)
@@ -335,12 +365,15 @@ def estado_promesa(caso: dict, ahora: datetime | None = None) -> str:
 # --------------------------------------------------------------------------- lider de turno y cobertura
 def en_horario(jornada: dict | None, ahora: datetime) -> bool:
     """¿El lider esta en su jornada (y fuera del almuerzo)? Sin datos: si."""
-    from .feriados import es_habil
     if not jornada:
         return True
-    if not es_habil(ahora):
+    if not es_dia_habil(ahora):
         return False
-    ini, fin = _hora(jornada.get("inicio", ""), "08:30"), _hora(jornada.get("fin", ""), "17:30")
+    if ahora.weekday() == 5:
+        ini = _hora(jornada.get("sabado_inicio", ""), CALENDARIO["sabado_inicio"])
+        fin = _hora(jornada.get("sabado_fin", ""), CALENDARIO["sabado_fin"])
+    else:
+        ini, fin = _hora(jornada.get("inicio", ""), "08:30"), _hora(jornada.get("fin", ""), "17:30")
     if not (ini <= ahora.time() < fin):
         return False
     try:

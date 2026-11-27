@@ -334,6 +334,13 @@ class FormAjustes(QWidget):
             self.s_cob.setToolTip("Si el líder no toma el caso en este tiempo (o el 25 % del plazo, lo que sea "
                                   "menor), o está ausente/desconectado, el caso pasa al siguiente líder disponible")
             f.addRow("Casos: cobertura si no lo toman en", self.s_cob)
+            self.k_sab = QCheckBox("Plazos de casos en días hábiles (lunes a sábado). Horario del sábado:")
+            self.k_sab.setChecked(cfg.casos_sabado_habil)
+            self.k_sab.setToolTip("Hábiles = lunes a sábado sin domingos ni feriados. Desmárcalo para contar solo "
+                                  "días útiles (lunes a viernes).")
+            self.t_sab_i = hora(cfg.sabado_inicio, "09:00")
+            self.t_sab_f = hora(cfg.sabado_fin, "13:00")
+            f.addRow("", _fila(self.k_sab, self.t_sab_i, QLabel("a"), self.t_sab_f, "stretch"))
             if cfg.perfil in ("supervisor", "ejecutivo"):
                 self.c_repc = QComboBox()
                 for k, t in (("", "No enviarme el reporte de casos"), ("diario", "Reporte de casos por correo: cada día"),
@@ -816,6 +823,9 @@ class FormAjustes(QWidget):
             c.resumen_correo_activo = self.k_resc.isChecked()
             c.resumen_correo_para = self.e_resc.text().strip()
             c.caso_cobertura_min = self.s_cob.value()
+            c.casos_sabado_habil = self.k_sab.isChecked()
+            c.sabado_inicio = self.t_sab_i.time().toString("HH:mm")
+            c.sabado_fin = self.t_sab_f.time().toString("HH:mm")
             if hasattr(self, "c_repc"):
                 c.reporte_casos = self.c_repc.currentData()
                 c.reporte_casos_para = self.e_repc.text().strip()
