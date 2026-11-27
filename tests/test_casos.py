@@ -12,7 +12,7 @@ from enaap.storage import AlmacenLocal, CarpetaCompartida  # noqa: E402
 
 _app = QCoreApplication.instance() or QCoreApplication([])
 T = {t["nombre"]: dict(t, habiles=False) for t in CA.TIPOS_DEFECTO}      # horas corridas: pruebas a cualquier hora
-TH = {t["nombre"]: t for t in CA.TIPOS_DEFECTO}
+TH = {t["nombre"]: dict(t, habiles=True) for t in CA.TIPOS_DEFECTO}   # tipo con «Horario laboral» marcado
 
 
 def _nucleo(tmp_path, monkeypatch, red, perfil, usuario, nombre):
@@ -67,7 +67,13 @@ def test_plazos_por_tipo():
     finally:
         CA.configurar()
     assert CA.plazo_texto(TH["OCC"]) == "2 días hábiles" and CA.plazo_texto(TH["NC"]) == "2 horas hábiles"
-    assert CA.habiles({"nombre": "OCC", "plazo": "48"})                    # tipos guardados antes: por defecto
+    assert not CA.habiles({"nombre": "OCC", "plazo": "48"})                # por defecto: 24 horas del dia
+    assert not any(CA.habiles(t) for t in CA.TIPOS_DEFECTO)
+    c2 = datetime(2026, 11, 27, 17, 0)
+    assert CA.vencimiento(CA.TIPOS_DEFECTO[1], c2, "17:30", "08:30") == datetime(2026, 11, 27, 19, 0)   # NC 2 h corridas
+    assert CA.vencimiento(CA.TIPOS_DEFECTO[2], c2, "17:30", "08:30") == datetime(2026, 11, 29, 17, 0)   # OCC 48 h
+    assert CA.vencimiento(CA.TIPOS_DEFECTO[3], c2, "17:30", "08:30") == datetime(2026, 11, 27, 18, 0)   # visita 1 h
+    assert CA.plazo_texto(CA.TIPOS_DEFECTO[1]) == "2 horas"
     assert CA.detectar_numero("RE: Ticket #45210 de Pérez") == "45210"
     assert "Cliente: Pérez" in CA.completar_plantilla(T["NC"]["plantilla"], "Pérez", "45210")
 

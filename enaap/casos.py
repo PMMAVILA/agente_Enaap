@@ -20,12 +20,12 @@ TIPOS_DEFECTO = [
     {"nombre": "Cancelación", "plazo": "fin_dia", "resultados": ["Ingresado", "Retenido"],
      "plantilla": "Cliente: {cliente}\nN° de caso: {numero}\nMotivo de la cancelación:\nProducto / servicio:\n"
                   "Fecha de solicitud: {fecha}\nObservaciones:"},
-    {"nombre": "NC", "plazo": "2", "habiles": True, "resultados": ["Atendido", "Rechazado"],
+    {"nombre": "NC", "plazo": "2", "habiles": False, "resultados": ["Atendido", "Rechazado"],
      "plantilla": "Cliente: {cliente}\nN° de caso: {numero}\nMonto:\nMotivo de la nota de crédito:\n"
                   "Comprobante relacionado:\nObservaciones:"},
-    {"nombre": "OCC", "plazo": "48", "habiles": True, "resultados": ["Atendido", "Rechazado"],
+    {"nombre": "OCC", "plazo": "48", "habiles": False, "resultados": ["Atendido", "Rechazado"],
      "plantilla": "Cliente: {cliente}\nN° de caso: {numero}\nDetalle de la OCC:\nÁrea responsable:\nObservaciones:"},
-    {"nombre": "Escalamiento de visita", "plazo": "1", "habiles": True, "resultados": ["Atendido", "Rechazado"],
+    {"nombre": "Escalamiento de visita", "plazo": "1", "habiles": False, "resultados": ["Atendido", "Rechazado"],
      "plantilla": "Cliente: {cliente}\nN° de caso: {numero}\nDirección:\nTeléfono de contacto:\n"
                   "Motivo del escalamiento:\nFecha / franja de la visita:\nObservaciones:"},
 ]

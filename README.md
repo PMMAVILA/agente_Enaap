@@ -285,11 +285,11 @@ Para que ningún caso pierda seguimiento ni se quede en un correo sin leer:
 
 10. **Plazos según los días de trabajo**: se trabaja de **lunes a domingo, feriados incluidos**, y los
     plazos corren igual (Configuración → Jornada → «Casos: días de trabajo para los plazos»; ahí se
-    puede quitar un día o los feriados si alguna vez cambia). En los tipos con «Horario laboral»
-    marcado (NC, OCC, Escalamiento de visita) el plazo corre dentro del horario de la jornada; el sábado
-    y el domingo usan el mismo horario salvo que se indique otro (p. ej. 09:00-13:00). Una NC
-    registrada el viernes 17:00 vence el **sábado 10:00**; una OCC de «48 horas» son **2 días** a la
-    misma hora (viernes 10:00 → domingo 10:00). Sin «Horario laboral», el plazo corre las 24 horas.
+    puede quitar un día o los feriados si alguna vez cambia). Por defecto **NC (2 h), OCC (48 h) y
+    Escalamiento de visita (1 h) corren las 24 horas del día**: una NC registrada el viernes 17:00 vence
+    el viernes 19:00 y una OCC del viernes 10:00 vence el domingo 10:00. Si algún tipo debe contar solo
+    dentro de la jornada, márcale «Horario laboral» en el editor de tipos (el sábado y el domingo usan el
+    mismo horario salvo que se indique otro, p. ej. 09:00-13:00).
 11. **Líder sugerido y de turno**: al registrar, Enaap propone tu líder habitual; si está ausente,
     desconectado o fuera de su horario (almuerzo, salida), propone al **líder de turno** de esa franja
     (Tablero → Más → «Líder de turno…», lo define un líder autorizado) u otro disponible.
