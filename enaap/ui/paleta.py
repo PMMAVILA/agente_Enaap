@@ -224,6 +224,12 @@ class Paleta(QWidget):
             Opcion("Casos del equipo (líderes)", "tablero", lambda: (a.abrir_panel(), a.panel._casos_equipo()),
                    "Todos los casos, filtros y bitácora en PDF / Excel", "Ir a",
                    claves="casos equipo bitacora reporte exportar pdf excel lideres"),
+            Opcion("Pantalla en vivo de casos", "tablero", lambda: a.abrir_pantalla_vivo(),
+                   "Para un monitor de la sala: por vencer, vencidos y cuenta regresiva", "Ir a",
+                   claves="pantalla vivo monitor sala casos wallboard"),
+            Opcion("Líder de turno", "agenda", lambda: (a.abrir_panel(), a.panel.tablero._turnos())
+                   if hasattr(a.panel, "tablero") else None, "Quién recibe los casos fuera del horario del líder",
+                   "Acciones", claves="turno guardia lider casos horario"),
             Opcion("Líderes autorizados", "ajustes", lambda: a.abrir_autorizados(),
                    "Quiénes pueden usar el perfil Supervisor o Ejecutivo", "Acciones",
                    claves="lideres autorizados perfil supervisor ejecutivo permisos"),

@@ -38,15 +38,31 @@ class DialogoCaso(QDialog):
         for u in lideres:
             self.c_lider.addItem(f"Derivar a {u.get('nombre') or u['usuario']} (líder)", u)
         self.c_lider.addItem("Lo atiendo yo", None)
-        i = next((k for k, u in enumerate(lideres) if u["usuario"] == nucleo.cfg.caso_lider), 0)
+        sug, motivo = nucleo.lider_sugerido()
+        i = next((k for k, u in enumerate(lideres) if sug and u["usuario"] == sug["usuario"]), 0)
         self.c_lider.setCurrentIndex(i if lideres else self.c_lider.count() - 1)
+        self.l_sug = QLabel(f"↪ {motivo}" if motivo else "", objectName="sub", wordWrap=True)
+        self.l_sug.setVisible(bool(motivo))
         self.l_vence = QLabel()
+        from PySide6.QtCore import QDateTime
+        from PySide6.QtWidgets import QDateTimeEdit
+        self.k_prom = QCheckBox("Le prometí respuesta al cliente para el")
+        self.e_prom = QDateTimeEdit(QDateTime.currentDateTime().addSecs(3600), calendarPopup=True)
+        self.e_prom.setDisplayFormat("dd/MM/yyyy HH:mm")
+        self.e_prom.setEnabled(False)
+        self.k_prom.toggled.connect(self.e_prom.setEnabled)
         f.addRow("Tipo de caso:", self.c_tipo)
         f.addRow("Título:", self.e_titulo)
         f.addRow("N° de caso:", self.e_numero)
         f.addRow("Cliente:", self.e_cliente)
         f.addRow("Responsable:", self.c_lider)
+        f.addRow("", self.l_sug)
         f.addRow("Plazo:", self.l_vence)
+        fila_p = QHBoxLayout()
+        fila_p.addWidget(self.k_prom)
+        fila_p.addWidget(self.e_prom)
+        fila_p.addStretch(1)
+        f.addRow("Promesa:", fila_p)
         v.addLayout(f)
         v.addWidget(QLabel("<b>Detalle</b> <span style='color:#6B8577'>(plantilla del tipo; complétala)</span>"))
         self.e_texto = QPlainTextEdit()
@@ -92,7 +108,7 @@ class DialogoCaso(QDialog):
 
     def _pintar_vence(self):
         t = self.c_tipo.currentData()
-        vence = CA.vencimiento(t, datetime.now(), self.n.cfg.jornada_fin)
+        vence = CA.vencimiento(t, datetime.now(), self.n.cfg.jornada_fin, self.n.cfg.jornada_inicio)
         hoy = vence.date() == datetime.now().date()
         self.l_vence.setText(f"<b>{CA.plazo_texto(t)}</b> · vence {'hoy' if hoy else vence.strftime('%a %d/%m')} "
                              f"a las {vence:%H:%M}")
@@ -102,18 +118,19 @@ class DialogoCaso(QDialog):
             QMessageBox.information(self, "Caso", "Ponle un título al caso.")
             self.e_titulo.setFocus()
             return
+        promesa = self.e_prom.dateTime().toPython() if self.k_prom.isChecked() else None
         self.rec = self.n.crear_caso(self.c_tipo.currentData(), self.e_titulo.text(), self.e_texto.toPlainText(),
                                      self.e_numero.text(), self.e_cliente.text(), self.c_lider.currentData(),
-                                     self.correo)
+                                     self.correo, promesa)
         self.accept()
 
 
 def cerrar(nucleo, rec, parent=None) -> bool:
-    from PySide6.QtWidgets import QButtonGroup, QRadioButton
+    from PySide6.QtWidgets import QApplication, QButtonGroup, QRadioButton
     d = QDialog(parent)
     d.setWindowTitle("Cerrar caso")
     d.setStyleSheet(QSS)
-    d.resize(500, 360)
+    d.resize(620, 640)
     v = QVBoxLayout(d)
     v.addWidget(QLabel(f"<b>{html.escape(rec.titulo)}</b>", wordWrap=True))
     nombre_tipo = rec.caso.get("tipo", "")
@@ -129,11 +146,69 @@ def cerrar(nucleo, rec, parent=None) -> bool:
         fila_r.addWidget(rb)
     fila_r.addStretch(1)
     v.addLayout(fila_r)
+    fila_m = QHBoxLayout()
+    l_mot = QLabel("<b>Motivo</b>")
+    c_mot = QComboBox()
+    c_mot.setMinimumWidth(260)
+    fila_m.addWidget(l_mot)
+    fila_m.addWidget(c_mot)
+    fila_m.addStretch(1)
+    v.addLayout(fila_m)
     k = QCheckBox("Se informó al cliente la solución")
     nota = QPlainTextEdit(placeholderText="Cómo se resolvió (opcional)")
+    nota.setMaximumHeight(80)
     v.addWidget(k)
-    v.addWidget(nota, 1)
+    v.addWidget(nota)
+    v.addWidget(QLabel("<b>Respuesta para el cliente</b> <span style='color:#6B8577'>(se arma sola; edítala si "
+                       "quieres)</span>"))
+    resp = QPlainTextEdit()
+    v.addWidget(resp, 1)
+    estado = {"editada": False}
+    resp.textChanged.connect(lambda: estado.__setitem__("editada", estado["editada"] or resp.hasFocus()))
+
+    def resultado():
+        return opciones[grupo.checkedId()] if grupo.checkedId() >= 0 else ""
+
+    def armar():
+        r = resultado()
+        lista = CA.motivos(tipo, r) if r else []
+        actual = c_mot.currentText()
+        c_mot.blockSignals(True)
+        c_mot.clear()
+        c_mot.addItem("— elige el motivo —", "")
+        for m in lista:
+            c_mot.addItem(m, m)
+        c_mot.setCurrentIndex(max(0, c_mot.findText(actual)))
+        c_mot.blockSignals(False)
+        l_mot.setVisible(bool(lista))
+        c_mot.setVisible(bool(lista))
+        if r and not estado["editada"]:
+            resp.blockSignals(True)
+            resp.setPlainText(CA.respuesta_cliente(tipo, rec.caso, r, c_mot.currentData() or "", nota.toPlainText(),
+                                                   nucleo.cfg.nombre_visible))
+            resp.blockSignals(False)
+    grupo.idClicked.connect(lambda _i: armar())
+    c_mot.currentIndexChanged.connect(lambda _i: armar())
+    nota.textChanged.connect(armar)
+    armar()
     fila = QHBoxLayout()
+    b_copiar, b_mail = QPushButton("Copiar respuesta"), QPushButton("Enviar por correo…")
+    for b in (b_copiar, b_mail):
+        b.setProperty("secundario", True)
+    b_copiar.clicked.connect(lambda: QApplication.clipboard().setText(resp.toPlainText()))
+
+    def correo():
+        import re as _re
+        para = ""
+        if rec.correo_id:
+            c = next((x for x in nucleo.correos if x.id == rec.correo_id), None)
+            para = c.remitente if c else ""
+        m = _re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", para)
+        nucleo.redactar(m.group(0) if m else "", f"Respuesta a su solicitud {rec.caso.get('tipo', '')}"
+                        + (f" N° {rec.caso['numero']}" if rec.caso.get("numero") else ""), resp.toPlainText())
+    b_mail.clicked.connect(correo)
+    fila.addWidget(b_copiar)
+    fila.addWidget(b_mail)
     fila.addStretch(1)
     b_no, b_si = QPushButton("Cancelar"), QPushButton("Cerrar caso")
     b_no.setProperty("secundario", True)
@@ -142,6 +217,9 @@ def cerrar(nucleo, rec, parent=None) -> bool:
     def ok():
         if grupo.checkedId() < 0:
             QMessageBox.information(d, "Cerrar caso", "Elige el resultado: " + " o ".join(opciones) + ".")
+            return
+        if c_mot.isVisible() and not c_mot.currentData():
+            QMessageBox.information(d, "Cerrar caso", f"Elige el motivo del resultado «{resultado()}».")
             return
         if not k.isChecked() and QMessageBox.question(
                 d, "Cerrar caso", "No marcaste que se informó al cliente. ¿Cerrar igual?") != QMessageBox.Yes:
@@ -152,7 +230,42 @@ def cerrar(nucleo, rec, parent=None) -> bool:
     fila.addWidget(b_si)
     v.addLayout(fila)
     if d.exec():
-        nucleo.cerrar_caso(rec, k.isChecked(), nota.toPlainText(), opciones[grupo.checkedId()])
+        nucleo.cerrar_caso(rec, k.isChecked(), nota.toPlainText(), resultado(), c_mot.currentData() or "",
+                           resp.toPlainText())
+        return True
+    return False
+
+
+def pedir_promesa(nucleo, rec, parent=None) -> bool:
+    from PySide6.QtCore import QDateTime
+    from PySide6.QtWidgets import QDateTimeEdit
+    d = QDialog(parent)
+    d.setWindowTitle("Promesa al cliente")
+    d.setStyleSheet(QSS)
+    v = QVBoxLayout(d)
+    v.addWidget(QLabel(f"<b>{html.escape(rec.titulo)}</b><br>¿Para cuándo le prometiste respuesta al cliente?<br>"
+                       "<span style='color:#6B8577'>Te aviso 30 min antes y a la hora; si no se cumple, alerto al "
+                       "líder.</span>", wordWrap=True))
+    previo = rec.caso.get("promesa")
+    e = QDateTimeEdit(QDateTime.fromString(previo, "yyyy-MM-ddTHH:mm") if previo
+                      else QDateTime.currentDateTime().addSecs(3600), calendarPopup=True)
+    e.setDisplayFormat("dd/MM/yyyy HH:mm")
+    v.addWidget(e)
+    fila = QHBoxLayout()
+    fila.addStretch(1)
+    b_q, b_no, b_si = QPushButton("Quitar promesa"), QPushButton("Cancelar"), QPushButton("Guardar")
+    for b in (b_q, b_no):
+        b.setProperty("secundario", True)
+    b_q.setVisible(bool(previo))
+    resultado = {"quitar": False}
+    b_q.clicked.connect(lambda: (resultado.__setitem__("quitar", True), d.accept()))
+    b_no.clicked.connect(d.reject)
+    b_si.clicked.connect(d.accept)
+    for b in (b_q, b_no, b_si):
+        fila.addWidget(b)
+    v.addLayout(fila)
+    if d.exec():
+        nucleo.poner_promesa(rec, None if resultado["quitar"] else e.dateTime().toPython())
         return True
     return False
 
@@ -166,7 +279,9 @@ class PopupCaso(QFrame):
                "vencido": ("#C0433C", "#FBE7E5", "⛔ Caso vencido"),
                "ejecutivo": ("#C0433C", "#FBE7E5", "⛔ Caso vencido en tu equipo"),
                "reincidente": ("#7A1F1A", "#F6D9D6", "🔁 Caso reincidente"),
-               "reincidente_aviso": ("#7A1F1A", "#F6D9D6", "🔁 Reincidencia en tu equipo")}
+               "reincidente_aviso": ("#7A1F1A", "#F6D9D6", "🔁 Reincidencia en tu equipo"),
+               "promesa": ("#3E7CB1", "#E6EEF7", "📞 Promesa al cliente"),
+               "promesa_incumplida": ("#C0433C", "#FBE7E5", "📞 Promesa al cliente incumplida")}
 
     def __init__(self, nivel: str, titulo: str, lineas: list[str], dato, tomado: bool = True):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -183,7 +298,9 @@ class PopupCaso(QFrame):
             v.addWidget(QLabel(html.escape(x), wordWrap=True))
         fila = QHBoxLayout()
         botones = []
-        if nivel not in ("ejecutivo", "reincidente_aviso"):
+        if nivel in ("promesa", "promesa_incumplida"):
+            botones += [("abrir", "Ver", True), ("cumplida", "✔ Ya le respondí", False)]
+        elif nivel not in ("ejecutivo", "reincidente_aviso"):
             if not tomado:
                 botones.append(("tomar", "✋ Lo tomo", False))
             botones += [("abrir", "Ver", True), ("cerrar", "Cerrar caso", True)]
@@ -218,10 +335,11 @@ class DialogoTiposCaso(QDialog):
         v.addWidget(QLabel("<b style='font-size:17px'>Tipos de caso</b><br><span style='color:#4A7560'>Plazo en "
                            "horas (por ejemplo 2, 48, 0.5) o «fin_dia» para «dentro del mismo día». En la plantilla "
                            "puedes usar {cliente}, {numero} y {fecha}.</span>", wordWrap=True))
-        self.t = QTableWidget(0, 4)
-        self.t.setHorizontalHeaderLabels(["Tipo", "Plazo", "Respuestas al cerrar", "Plantilla"])
+        self.t = QTableWidget(0, 5)
+        self.t.setHorizontalHeaderLabels(["Tipo", "Plazo", "Respuestas al cerrar", "Plantilla", "Horario laboral"])
         self.t.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         self.t.setColumnWidth(2, 170)
+        self.t.setColumnWidth(4, 110)
         self.t.setColumnWidth(0, 200)
         self.t.setColumnWidth(1, 90)
         self.t.verticalHeader().setDefaultSectionSize(70)
@@ -238,8 +356,13 @@ class DialogoTiposCaso(QDialog):
                                                   "plantilla": "Cliente: {cliente}\n"
                                                                                        "N° de caso: {numero}\n"}))
         b_menos.clicked.connect(lambda: self.t.currentRow() >= 0 and self.t.removeRow(self.t.currentRow()))
+        b_av = QPushButton("Motivos y respuestas…")
+        b_av.setProperty("secundario", True)
+        b_av.setToolTip("Motivos a elegir y texto de respuesta al cliente para cada resultado")
+        b_av.clicked.connect(self._avanzado)
         fila.addWidget(b_mas)
         fila.addWidget(b_menos)
+        fila.addWidget(b_av)
         fila.addStretch(1)
         self.k_equipo = QCheckBox("Usar estos tipos para todo el equipo (carpeta de red)")
         self.k_equipo.setVisible(bool(nucleo.cfg.carpeta_red) and nucleo.cfg.perfil in ("supervisor", "ejecutivo"))
@@ -262,6 +385,49 @@ class DialogoTiposCaso(QDialog):
         it.setFlags(it.flags() & ~Qt.ItemIsEditable)
         it.setToolTip("Doble clic para editar la plantilla")
         self.t.setItem(i, 3, it)
+        hab = QTableWidgetItem("Sí" if CA.habiles(tp) else "No")
+        hab.setFlags(hab.flags() & ~Qt.ItemIsEditable)
+        hab.setCheckState(Qt.Checked if CA.habiles(tp) else Qt.Unchecked)
+        hab.setToolTip("Marcado: el plazo cuenta solo en tu jornada y días hábiles (sin feriados)")
+        self.t.setItem(i, 4, hab)
+        self.t.item(i, 0).setData(Qt.UserRole, {"motivos": tp.get("motivos") or {}, "respuestas": tp.get("respuestas") or {}})
+
+    def _avanzado(self):
+        fila = self.t.currentRow()
+        if fila < 0:
+            QMessageBox.information(self, "Tipos de caso", "Elige un tipo de la lista.")
+            return
+        nombre = self.t.item(fila, 0).text()
+        res = [x.strip() for x in self.t.item(fila, 2).text().split(",") if x.strip()]
+        extra = self.t.item(fila, 0).data(Qt.UserRole) or {"motivos": {}, "respuestas": {}}
+        tp = {"nombre": nombre, **extra}
+        d = QDialog(self)
+        d.setWindowTitle(f"Motivos y respuestas · {nombre}")
+        d.setStyleSheet(QSS)
+        d.resize(640, 120 + 230 * max(1, len(res)))
+        v = QVBoxLayout(d)
+        v.addWidget(QLabel("Motivos separados por «;» (vacío = no se pide motivo). En la respuesta puedes usar "
+                           "{cliente}, {numero}, {tipo}, {motivo}, {nota} y {mi_nombre}.", wordWrap=True,
+                           objectName="sub"))
+        campos = {}
+        for r in res:
+            v.addWidget(QLabel(f"<b>{html.escape(r)}</b>"))
+            e_m = QLineEdit("; ".join(CA.motivos(tp, r)))
+            e_r = QPlainTextEdit(((tp.get("respuestas") or {}).get(r)) or CA.RESPUESTAS_DEFECTO.get(r, ""))
+            e_r.setMaximumHeight(140)
+            v.addWidget(e_m)
+            v.addWidget(e_r)
+            campos[r] = (e_m, e_r)
+        fila_b = QHBoxLayout()
+        fila_b.addStretch(1)
+        b_ok = QPushButton("Aceptar")
+        b_ok.clicked.connect(d.accept)
+        fila_b.addWidget(b_ok)
+        v.addLayout(fila_b)
+        if d.exec():
+            mot = {r: [x.strip() for x in e_m.text().split(";") if x.strip()] for r, (e_m, _e) in campos.items()}
+            rsp = {r: e_r.toPlainText() for r, (_e, e_r) in campos.items()}
+            self.t.item(fila, 0).setData(Qt.UserRole, {"motivos": mot, "respuestas": rsp})
 
     def _editar_plantilla(self, fila: int, col: int):
         if col != 3:
@@ -281,8 +447,12 @@ class DialogoTiposCaso(QDialog):
             plazo = (self.t.item(i, 1).text() if self.t.item(i, 1) else "").strip() or "24"
             if nombre:
                 res = [x.strip() for x in (self.t.item(i, 2).text() if self.t.item(i, 2) else "").split(",") if x.strip()]
+                extra = self.t.item(i, 0).data(Qt.UserRole) or {}
                 tipos.append({"nombre": nombre, "plazo": plazo, "resultados": res or ["Atendido", "Rechazado"],
-                              "plantilla": (self.t.item(i, 3).data(Qt.UserRole) or "") if self.t.item(i, 3) else ""})
+                              "plantilla": (self.t.item(i, 3).data(Qt.UserRole) or "") if self.t.item(i, 3) else "",
+                              "habiles": bool(self.t.item(i, 4) and self.t.item(i, 4).checkState() == Qt.Checked),
+                              **({"motivos": extra["motivos"]} if extra.get("motivos") else {}),
+                              **({"respuestas": extra["respuestas"]} if extra.get("respuestas") else {})})
         if not tipos:
             QMessageBox.information(self, "Tipos de caso", "Deja al menos un tipo.")
             return
@@ -334,10 +504,12 @@ class DialogoCasosEquipo(QDialog):
         v.addLayout(fila)
         self.l_res = QLabel()
         v.addWidget(self.l_res)
+        self.l_met = QLabel(objectName="sub", wordWrap=True)
+        v.addWidget(self.l_met)
         self.t = QTableWidget(0, 9)
         self.t.setHorizontalHeaderLabels(["", "Tipo", "N°", "Cliente", "Título", "Agente", "Líder", "Plazo", "Estado"])
         self.t.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
-        for c, w in ((0, 34), (1, 150), (2, 80), (3, 140), (5, 120), (6, 120), (7, 150), (8, 130)):
+        for c, w in ((0, 34), (1, 140), (2, 70), (3, 120), (5, 115), (6, 110), (7, 130), (8, 230)):
             self.t.setColumnWidth(c, w)
         self.t.verticalHeader().hide()
         self.t.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -362,6 +534,7 @@ class DialogoCasosEquipo(QDialog):
         self.refrescar()
 
     def todos(self) -> list:
+        """(tambien lo usa la app para el reporte automatico, con `self.n`)."""
         por_id = {r.id: r for r in getattr(self.n, "casos_equipo", [])}
         for r in self.n.casos(incluir_cerrados=True):          # mi copia local es la mas reciente
             if not r.caso.get("seguimiento"):
@@ -390,6 +563,21 @@ class DialogoCasosEquipo(QDialog):
         self.l_res.setText(f"<b>{len(recs)}</b> caso(s) · {res['abiertos']} abiertos · <b style='color:#C0433C'>"
                            f"{res['vencidos']} vencidos</b> · {res['sin_tomar']} sin tomar · {res['cerrados']} cerrados "
                            f"· <b>{pct}</b> dentro del plazo")
+        m = CA.metricas(recs)
+        partes = []
+        ret = m["retencion"]
+        if ret["pct"] is not None:
+            partes.append(f"Retención de cancelaciones: <b>{ret['pct']}%</b> ({ret['retenidos']} retenidas / "
+                          f"{ret['ingresados']} ingresadas)")
+        toma = [f"{html.escape(k)}: {v['mediana_tomar']} min" for k, v in sorted(m["lideres"].items())
+                if v.get("mediana_tomar") is not None]
+        if toma:
+            partes.append("Tiempo hasta tomar (mediana): " + " · ".join(toma))
+        top = sorted(((n_, mo, k) for k, d in m["motivos"].items() for mo, n_ in d.items()), reverse=True)[:3]
+        if top:
+            partes.append("Motivos más frecuentes: " + " · ".join(f"{html.escape(mo)} ({html.escape(k[1])}, {n_})"
+                                                                for n_, mo, k in top))
+        self.l_met.setText("<br>".join(partes))
         self._recs = recs
         self.t.setRowCount(len(recs))
         for i, r in enumerate(recs):
@@ -397,7 +585,8 @@ class DialogoCasosEquipo(QDialog):
             e, resta = CA.estado(c)
             if e == "cerrado":
                 plazo = "a tiempo" if c.get("a_tiempo") else "fuera de plazo"
-                est = (c.get("resultado") or "cerrado") + (" · informó" if c.get("informado") else "")
+                est = (c.get("resultado") or "cerrado") + (f" · {c['motivo']}" if c.get("motivo") else "") \
+                    + (" · informó" if c.get("informado") else "")
             else:
                 plazo = CA.texto_restante(resta)
                 est = "tomado" if c.get("tomado") else "⚠ sin tomar"
@@ -447,3 +636,179 @@ class DialogoCasosEquipo(QDialog):
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
         QDesktopServices.openUrl(QUrl.fromLocalFile(final))
+
+
+class DialogoTurnos(QDialog):
+    """Lider de turno (guardia): a quien van los casos cuando el lider habitual no esta en su horario."""
+    DIAS = ["L", "M", "X", "J", "V", "S", "D"]
+
+    def __init__(self, nucleo, parent=None):
+        super().__init__(parent)
+        self.n = nucleo
+        self.setWindowTitle("Líder de turno")
+        self.setStyleSheet(QSS)
+        self.resize(720, 460)
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel("<b style='font-size:17px'>Líder de turno</b><br><span style='color:#4A7560'>Si el líder "
+                           "habitual está fuera de su horario (almuerzo, salida), ausente o desconectado, el caso va al "
+                           "líder de turno de esa franja. Días como «L-V» o «L,M,X».</span>", wordWrap=True))
+        self.t = QTableWidget(0, 4)
+        self.t.setHorizontalHeaderLabels(["Líder", "Días", "Desde", "Hasta"])
+        self.t.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.t.verticalHeader().hide()
+        self.t.verticalHeader().setDefaultSectionSize(38)
+        v.addWidget(self.t, 1)
+        self.lideres = nucleo.lideres() + ([{"usuario": nucleo.cfg.usuario, "nombre": nucleo.cfg.nombre_visible}]
+                                           if nucleo.cfg.perfil == "supervisor" else [])
+        for t in nucleo.turnos():
+            self._fila(t)
+        fila = QHBoxLayout()
+        b_mas, b_menos = QPushButton("Agregar turno"), QPushButton("Quitar")
+        for b in (b_mas, b_menos):
+            b.setProperty("secundario", True)
+        b_mas.clicked.connect(lambda: self._fila({"dias": [0, 1, 2, 3, 4], "desde": "13:00", "hasta": "14:00"}))
+        b_menos.clicked.connect(lambda: self.t.currentRow() >= 0 and self.t.removeRow(self.t.currentRow()))
+        fila.addWidget(b_mas)
+        fila.addWidget(b_menos)
+        fila.addStretch(1)
+        b_g = QPushButton("Guardar para el equipo")
+        b_g.clicked.connect(self._guardar)
+        b_g.setEnabled(nucleo.soy_lider() and bool(nucleo.cfg.carpeta_red))
+        fila.addWidget(b_g)
+        v.addLayout(fila)
+
+    def _dias_txt(self, dias) -> str:
+        if dias is None:
+            return "L-D"
+        if sorted(dias) == [0, 1, 2, 3, 4]:
+            return "L-V"
+        return ",".join(self.DIAS[d] for d in sorted(dias))
+
+    @classmethod
+    def _dias(cls, txt: str):
+        txt = txt.upper().replace(" ", "")
+        if not txt or txt == "L-D":
+            return None
+        out = set()
+        for parte in txt.split(","):
+            if "-" in parte:
+                a, b = parte.split("-", 1)
+                if a in cls.DIAS and b in cls.DIAS:
+                    out |= set(range(cls.DIAS.index(a), cls.DIAS.index(b) + 1))
+            elif parte in cls.DIAS:
+                out.add(cls.DIAS.index(parte))
+        return sorted(out)
+
+    def _fila(self, t: dict):
+        i = self.t.rowCount()
+        self.t.insertRow(i)
+        c = QComboBox()
+        for u in self.lideres:
+            c.addItem(u.get("nombre") or u["usuario"], u)
+        c.setCurrentIndex(max(0, next((k for k, u in enumerate(self.lideres) if u["usuario"] == t.get("usuario")), 0)))
+        self.t.setCellWidget(i, 0, c)
+        self.t.setItem(i, 1, QTableWidgetItem(self._dias_txt(t.get("dias"))))
+        self.t.setItem(i, 2, QTableWidgetItem(t.get("desde", "")))
+        self.t.setItem(i, 3, QTableWidgetItem(t.get("hasta", "")))
+
+    def _guardar(self):
+        turnos = []
+        for i in range(self.t.rowCount()):
+            u = self.t.cellWidget(i, 0).currentData()
+            if u:
+                turnos.append({"usuario": u["usuario"], "nombre": u.get("nombre", ""),
+                               "dias": self._dias(self.t.item(i, 1).text() if self.t.item(i, 1) else ""),
+                               "desde": (self.t.item(i, 2).text() if self.t.item(i, 2) else "").strip() or "00:00",
+                               "hasta": (self.t.item(i, 3).text() if self.t.item(i, 3) else "").strip() or "23:59"})
+        try:
+            self.n.guardar_turnos(turnos)
+        except OSError as e:
+            QMessageBox.warning(self, "Líder de turno", f"No pude guardar en la carpeta de red: {e}")
+            return
+        self.accept()
+
+
+class PantallaVivo(QDialog):
+    """Pantalla en vivo para un monitor de la sala: contadores grandes y cuenta regresiva."""
+
+    def __init__(self, nucleo, parent=None):
+        super().__init__(parent, Qt.Window)
+        self.n = nucleo
+        self.setWindowTitle("Casos en vivo · Agente Enaap")
+        self.setStyleSheet("QDialog { background: #0F2A1E; } QLabel { color: #E8F3EC; }")
+        self.resize(1280, 760)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(28, 20, 28, 20)
+        cab = QHBoxLayout()
+        self.l_hora = QLabel()
+        self.l_hora.setStyleSheet("font-size: 28px; font-weight: 800;")
+        cab.addWidget(QLabel("<span style='font-size:28px; font-weight:800'>Casos en vivo</span>"))
+        cab.addStretch(1)
+        cab.addWidget(self.l_hora)
+        b_full = QPushButton("Pantalla completa (F11)")
+        b_full.clicked.connect(self._alternar)
+        cab.addWidget(b_full)
+        v.addLayout(cab)
+        fila = QHBoxLayout()
+        self.cuentas = {}
+        for clave, titulo, color in (("abiertos", "Abiertos", "#3E7CB1"), ("por_vencer", "Por vencer", "#E0A030"),
+                                     ("vencidos", "Vencidos", "#E0574F"), ("sin_tomar", "Sin tomar", "#C6821E")):
+            l = QLabel()
+            l.setAlignment(Qt.AlignCenter)
+            l.setStyleSheet(f"background: {color}; border-radius: 18px; padding: 10px; font-size: 22px; "
+                            "font-weight: 700; color: white;")
+            l.setMinimumHeight(120)
+            self.cuentas[clave] = (l, titulo)
+            fila.addWidget(l)
+        v.addLayout(fila)
+        self.lista = QTableWidget(0, 6)
+        self.lista.setHorizontalHeaderLabels(["", "Caso", "Tipo", "Líder", "Agente", "Plazo"])
+        self.lista.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        for c, w in ((0, 50), (2, 220), (3, 200), (4, 200), (5, 260)):
+            self.lista.setColumnWidth(c, w)
+        self.lista.verticalHeader().hide()
+        self.lista.verticalHeader().setDefaultSectionSize(48)
+        self.lista.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.lista.setStyleSheet("QTableWidget { background: #133626; color: #E8F3EC; font-size: 20px; border: none; "
+                                 "gridline-color: #1E4A35; } QHeaderView::section { background: #0F2A1E; color: #9CC9AE; "
+                                 "font-size: 16px; border: none; padding: 6px; }")
+        v.addWidget(self.lista, 1)
+        self.t = QTimer(self, interval=5_000, timeout=self.refrescar)
+        self.t.start()
+        self.t_red = QTimer(self, interval=60_000, timeout=self.n.refrescar_equipo)
+        self.t_red.start()
+        self.refrescar()
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_F11:
+            self._alternar()
+        else:
+            super().keyPressEvent(e)
+
+    def _alternar(self):
+        self.showNormal() if self.isFullScreen() else self.showFullScreen()
+
+    def refrescar(self):
+        from PySide6.QtGui import QColor
+        self.l_hora.setText(datetime.now().strftime("%H:%M"))
+        por_id = {r.id: r for r in getattr(self.n, "casos_equipo", [])}
+        for r in self.n.casos():
+            if not r.caso.get("seguimiento"):
+                por_id[r.id] = r
+        abiertos = [r for r in por_id.values() if r.pendiente and not r.caso.get("cerrado")]
+        res = CA.resumen({"x": abiertos})
+        for k, (l, titulo) in self.cuentas.items():
+            l.setText(f"<span style='font-size:60px; font-weight:800'>{res[k]}</span><br>{titulo}")
+        orden = sorted(abiertos, key=lambda r: r.caso.get("vence", ""))
+        self.lista.setRowCount(len(orden))
+        color = {"vencido": "#E0574F", "rojo": "#E0A030", "ambar": "#F3D36B", "verde": "#7FD3A0"}
+        for i, r in enumerate(orden):
+            c = r.caso
+            e, resta = CA.estado(c)
+            vals = [CA.EMOJI.get(e, ""), r.titulo, c.get("tipo", ""), c.get("lider_nombre", ""),
+                    c.get("creado_por_nombre", ""), CA.texto_restante(resta) + ("" if c.get("tomado") else " · sin tomar")]
+            for j, val in enumerate(vals):
+                it = QTableWidgetItem(val)
+                if j == 5:
+                    it.setForeground(QColor(color.get(e, "#E8F3EC")))
+                self.lista.setItem(i, j, it)

@@ -10,7 +10,7 @@ from . import casos as CA
 from .models import parse_iso
 
 COLUMNAS = [("Tipo", 18), ("N° caso", 12), ("Cliente", 22), ("Título", 46), ("Agente", 20), ("Líder", 20),
-            ("Creado", 16), ("Vence", 16), ("Tomado", 16), ("Cerrado", 16), ("Estado", 12), ("Resultado", 12), ("A tiempo", 9),
+            ("Creado", 16), ("Vence", 16), ("Tomado", 16), ("Cerrado", 16), ("Estado", 12), ("Resultado", 12), ("Motivo", 20), ("A tiempo", 9),
             ("Informó al cliente", 10), ("Alertas", 8), ("Días con alerta", 9), ("Escalado al ejecutivo", 16),
             ("Rellamada", 10), ("Nota de cierre", 40)]
 
@@ -27,7 +27,7 @@ def fila(r) -> list:
     a_tiempo = ("Sí" if c.get("a_tiempo") else "No") if c.get("cerrado") else ("No" if e == "vencido" else "")
     return [c.get("tipo", ""), c.get("numero", ""), c.get("cliente", ""), r.titulo, c.get("creado_por_nombre", ""),
             c.get("lider_nombre", ""), _f(c.get("creado")), _f(c.get("vence")), _f(c.get("tomado")),
-            _f(c.get("cerrado")), estado, c.get("resultado", ""), a_tiempo, ("Sí" if c.get("informado") else "No") if c.get("cerrado") else "",
+            _f(c.get("cerrado")), estado, c.get("resultado", ""), c.get("motivo", ""), a_tiempo, ("Sí" if c.get("informado") else "No") if c.get("cerrado") else "",
             len(c.get("alertas") or []), len(c.get("dias_alerta") or []),
             _f(c.get("escalado_ejecutivo")), "Sí" if c.get("rellamada_de") else "", c.get("nota_cierre", "")]
 
@@ -77,9 +77,9 @@ def exportar_excel(recs: list, ruta: str, titulo: str) -> str:
     for r in recs:
         ws.append(fila(r))
         n = ws.max_row
-        for col in (7, 8, 9, 10, 17):
+        for col in (7, 8, 9, 10, 18):
             ws.cell(row=n, column=col).number_format = "dd/mm/yyyy hh:mm"
-        if ws.cell(row=n, column=11).value == "vencido" or ws.cell(row=n, column=13).value == "No":
+        if ws.cell(row=n, column=11).value == "vencido" or ws.cell(row=n, column=14).value == "No":
             for col in range(1, len(COLUMNAS) + 1):
                 ws.cell(row=n, column=col).fill = rojo
     ws.auto_filter.ref = f"A4:{get_column_letter(len(COLUMNAS))}{max(4, ws.max_row)}"
@@ -122,6 +122,30 @@ def exportar_excel(recs: list, ruta: str, titulo: str) -> str:
                    + [x.get("resultados", {}).get(k, 0) for k in todos_res])
     for c, w in zip("ABCDEF", (24, 10, 18, 10, 16, 10)):
         wb3.column_dimensions[c].width = w
+    m = CA.metricas(recs)
+
+    def hoja(nombre, cab, filas, anchos):
+        w = wb.create_sheet(nombre)
+        w.append(cab)
+        for cel in w[1]:
+            cel.font = Font(bold=True, color="FFFFFF")
+            cel.fill = PatternFill("solid", fgColor="188A5C")
+        for f_ in filas:
+            w.append(f_)
+        for i_, an in enumerate(anchos, start=1):
+            w.column_dimensions[get_column_letter(i_)].width = an
+    hoja("Líderes", ["Líder", "Casos", "Tomados", "Mediana hasta tomar (min)", "Promedio hasta tomar (min)",
+                     "Vencidos", "Cerrados", "Cerrados a tiempo", "% retención (cancelaciones)"],
+         [[k, v["casos"], v["tomados"], v["mediana_tomar"], v["promedio_tomar"], v["vencidos"], v["cerrados"],
+           v["a_tiempo"], v["pct_retencion"]] for k, v in sorted(m["lideres"].items())],
+         (24, 8, 9, 14, 14, 9, 9, 12, 14))
+    hoja("Motivos", ["Tipo", "Resultado", "Motivo", "Casos"],
+         [[t, r_, mo, n_] for (t, r_), d in sorted(m["motivos"].items()) for mo, n_ in sorted(d.items(), key=lambda x: -x[1])],
+         (24, 14, 34, 8))
+    hoja("Retención", ["Agente", "Cancelaciones", "Retenidas", "Ingresadas", "% retención"],
+         [[k, v["retenidos"] + v["ingresados"], v["retenidos"], v["ingresados"], v["pct_retencion"]]
+          for k, v in sorted(m["agentes"].items()) if v["retenidos"] + v["ingresados"]],
+         (24, 14, 10, 10, 12))
     final = Path(ruta)
     if final.suffix.lower() != ".xlsx":
         final = final.with_suffix(".xlsx")
@@ -141,10 +165,11 @@ def html_reporte(recs: list, titulo: str) -> str:
             html.escape(f[0]), html.escape(f[1]), html.escape(f[2][:22]), html.escape(f[3][:60]), html.escape(f[4][:18]),
             html.escape(f[5][:18]), f"{f[6]:%d/%m %H:%M}" if f[6] else "", f"{f[7]:%d/%m %H:%M}" if f[7] else "",
             f"{f[9]:%d/%m %H:%M}" if f[9] else "", f"<b style='color:{color.get(est, '#16301F')}'>{est}</b>",
-            html.escape(f[11]), f[12], f[15] or "", "🔁" if f[17] else ""]) + "</tr>")
+            html.escape(f[11]) + (f" · {html.escape(f[12])}" if f[12] else ""), f[13], f[16] or "",
+            "🔁" if f[18] else ""]) + "</tr>")
     cab = "".join(f"<th style='background:#188A5C;color:white;padding:3px;text-align:left'>{x}</th>" for x in
                   ["Tipo", "N°", "Cliente", "Título", "Agente", "Líder", "Creado", "Vence", "Cerrado", "Estado",
-                   "Resultado", "A tiempo", "Días alerta", ""])
+                   "Resultado / motivo", "A tiempo", "Días alerta", ""])
     tipos = "".join(f"<li>{html.escape(t)}: {x['abiertos']} abiertos · {x['vencidos']} vencidos · {x['cerrados']} cerrados"
                     f" · {round(100 * x['a_tiempo'] / x['cerrados']) if x['cerrados'] else '—'}% a tiempo"
                     + ("".join(f" · {html.escape(k)}: {v}" for k, v in sorted(x.get('resultados', {}).items())))
@@ -158,8 +183,27 @@ def html_reporte(recs: list, titulo: str) -> str:
             f"<b>{pct}</b> dentro del plazo</p><ul>{tipos}</ul>"
             f"<table width='100%' cellspacing='0'><tr>{cab}</tr>{''.join(filas)}</table>"
             + ("<p style='color:#6B8577'>(se muestran los primeros 400; el Excel trae todos)</p>" if len(recs) > 400 else "")
+            + _metricas_html(recs)
             + "<p style='color:#8AA597'>La bitácora completa (comentarios, alertas y escalamientos) está en el Excel.</p>"
             "</body></html>")
+
+
+def _metricas_html(recs: list) -> str:
+    m = CA.metricas(recs)
+    partes = []
+    if m["retencion"]["pct"] is not None:
+        r = m["retencion"]
+        partes.append(f"<b>Retención de cancelaciones:</b> {r['pct']}% ({r['retenidos']} retenidas, {r['ingresados']} ingresadas)")
+    filas = "".join(f"<tr><td>{html.escape(k)}</td><td align='center'>{v['casos']}</td><td align='center'>"
+                    f"{'' if v['mediana_tomar'] is None else v['mediana_tomar']}</td><td align='center'>{v['vencidos']}</td>"
+                    f"<td align='center'>{'' if v['pct_retencion'] is None else str(v['pct_retencion']) + '%'}</td></tr>"
+                    for k, v in sorted(m["lideres"].items()))
+    tabla = ("<table cellspacing='0' cellpadding='3'><tr><th align='left'>Líder</th><th>Casos</th>"
+             "<th>Mediana hasta tomar (min)</th><th>Vencidos</th><th>% retención</th></tr>" + filas + "</table>") if filas else ""
+    top = sorted(((n_, mo, k) for k, d in m["motivos"].items() for mo, n_ in d.items()), reverse=True)[:8]
+    mot = "".join(f"<li>{html.escape(mo)} — {html.escape(k[0])} / {html.escape(k[1])}: {n_}</li>" for n_, mo, k in top)
+    return ("<h3 style='color:#0D5A3C'>Líderes, retención y motivos</h3>" + "<br>".join(partes) + tabla
+            + (f"<p><b>Motivos más frecuentes</b></p><ul>{mot}</ul>" if mot else "")) if (partes or tabla or mot) else ""
 
 
 def exportar_pdf(recs: list, ruta: str, titulo: str) -> str:

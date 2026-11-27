@@ -169,6 +169,8 @@ class TableroEquipo(QWidget):
         menu.addAction(icono_svg("check"), "Por aprobar (visto bueno)…", self._aprobaciones)
         menu.addAction(icono_svg("tablero"), "📋 Casos del equipo (y exportar bitácora)…", self._casos_equipo)
         menu.addAction(icono_svg("ajustes"), "Líderes autorizados…", self._autorizados)
+        menu.addAction(icono_svg("agenda"), "Líder de turno…", self._turnos)
+        menu.addAction(icono_svg("tablero"), "📺 Pantalla en vivo de casos", self._vivo)
         self.l_aprob_box.addWidget(self.b_aprob)
         for w in (b_agenda, b_tarea, b_aviso, b_mas, b_bal):
             fila.addWidget(w)
@@ -324,6 +326,18 @@ class TableroEquipo(QWidget):
             return
         from .casos import DialogoCasosEquipo
         DialogoCasosEquipo(self.n, self).exec()
+
+    def _turnos(self):
+        from .casos import DialogoTurnos
+        DialogoTurnos(self.n, self).exec()
+
+    def _vivo(self):
+        if not self.n.soy_lider():
+            QMessageBox.information(self, "Casos", "Solo los líderes autorizados.")
+            return
+        from .casos import PantallaVivo
+        self._pantalla = PantallaVivo(self.n, None)
+        self._pantalla.show()
 
     def _autorizados(self):
         from .autorizados import DialogoAutorizados

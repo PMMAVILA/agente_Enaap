@@ -177,7 +177,11 @@ class Config:
     reconocimientos_vistos: list = field(default_factory=list)
     tipos_caso: list = field(default_factory=list)   # [] = los de casos.TIPOS_DEFECTO (o los del equipo en red)
     caso_lider: str = ""
-    perfil_establecido: str = ""       # ultimo perfil validado (al que se vuelve si se intenta uno no autorizado)               # ultimo lider (supervisor) al que derive un caso
+    perfil_establecido: str = ""
+    caso_cobertura_min: int = 15       # si el lider no toma el caso en este tiempo (o no esta), pasa a otro
+    reporte_casos: str = ""            # "" | diario | semanal: el PDF de casos llega por correo (lideres)
+    reporte_casos_para: str = ""
+    reporte_casos_ultimo: str = ""       # ultimo perfil validado (al que se vuelve si se intenta uno no autorizado)               # ultimo lider (supervisor) al que derive un caso
     resumen_correo_activo: bool = False   # enviarme cada mañana el resumen del dia por correo
     resumen_correo_para: str = ""
     resumen_correo_ultimo: str = ""

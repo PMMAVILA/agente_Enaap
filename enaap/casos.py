@@ -20,12 +20,12 @@ TIPOS_DEFECTO = [
     {"nombre": "Cancelación", "plazo": "fin_dia", "resultados": ["Ingresado", "Retenido"],
      "plantilla": "Cliente: {cliente}\nN° de caso: {numero}\nMotivo de la cancelación:\nProducto / servicio:\n"
                   "Fecha de solicitud: {fecha}\nObservaciones:"},
-    {"nombre": "NC", "plazo": "2", "resultados": ["Atendido", "Rechazado"],
+    {"nombre": "NC", "plazo": "2", "habiles": True, "resultados": ["Atendido", "Rechazado"],
      "plantilla": "Cliente: {cliente}\nN° de caso: {numero}\nMonto:\nMotivo de la nota de crédito:\n"
                   "Comprobante relacionado:\nObservaciones:"},
-    {"nombre": "OCC", "plazo": "48", "resultados": ["Atendido", "Rechazado"],
+    {"nombre": "OCC", "plazo": "48", "habiles": True, "resultados": ["Atendido", "Rechazado"],
      "plantilla": "Cliente: {cliente}\nN° de caso: {numero}\nDetalle de la OCC:\nÁrea responsable:\nObservaciones:"},
-    {"nombre": "Escalamiento de visita", "plazo": "1", "resultados": ["Atendido", "Rechazado"],
+    {"nombre": "Escalamiento de visita", "plazo": "1", "habiles": True, "resultados": ["Atendido", "Rechazado"],
      "plantilla": "Cliente: {cliente}\nN° de caso: {numero}\nDirección:\nTeléfono de contacto:\n"
                   "Motivo del escalamiento:\nFecha / franja de la visita:\nObservaciones:"},
 ]
@@ -60,12 +60,45 @@ def plazo_texto(tipo: dict) -> str:
         h = float(p)
     except ValueError:
         return p
-    if h < 1:
-        return f"{int(round(h * 60))} min"
-    return f"{int(h) if h == int(h) else h} hora{'s' if h != 1 else ''}"
+    hab = habiles(tipo)
+    if hab and h >= 24 and h % 24 == 0:
+        return f"{int(h // 24)} día{'s' if h != 24 else ''} hábil{'es' if h != 24 else ''}"
+    txt = f"{int(round(h * 60))} min" if h < 1 else f"{int(h) if h == int(h) else h} hora{'s' if h != 1 else ''}"
+    return txt + ((" laboral" if h == 1 else " laborales") if hab else "")
 
 
-def vencimiento(tipo: dict, creado: datetime, jornada_fin: str = "17:30") -> datetime:
+def habiles(tipo: dict | None) -> bool:
+    """¿El plazo cuenta solo horario laboral? (tipos guardados antes: lo que diga el tipo por defecto)."""
+    if tipo and "habiles" in tipo:
+        return bool(tipo["habiles"])
+    base = next((t for t in TIPOS_DEFECTO if t["nombre"].lower() == (tipo or {}).get("nombre", "").lower()), None)
+    return bool(base and base.get("habiles"))
+
+
+def sumar_horas_laborales(desde: datetime, horas: float, jornada_inicio: str = "08:30",
+                          jornada_fin: str = "17:30") -> datetime:
+    """`horas` de trabajo contadas solo dentro de la jornada, en dias habiles (con feriados)."""
+    from .feriados import es_habil
+    ini_t, fin_t = _hora(jornada_inicio, "08:30"), _hora(jornada_fin, "17:30")
+    resto = timedelta(hours=horas)
+    actual = desde
+    for _ in range(400):
+        d = actual.date()
+        inicio, fin = datetime.combine(d, ini_t), datetime.combine(d, fin_t)
+        if not es_habil(d) or actual >= fin:
+            actual = datetime.combine(d + timedelta(days=1), ini_t)
+            continue
+        if actual < inicio:
+            actual = inicio
+        disponible = fin - actual
+        if resto <= disponible:
+            return actual + resto
+        resto -= disponible
+        actual = datetime.combine(d + timedelta(days=1), ini_t)
+    return actual
+
+
+def vencimiento(tipo: dict, creado: datetime, jornada_fin: str = "17:30", jornada_inicio: str = "08:30") -> datetime:
     """Momento en que vence un caso de ese tipo creado en `creado`."""
     p = str(tipo.get("plazo", "")).strip()
     if p == "fin_dia":
@@ -75,7 +108,14 @@ def vencimiento(tipo: dict, creado: datetime, jornada_fin: str = "17:30") -> dat
         horas = float(p)
     except ValueError:
         horas = 24
-    return creado + timedelta(hours=max(0.05, horas))
+    horas = max(0.05, horas)
+    if habiles(tipo):
+        if horas >= 24 and horas % 24 == 0:              # «48 horas» = 2 dias habiles, a la misma hora
+            from .feriados import sumar_habiles
+            inicio = sumar_horas_laborales(creado, 0, jornada_inicio, jornada_fin)   # si llega fuera de horario
+            return sumar_habiles(inicio, int(horas // 24))
+        return sumar_horas_laborales(creado, horas, jornada_inicio, jornada_fin)
+    return creado + timedelta(hours=horas)
 
 
 def umbral_aviso(caso: dict) -> timedelta:
@@ -230,3 +270,177 @@ def rellamadas(nuevo: dict, previos: list, dias: int = 3, ahora: datetime | None
         if (num and _norm(c.get("numero")) == num) or (cli and len(cli) >= 4 and _norm(c.get("cliente")) == cli):
             out.append(r)
     return out
+
+
+# --------------------------------------------------------------------------- motivos y respuesta al cliente
+MOTIVOS_DEFECTO = {
+    "Rechazado": ["Fuera de política", "Faltan documentos", "Información incorrecta", "No corresponde / duplicado",
+                  "Otro"],
+    "Retenido": ["Descuento ofrecido", "Cambio de plan", "Solución técnica", "Mejora de condiciones", "Otro"],
+    "Ingresado": ["Precio", "Mala experiencia / servicio", "Mudanza", "Se va a la competencia", "Otro"],
+}
+RESPUESTAS_DEFECTO = {
+    "Atendido": "Estimado(a) {cliente}:\n\nLe informamos que su solicitud {tipo} (N° {numero}) fue ATENDIDA.\n"
+                "{nota}\n\nQuedamos atentos a cualquier consulta.\n\nSaludos cordiales,\n{mi_nombre}",
+    "Rechazado": "Estimado(a) {cliente}:\n\nLamentamos informarle que su solicitud {tipo} (N° {numero}) no pudo ser "
+                 "atendida. Motivo: {motivo}.\n{nota}\n\nQuedamos atentos para orientarle.\n\nSaludos cordiales,\n{mi_nombre}",
+    "Retenido": "Estimado(a) {cliente}:\n\nGracias por continuar con nosotros. Le confirmamos lo acordado: {motivo}.\n"
+                "{nota}\n\nSaludos cordiales,\n{mi_nombre}",
+    "Ingresado": "Estimado(a) {cliente}:\n\nLe confirmamos que su solicitud de cancelación (N° {numero}) fue INGRESADA.\n"
+                 "{nota}\n\nSaludos cordiales,\n{mi_nombre}",
+}
+
+
+def motivos(tipo: dict | None, resultado: str) -> list[str]:
+    """Motivos para elegir con ese resultado ([] = no se pide motivo, p. ej. Atendido)."""
+    propios = ((tipo or {}).get("motivos") or {}).get(resultado)
+    if propios is not None:
+        return [m for m in propios if str(m).strip()]
+    return list(MOTIVOS_DEFECTO.get(resultado, []))
+
+
+def respuesta_cliente(tipo: dict | None, caso: dict, resultado: str, motivo: str = "", nota: str = "",
+                      mi_nombre: str = "") -> str:
+    plantilla = ((tipo or {}).get("respuestas") or {}).get(resultado) or RESPUESTAS_DEFECTO.get(resultado) or \
+        RESPUESTAS_DEFECTO["Atendido"]
+    campos = {"cliente": caso.get("cliente") or "cliente", "numero": caso.get("numero") or "—",
+              "tipo": caso.get("tipo", ""), "resultado": resultado, "motivo": motivo or "—", "nota": nota.strip(),
+              "mi_nombre": mi_nombre}
+    texto = re.sub(r"\{(\w+)\}", lambda m: campos.get(m.group(1), m.group(0)), plantilla)
+    return re.sub(r"\n{3,}", "\n\n", texto).strip()
+
+
+# --------------------------------------------------------------------------- promesa al cliente
+def estado_promesa(caso: dict, ahora: datetime | None = None) -> str:
+    """"" | "pronto" (≤ 30 min) | "ahora" | "incumplida" | "cumplida"."""
+    ahora = ahora or datetime.now()
+    p = caso.get("promesa")
+    if not p:
+        return ""
+    try:
+        cuando = datetime.fromisoformat(p)
+    except ValueError:
+        return ""
+    if caso.get("promesa_cumplida") or (caso.get("cerrado") and caso["cerrado"] <= p):
+        return "cumplida"
+    if ahora >= cuando + timedelta(minutes=15):
+        return "incumplida"
+    if ahora >= cuando:
+        return "ahora"
+    if ahora >= cuando - timedelta(minutes=30):
+        return "pronto"
+    return ""
+
+
+# --------------------------------------------------------------------------- lider de turno y cobertura
+def en_horario(jornada: dict | None, ahora: datetime) -> bool:
+    """¿El lider esta en su jornada (y fuera del almuerzo)? Sin datos: si."""
+    from .feriados import es_habil
+    if not jornada:
+        return True
+    if not es_habil(ahora):
+        return False
+    ini, fin = _hora(jornada.get("inicio", ""), "08:30"), _hora(jornada.get("fin", ""), "17:30")
+    if not (ini <= ahora.time() < fin):
+        return False
+    try:
+        a = datetime.combine(ahora.date(), _hora(jornada.get("almuerzo", ""), "13:00"))
+        if a <= ahora < a + timedelta(minutes=int(jornada.get("almuerzo_min") or 0)):
+            return False
+    except (TypeError, ValueError):
+        pass
+    return True
+
+
+def de_turno(turnos: list[dict], ahora: datetime) -> dict | None:
+    """El turno de guardia vigente: [{"usuario", "nombre", "dias": [0..6], "desde": "HH:MM", "hasta": "HH:MM"}]."""
+    for t in turnos or []:
+        dias = t.get("dias")
+        if dias is not None and ahora.weekday() not in dias:
+            continue
+        d, h = _hora(t.get("desde", ""), "00:00"), _hora(t.get("hasta", ""), "23:59")
+        dentro = d <= ahora.time() < h if d <= h else (ahora.time() >= d or ahora.time() < h)
+        if dentro and t.get("usuario"):
+            return t
+    return None
+
+
+def disponible(u: dict, ahora: datetime, en_linea_min: int = 15) -> bool:
+    """Lider que puede recibir un caso: no ausente, conectado hace poco y en su horario."""
+    av = u.get("avance") or {}
+    if av.get("ausente_activa"):
+        return False
+    try:
+        ultima = datetime.fromisoformat(u.get("ultima_conexion", ""))
+        if ahora - ultima > timedelta(minutes=en_linea_min):
+            return False
+    except ValueError:
+        return False
+    return en_horario(av.get("jornada"), ahora)
+
+
+def minutos_para_tomar(caso: dict, cobertura_min: int = 15) -> float:
+    """Cuanto se espera a que el lider lo tome antes de pasarlo a otro: el menor entre la
+    configuracion y el 25 % del plazo (minimo 5 min)."""
+    try:
+        total = (datetime.fromisoformat(caso["vence"]) - datetime.fromisoformat(caso["creado"])).total_seconds() / 60
+    except (KeyError, ValueError):
+        total = 120
+    return max(5.0, min(float(cobertura_min), total * 0.25))
+
+
+# --------------------------------------------------------------------------- metricas de lideres y retencion
+def _min(a: str | None, b: str | None) -> float | None:
+    try:
+        return max(0.0, (datetime.fromisoformat(b) - datetime.fromisoformat(a)).total_seconds() / 60)
+    except (TypeError, ValueError):
+        return None
+
+
+def metricas(recs: list) -> dict:
+    """{"lideres": {nombre: {...}}, "agentes": {...}, "retencion": {...}, "motivos": {(tipo, resultado): {motivo: n}}}"""
+    lideres: dict = {}
+    agentes: dict = {}
+    motivos_c: dict = {}
+    for r in recs:
+        c = getattr(r, "caso", None) or {}
+        if not c or c.get("seguimiento"):
+            continue
+        lid = c.get("lider_nombre") or c.get("lider") or "—"
+        ag = c.get("creado_por_nombre") or "—"
+        L = lideres.setdefault(lid, {"casos": 0, "tomados": 0, "min_tomar": [], "vencidos": 0, "cerrados": 0,
+                                     "a_tiempo": 0, "retenidos": 0, "ingresados": 0})
+        A = agentes.setdefault(ag, {"casos": 0, "retenidos": 0, "ingresados": 0})
+        L["casos"] += 1
+        A["casos"] += 1
+        if c.get("tomado") and c.get("lider") != c.get("creado_por"):
+            L["tomados"] += 1
+            m = _min(c.get("creado"), c.get("tomado"))
+            if m is not None:
+                L["min_tomar"].append(m)
+        e = estado(c)[0]
+        if e == "vencido":
+            L["vencidos"] += 1
+        if c.get("cerrado"):
+            L["cerrados"] += 1
+            if c.get("a_tiempo"):
+                L["a_tiempo"] += 1
+        res = c.get("resultado", "")
+        if c.get("tipo", "").lower().startswith("cancel") and res in ("Retenido", "Ingresado"):
+            k = "retenidos" if res == "Retenido" else "ingresados"
+            L[k] += 1
+            A[k] += 1
+        if res and c.get("motivo"):
+            d = motivos_c.setdefault((c.get("tipo", ""), res), {})
+            d[c["motivo"]] = d.get(c["motivo"], 0) + 1
+    for L in lideres.values():
+        xs = sorted(L.pop("min_tomar"))
+        L["mediana_tomar"] = round(xs[len(xs) // 2]) if xs else None
+        L["promedio_tomar"] = round(sum(xs) / len(xs)) if xs else None
+    for d in list(lideres.values()) + list(agentes.values()):
+        tot = d["retenidos"] + d["ingresados"]
+        d["pct_retencion"] = round(100 * d["retenidos"] / tot) if tot else None
+    ret = sum(d["retenidos"] for d in agentes.values())
+    ing = sum(d["ingresados"] for d in agentes.values())
+    return {"lideres": lideres, "agentes": agentes, "motivos": motivos_c,
+            "retencion": {"retenidos": ret, "ingresados": ing, "pct": round(100 * ret / (ret + ing)) if ret + ing else None}}

@@ -89,3 +89,27 @@ def toca(cfg, ahora: datetime | None = None) -> bool:
         h, m = 8, 30
     inicio = ahora.replace(hour=h, minute=m, second=0, microsecond=0)
     return inicio <= ahora <= inicio + timedelta(hours=3)
+
+
+def enviar_con_adjunto(nucleo, para: str, asunto: str, cuerpo_html: str, adjunto: str) -> str:
+    """Outlook: se envia solo. Thunderbird: abre la ventana con el adjunto, lista para «Enviar»."""
+    clientes = [c.get("cliente") for c in nucleo.cfg.cuentas_correo]
+    if "outlook" in clientes:
+        import win32com.client
+        m = win32com.client.Dispatch("Outlook.Application").CreateItem(0)
+        m.To, m.Subject, m.HTMLBody = para, asunto, cuerpo_html
+        m.Attachments.Add(adjunto)
+        m.Send()
+        return "enviado"
+    from pathlib import Path
+    from .mail.thunderbird import exe_thunderbird
+    exe = exe_thunderbird()
+    if exe:
+        import subprocess
+        cuerpo = cuerpo_html.replace("'", "’").replace(",", "&#44;")
+        arg = (f"to='{para}',subject='{asunto.replace(chr(39), '’')}',format=1,body='{cuerpo}',"
+               f"attachment='{Path(adjunto).resolve().as_uri()}'")
+        subprocess.Popen([exe, "-compose", arg], close_fds=True, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        return "redactado"
+    nucleo.redactar(para, asunto, f"Adjunto: {adjunto}")
+    return "redactado"

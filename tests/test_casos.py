@@ -11,7 +11,8 @@ from enaap.models import Correo, Recordatorio  # noqa: E402
 from enaap.storage import AlmacenLocal, CarpetaCompartida  # noqa: E402
 
 _app = QCoreApplication.instance() or QCoreApplication([])
-T = {t["nombre"]: t for t in CA.TIPOS_DEFECTO}
+T = {t["nombre"]: dict(t, habiles=False) for t in CA.TIPOS_DEFECTO}      # horas corridas: pruebas a cualquier hora
+TH = {t["nombre"]: t for t in CA.TIPOS_DEFECTO}
 
 
 def _nucleo(tmp_path, monkeypatch, red, perfil, usuario, nombre):
@@ -51,6 +52,14 @@ def test_plazos_por_tipo():
     assert CA.estado(caso, c + timedelta(minutes=100))[0] == "rojo"
     assert CA.estado(caso, c + timedelta(minutes=130))[0] == "vencido"
     assert CA.texto_restante(timedelta(minutes=-75)) == "venció hace 1 h 15 min"
+    # en horario laboral (por defecto): viernes 17:00 + 2 h -> lunes 10:00; OCC 48 h = 2 dias habiles
+    assert CA.vencimiento(TH["NC"], datetime(2026, 11, 27, 17, 0), "17:30", "08:30") == datetime(2026, 11, 30, 10, 0)
+    assert CA.vencimiento(TH["OCC"], datetime(2026, 11, 27, 10, 0), "17:30", "08:30") == datetime(2026, 12, 1, 10, 0)
+    assert CA.vencimiento(TH["OCC"], datetime(2026, 11, 27, 19, 0), "17:30", "08:30") == datetime(2026, 12, 2, 8, 30)
+    assert CA.vencimiento(TH["Escalamiento de visita"], datetime(2026, 12, 7, 17, 0), "17:30", "08:30") == \
+        datetime(2026, 12, 10, 9, 0)                                         # 8 y 9 de diciembre son feriados
+    assert CA.plazo_texto(TH["OCC"]) == "2 días hábiles" and CA.plazo_texto(TH["NC"]) == "2 horas laborales"
+    assert CA.habiles({"nombre": "OCC", "plazo": "48"})                    # tipos guardados antes: por defecto
     assert CA.detectar_numero("RE: Ticket #45210 de Pérez") == "45210"
     assert "Cliente: Pérez" in CA.completar_plantilla(T["NC"]["plantilla"], "Pérez", "45210")
 
@@ -222,7 +231,7 @@ def test_exportar_bitacora(tmp_path):
     assert [r.titulo for r in BC.filtrar([r1, r2], estado="cerrados")] == ["[OCC] x"]
     ruta = BC.exportar_excel([r1, r2], str(tmp_path / "c.xlsx"), "Bitácora")
     wb = load_workbook(ruta)
-    assert wb.sheetnames == ["Casos", "Bitácora", "Resumen"]
+    assert wb.sheetnames == ["Casos", "Bitácora", "Resumen", "Líderes", "Motivos", "Retención"]
     assert wb["Casos"].cell(row=5, column=4).value in ("[NC] Cobro", "[OCC] x")
     eventos = [row[5] for row in wb["Bitácora"].iter_rows(min_row=2, values_only=True)]
     assert "Tomó el caso" in eventos and "Alerta: por vencer" in eventos and any("registrado" in e for e in eventos)
@@ -266,3 +275,93 @@ def test_resultado_al_cerrar(tmp_path, monkeypatch):
     cab = [c.value for c in wb["Casos"][4]]
     assert wb["Casos"].cell(row=5, column=cab.index("Resultado") + 1).value == "Retenido"
     assert "Retenido" in [c.value for c in wb["Resumen"][1]]
+
+
+def test_motivos_respuesta_y_metricas():
+    assert CA.motivos(T["Cancelación"], "Retenido")[0] == "Descuento ofrecido"
+    assert CA.motivos(T["NC"], "Atendido") == []
+    assert CA.motivos({"motivos": {"Rechazado": ["A", "B"]}}, "Rechazado") == ["A", "B"]
+    txt = CA.respuesta_cliente(None, {"cliente": "Pérez", "numero": "9", "tipo": "NC"}, "Rechazado", "Faltan documentos",
+                               "", "Luis")
+    assert "Pérez" in txt and "Faltan documentos" in txt and txt.endswith("Luis")
+    base = datetime(2026, 11, 27, 9, 0)
+    recs = [Recordatorio(titulo="a", caso={"tipo": "Cancelación", "creado": base.isoformat(), "vence": "2026-11-27T17:30",
+                                         "tomado": (base + timedelta(minutes=10)).isoformat(), "lider": "l", "creado_por": "a",
+                                         "lider_nombre": "Luis", "creado_por_nombre": "Ana", "cerrado": "2026-11-27T10:00:00",
+                                         "a_tiempo": True, "resultado": "Retenido", "motivo": "Descuento ofrecido"}),
+            Recordatorio(titulo="b", caso={"tipo": "Cancelación", "creado": base.isoformat(), "vence": "2026-11-27T17:30",
+                                         "tomado": (base + timedelta(minutes=30)).isoformat(), "lider": "l", "creado_por": "a",
+                                         "lider_nombre": "Luis", "creado_por_nombre": "Ana", "cerrado": "2026-11-27T11:00:00",
+                                         "a_tiempo": True, "resultado": "Ingresado", "motivo": "Precio"})]
+    m = CA.metricas(recs)
+    assert m["lideres"]["Luis"]["mediana_tomar"] in (10, 30) and m["lideres"]["Luis"]["promedio_tomar"] == 20
+    assert m["retencion"] == {"retenidos": 1, "ingresados": 1, "pct": 50} and m["agentes"]["Ana"]["pct_retencion"] == 50
+    assert m["motivos"][("Cancelación", "Retenido")] == {"Descuento ofrecido": 1}
+
+
+def test_turno_y_disponibilidad():
+    ahora = datetime(2026, 11, 27, 13, 20)
+    turnos = [{"usuario": "eva", "dias": [0, 1, 2, 3, 4], "desde": "13:00", "hasta": "14:00"}]
+    assert CA.de_turno(turnos, ahora)["usuario"] == "eva" and CA.de_turno(turnos, ahora.replace(hour=15)) is None
+    conectado = {"ultima_conexion": (ahora - timedelta(minutes=2)).isoformat(),
+                 "avance": {"jornada": {"inicio": "08:30", "fin": "17:30", "almuerzo": "13:00", "almuerzo_min": 60}}}
+    assert not CA.disponible(conectado, ahora)                               # en su almuerzo
+    assert CA.disponible(conectado, ahora.replace(hour=11))
+    assert not CA.disponible(dict(conectado, ultima_conexion=(ahora - timedelta(hours=3)).isoformat()), ahora.replace(hour=11))
+    assert not CA.disponible(dict(conectado, avance={"ausente_activa": True}), ahora.replace(hour=11))
+    assert CA.minutos_para_tomar({"creado": "2026-11-27T10:00:00", "vence": "2026-11-27T11:00"}, 15) == 15
+    assert CA.minutos_para_tomar({"creado": "2026-11-27T10:00:00", "vence": "2026-11-27T10:20"}, 15) == 5
+
+
+def test_cobertura_si_no_lo_toman(tmp_path, monkeypatch):
+    red = tmp_path / "red"
+    red.mkdir()
+    ag = _nucleo(tmp_path, monkeypatch, red, "agente", "agente", "Ana Agente")
+    avisos = []
+    monkeypatch.setattr(ag, "enviar_aviso", lambda t, p, urgente=False, dias=1, extra=None: avisos.append((t, p)))
+    ahora = datetime.now().isoformat(timespec="seconds")
+    ag.cfg.caso_cobertura_min = 15
+    mio = ag.crear_caso(T["OCC"], "Reclamo", "", lider={"usuario": "lider", "nombre": "Luis Líder"})
+    ag.usuarios_red = [{"usuario": "lider", "nombre": "Luis Líder", "perfil": "supervisor", "ultima_conexion": ahora},
+                       {"usuario": "lider2", "nombre": "Rosa Líder", "perfil": "supervisor", "ultima_conexion": ahora}]
+    carpeta = CarpetaCompartida(str(red))
+
+    def atrasar(items):
+        for r in items:
+            if r.caso:
+                r.caso = dict(r.caso, creado=(datetime.now() - timedelta(minutes=40)).isoformat())
+        return items
+    carpeta.modificar_agenda("lider", atrasar)
+    monkeypatch.setattr(ag, "_refrescar_equipo", lambda: None)
+    ag._revisar_delegados()
+    nuevo = [r for r in carpeta.agenda("lider2") if r.caso]
+    viejo = [r for r in carpeta.agenda("lider") if r.caso]
+    assert nuevo and nuevo[0].caso["lider"] == "lider2" and "Cobertura" in nuevo[0].bitacora[-1]["texto"]
+    assert viejo and viejo[0].estado == "reasignado"
+    mio = [r for r in ag.agenda.mis_recordatorios() if r.id == mio.id][0]
+    assert mio.delegado["usuario"] == "lider2" and mio.caso["lider_nombre"] == "Rosa Líder"
+    assert {tuple(p) for _, p in avisos} >= {("lider2",), ("lider",)}
+
+
+def test_promesa_al_cliente(tmp_path, monkeypatch):
+    red = tmp_path / "red"
+    red.mkdir()
+    lid = _nucleo(tmp_path, monkeypatch, red, "supervisor", "lider", "Luis Líder")
+    avisos = []
+    monkeypatch.setattr(lid, "enviar_aviso", lambda t, p, urgente=False, dias=1, extra=None: avisos.append((t, p)))
+    prom = datetime.now() + timedelta(minutes=20)
+    rec = lid.crear("[NC] x", ["local"], caso={"tipo": "NC", "creado": datetime.now().isoformat(),
+                                               "vence": (datetime.now() + timedelta(hours=5)).isoformat(),
+                                               "lider": "lider", "creado_por": "agente", "cliente": "Pérez",
+                                               "tomado": datetime.now().isoformat(), "promesa": prom.isoformat(timespec="minutes")})
+    assert CA.estado_promesa(rec.caso) == "pronto"
+    alertas = []
+    lid.caso_alerta.connect(lambda r, nivel: alertas.append(nivel))
+    lid._revisar_promesas(datetime.now())
+    lid._revisar_promesas(datetime.now())
+    assert alertas == ["promesa"]
+    lid._revisar_promesas(prom + timedelta(minutes=20))
+    assert alertas[-1] == "promesa_incumplida" and avisos and avisos[-1][1] == ["agente"]
+    r2 = lid.casos()[0]
+    lid.cumplir_promesa(r2)
+    assert CA.estado_promesa(r2.caso) == "cumplida"

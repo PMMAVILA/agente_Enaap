@@ -327,6 +327,21 @@ class FormAjustes(QWidget):
             f.addRow("", self.k_obj)
             f.addRow("", self.k_jor)
             f.addRow("", _fila(self.k_resc, self.e_resc))
+            self.s_cob = QSpinBox(minimum=0, maximum=240, singleStep=5, value=cfg.caso_cobertura_min,
+                                  suffix=" min")
+            self.s_cob.setSpecialValueText("sin cobertura")
+            self.s_cob.setMaximumWidth(180)
+            self.s_cob.setToolTip("Si el líder no toma el caso en este tiempo (o el 25 % del plazo, lo que sea "
+                                  "menor), o está ausente/desconectado, el caso pasa al siguiente líder disponible")
+            f.addRow("Casos: cobertura si no lo toman en", self.s_cob)
+            if cfg.perfil in ("supervisor", "ejecutivo"):
+                self.c_repc = QComboBox()
+                for k, t in (("", "No enviarme el reporte de casos"), ("diario", "Reporte de casos por correo: cada día"),
+                             ("semanal", "Reporte de casos por correo: cada lunes")):
+                    self.c_repc.addItem(t, k)
+                self.c_repc.setCurrentIndex(max(0, self.c_repc.findData(cfg.reporte_casos)))
+                self.e_repc = QLineEdit(cfg.reporte_casos_para, placeholderText="correo (si no, el del resumen)")
+                f.addRow("", _fila(self.c_repc, self.e_repc))
             self.k_plan = QCheckBox("Al empezar la jornada, proponerme el plan del día")
             self.k_plan.setChecked(cfg.plan_matutino)
             self.k_cierre = QCheckBox("Al terminar la jornada, mostrarme el cierre del día")
@@ -800,6 +815,10 @@ class FormAjustes(QWidget):
             c.registro_jornada = self.k_jor.isChecked()
             c.resumen_correo_activo = self.k_resc.isChecked()
             c.resumen_correo_para = self.e_resc.text().strip()
+            c.caso_cobertura_min = self.s_cob.value()
+            if hasattr(self, "c_repc"):
+                c.reporte_casos = self.c_repc.currentData()
+                c.reporte_casos_para = self.e_repc.text().strip()
             c.plan_matutino = self.k_plan.isChecked()
             c.cierre_activo = self.k_cierre.isChecked()
             c.tam_avatar = self.s_tam.value()

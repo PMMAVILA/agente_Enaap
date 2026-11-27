@@ -599,6 +599,11 @@ class Panel(QWidget):
         from .casos import DialogoCasosEquipo
         DialogoCasosEquipo(self.n, self).exec()
 
+    def _promesa(self, r):
+        from .casos import pedir_promesa
+        if pedir_promesa(self.n, r, self):
+            self.aviso.mostrar("Promesa anotada: te aviso antes de la hora")
+
     def _cerrar_caso(self, r):
         from .casos import cerrar
         if cerrar(self.n, r, self):
@@ -726,6 +731,13 @@ class Panel(QWidget):
                          if c.get("seguimiento") else
                          (f"de {c.get('creado_por_nombre', '').split(' ')[0]} · " if c.get("creado_por") != self.n.cfg.usuario else "")
                          + ("✋ lo tomaste" if c.get("tomado") else "⚠ sin tomar"))
+                ep = CA.estado_promesa(c)
+                if c.get("promesa") and ep != "cumplida":
+                    quien = (f"📞 {'¡incumplida! ' if ep == 'incumplida' else ''}promesa {c['promesa'][11:16]}"
+                             + ("" if c["promesa"][:10] == date.today().isoformat() else f" del {c['promesa'][8:10]}/{c['promesa'][5:7]}")
+                             + " · " + quien)
+                if c.get("coberturas"):
+                    quien += " · ↪ por cobertura"
                 det = " · ".join(x for x in (f"{CA.EMOJI.get(e, '')} {c.get('tipo', '')}",
                                              f"N° {c['numero']}" if c.get("numero") else "", c.get("cliente", ""), quien) if x)
                 filas_c.append({"tipo": "rec", "id": r.id, "titulo": r.titulo, "detalle": det,
@@ -1151,6 +1163,10 @@ class Panel(QWidget):
             r = self._rec(d["id"])
             if not r:
                 return
+            if r.caso:
+                m.addAction(icono_svg("recordatorio"), "📞 Promesa al cliente…", lambda: self._promesa(r))
+                if r.caso.get("promesa") and not r.caso.get("promesa_cumplida"):
+                    m.addAction(icono_svg("check"), "✔ Ya le respondí al cliente", lambda: self.n.cumplir_promesa(r))
             if r.caso and not r.caso.get("seguimiento"):
                 if not r.caso.get("tomado"):
                     m.addAction(icono_svg("check"), "✋ Lo tomo", lambda: self.n.tomar_caso(r))

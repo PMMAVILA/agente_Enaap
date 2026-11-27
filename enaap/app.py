@@ -387,7 +387,10 @@ class App:
         if nivel == "reincidente":
             lineas.insert(0, f"Lleva {c.get('dias_seguidos', 2)} días seguidos con alertas de plazo. "
                              "Avisé también al ejecutivo.")
-        if not c.get("tomado"):
+        if nivel in ("promesa", "promesa_incumplida") and c.get("promesa"):
+            lineas.insert(0, f"Se le prometió respuesta a {c.get('cliente') or 'el cliente'} a las {c['promesa'][11:16]}"
+                             + (" y no se cumplió: avisé al líder." if nivel == "promesa_incumplida" else "."))
+        elif not c.get("tomado") and not c.get("seguimiento"):
             lineas.append("Aún no lo tomaste.")
         self._popup(nivel, rec.titulo, lineas, rec, tomado=bool(c.get("tomado")))
 
@@ -412,6 +415,9 @@ class App:
                 self.overlay.decir("Caso cerrado ✔", 3)
         elif clave == "luego":
             self.n.posponer_alerta_caso(rec, 10)
+        elif clave == "cumplida":
+            self.n.cumplir_promesa(rec)
+            self.overlay.decir("Anotado: promesa cumplida ✔", 3)
 
     def _aviso_recibido(self, a):
         if a.get("tipo") == "caso_reincidente":
@@ -984,6 +990,67 @@ class App:
         self._decir_original(f"<b>📰 Resumen de la semana:</b> tienes {len(semana)} comunicado(s) y correo(s) en "
                              "copia. ¿Los repasamos en 2 minutos?", 0, [("opc_ver", "Ver resumen"), ("cerrar", "Luego")])
 
+    def abrir_pantalla_vivo(self):
+        if not self.n.soy_lider():
+            self.overlay.decir("La pantalla en vivo es solo para líderes autorizados.", 4)
+            return
+        from .ui.casos import PantallaVivo
+        self._pantalla = PantallaVivo(self.n, None)
+        self._pantalla.show()
+
+    def enviar_reporte_casos(self, forzar: bool = False):
+        """Lider: el PDF de casos (dia anterior o semana anterior) le llega por correo."""
+        from datetime import date as _date, time as _time
+        if not self.n.soy_lider() or (not self.cfg.reporte_casos and not forzar):
+            return
+        hoy = _date.today()
+        if not forzar:
+            if not es_habil(hoy) or (self.cfg.reporte_casos == "semanal" and hoy.weekday() != 0):
+                return
+            clave = hoy.isoformat()
+            if self.cfg.reporte_casos_ultimo == clave:
+                return
+            try:
+                h, m = (int(x) for x in self.cfg.jornada_inicio.split(":")[:2])
+            except ValueError:
+                h, m = 8, 30
+            if datetime.now() < datetime.combine(hoy, _time(h, m)) + timedelta(minutes=15):
+                return
+            self.cfg.reporte_casos_ultimo = clave
+            self.cfg.guardar()
+        para = self.cfg.reporte_casos_para or self.cfg.resumen_correo_para or (self.cfg.mis_correos[0]
+                                                                                if self.cfg.mis_correos else "")
+        if not para:
+            if forzar:
+                self.overlay.decir("Dime a qué correo enviar el reporte: Configuración → Jornada.", 5)
+            return
+        semanal = self.cfg.reporte_casos == "semanal"
+        desde = hoy - timedelta(days=7 if semanal else 1)
+        from . import bitacora_casos as BC
+        from .config import dir_datos
+        from .ui.casos import DialogoCasosEquipo
+        todos = DialogoCasosEquipo.todos(self)  # usa self.n
+        recs = BC.filtrar(todos, datetime.combine(desde, _time.min), datetime.combine(hoy, _time.min) - timedelta(seconds=1))
+        abiertos = [r for r in todos if r.pendiente and not r.caso.get("cerrado") and r not in recs]
+        recs = recs + abiertos
+        titulo = f"Casos {'de la semana' if semanal else 'del día'} · {desde:%d/%m}" + \
+            ("" if not semanal else f" al {hoy - timedelta(days=1):%d/%m}")
+        ruta = dir_datos() / f"reporte_casos_{hoy:%Y%m%d}.pdf"
+        BC.exportar_pdf(recs, str(ruta), titulo)
+        cuerpo = BC.html_reporte(recs, titulo)
+
+        def tarea():
+            try:
+                import pythoncom
+                pythoncom.CoInitialize()
+            except ImportError:
+                pass
+            from .resumen_correo import enviar_con_adjunto
+            estado = enviar_con_adjunto(self.n, para, f"Enaap · {titulo}", cuerpo, str(ruta))
+            self.n.decir.emit("📊 Te envié el reporte de casos por correo." if estado == "enviado" else
+                              "📊 Dejé listo el correo con el reporte de casos: solo pulsa «Enviar».", 5)
+        self.n._en_fondo(tarea, pool=self.n.pool_correo)
+
     def abrir_autorizados(self):
         from .ui.autorizados import DialogoAutorizados
         DialogoAutorizados(self.n, self._padre()).exec()
@@ -1121,6 +1188,7 @@ class App:
         self._preguntar_pulso()
         self._ofrecer_opcionales()
         self._registrar_jornada()
+        self.enviar_reporte_casos()
         self._pedir_objetivos()
         self.enviar_resumen_correo()
         from . import alerta_bandeja as AB

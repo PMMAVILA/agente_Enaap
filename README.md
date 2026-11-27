@@ -283,6 +283,31 @@ Para que ningún caso pierda seguimiento ni se quede en un correo sin leer:
    ejecutivo (una vez al día). Si el mismo N° de caso o el mismo cliente vuelve con un caso nuevo
    en los últimos 3 días, el caso se marca «🔁» y también se alerta al líder y al ejecutivo.
 
+10. **Plazos en horario laboral** (por tipo, columna «Horario laboral» en Tipos de caso; viene
+    marcado en NC, OCC y Escalamiento de visita): el plazo cuenta solo dentro de tu jornada y en días
+    hábiles (con feriados). Una NC registrada el viernes a las 17:00 vence el lunes a las 10:00; una
+    OCC de «48 horas» son **2 días hábiles** a la misma hora.
+11. **Líder sugerido y de turno**: al registrar, Enaap propone tu líder habitual; si está ausente,
+    desconectado o fuera de su horario (almuerzo, salida), propone al **líder de turno** de esa franja
+    (Tablero → Más → «Líder de turno…», lo define un líder autorizado) u otro disponible.
+12. **Cobertura automática**: si el líder no toma el caso en 15 min (o el 25 % del plazo, lo que sea
+    menor; se configura en Configuración → Jornada) o está ausente/desconectado, el caso pasa al
+    siguiente líder disponible (primero el de turno), hasta 2 veces. Queda en la bitácora y se avisa
+    a los dos líderes.
+13. **Promesa al cliente**: al registrar («Le prometí respuesta para el…») o con clic derecho →
+    «📞 Promesa al cliente…». Pop-up 30 min antes y a la hora a quien tiene el caso (y al agente); si
+    pasan 15 min sin «✔ Ya le respondí», se marca **incumplida** y se alerta al líder.
+14. **Motivo obligatorio** al cerrar como Rechazado, Retenido o Ingresado (lista por tipo y
+    resultado, editable en «Motivos y respuestas…»), y **respuesta para el cliente** armada sola según
+    el resultado, con «Copiar respuesta» y «Enviar por correo…».
+15. **Métricas**: tiempo hasta tomar (mediana por líder), **tasa de retención** de cancelaciones (por
+    agente y por líder) y motivos más frecuentes, en Casos del equipo, en el PDF y en el Excel (hojas
+    «Líderes», «Motivos» y «Retención»).
+16. **Pantalla en vivo** (Tablero → Más → «📺 Pantalla en vivo de casos», F11 pantalla completa):
+    contadores grandes y lista con cuenta regresiva para un monitor de la sala; se actualiza sola.
+17. **Reporte automático**: en Configuración → Jornada el líder elige recibir el PDF de casos por
+    correo cada día o cada lunes (Outlook lo envía solo; Thunderbird lo deja listo con el adjunto).
+
 ### Líderes autorizados
 
 El ejecutivo define en Ctrl+K o Tablero → Más → **Líderes autorizados** quiénes pueden usar el
