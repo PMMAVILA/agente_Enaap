@@ -89,7 +89,7 @@ def bloques_de(recs: list, dia: date, duenio: str = "", ahora: datetime | None =
         if r.es_reunion and r.inicio_dt:
             ini = r.inicio_dt
             fin = r.fin_dt or ini + timedelta(hours=1)
-            tipo = "reunion"
+            tipo = "evento" if getattr(r, "externo", None) else "reunion"   # sincronizada: la hora la manda su calendario
         elif r.dt:
             ini = r.dt
             fin = ini + DURACION_TAREA

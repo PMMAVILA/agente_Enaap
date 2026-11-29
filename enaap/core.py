@@ -33,20 +33,30 @@ class _Persistente:
     def __init__(self, nombre: str):
         self.ruta = dir_datos() / nombre
         try:
-            self.datos = set(json.loads(self.ruta.read_text(encoding="utf-8")))
+            self.orden = list(dict.fromkeys(json.loads(self.ruta.read_text(encoding="utf-8"))))
         except Exception:
-            self.datos = set()
+            self.orden = []
+        self.datos = set(self.orden)
 
     def __contains__(self, k):
         return k in self.datos
 
+    def _escribir(self):
+        self.orden = self.orden[-5000:]                  # se conservan los mas recientes
+        self.datos = set(self.orden)
+        self.ruta.write_text(json.dumps(self.orden), encoding="utf-8")
+
     def add(self, k):
-        self.datos.add(k)
-        self.ruta.write_text(json.dumps(sorted(self.datos)[-5000:]), encoding="utf-8")
+        if k in self.datos:
+            return
+        self.orden.append(k)
+        self._escribir()
 
     def discard(self, k):
-        self.datos.discard(k)
-        self.ruta.write_text(json.dumps(sorted(self.datos)), encoding="utf-8")
+        if k not in self.datos:
+            return
+        self.orden = [x for x in self.orden if x != k]
+        self._escribir()
 
 
 class _Pospuestos:
@@ -240,6 +250,8 @@ class Nucleo(QObject):
         self.historial = Historial(meta=cfg.meta_diaria, fines_libres=cfg.racha_fines_libres)
         self._aviso_racha = ""
         self.externos_avisados = _Persistente("eventos_externos_avisados.json")
+        self._fuentes_ok: set = set()             # calendarios externos leidos bien (para sincronizar)
+        self.agenda_google_cambio.connect(self._espejar_externos)
         self.eventos_thunderbird: list[dict] = []
         self.eventos_outlook: list[dict] = []
         self.estadisticas_correo: list[dict] = []
@@ -2537,6 +2549,7 @@ class Nucleo(QObject):
                 hoy = datetime.now()
                 self.eventos_google = g.eventos(hoy - timedelta(days=7), hoy + timedelta(days=60))
                 self.eventos_google_error = ""
+                self._fuentes_ok.add("google")
             except PermissionError as e:            # permiso vencido o revocado: avisar una vez
                 self.eventos_google_error = "permiso vencido: vuelve a conectar"
                 self.decir.emit(str(e), 15)
@@ -2559,6 +2572,7 @@ class Nucleo(QObject):
             try:
                 hoy = datetime.now()
                 self.eventos_outlook = cal.eventos(hoy - timedelta(days=7), hoy + timedelta(days=60))
+                self._fuentes_ok.add("outlook")
             except Exception:
                 traceback.print_exc()
             self.agenda_google_cambio.emit()
@@ -2628,6 +2642,7 @@ class Nucleo(QObject):
                 self.eventos_thunderbird = leer_eventos(self.perfiles_thunderbird(),
                                                         hoy - timedelta(days=7), hoy + timedelta(days=60))
                 self.eventos_thunderbird_error = ""
+                self._fuentes_ok.add("thunderbird")
             except Exception as e:
                 traceback.print_exc()
                 self.eventos_thunderbird_error = str(e)
@@ -2718,23 +2733,117 @@ class Nucleo(QObject):
         return f"{rec.id}@agente-enaap"
 
     # ------------------------------------------------------------------ avisos de eventos externos
-    def eventos_externos(self) -> list[dict]:
-        """Eventos de Google y Thunderbird que no son copia de un recordatorio de Enaap."""
-        propios = {r.id for r in self.agenda.mis_recordatorios()}
-        uids = {r.ical_uid for r in self.agenda.mis_recordatorios() if r.ical_uid}
-        out, vistos = [], set()
-        de_outlook = {r.enlaces.get("outlook") for r in self.agenda.mis_recordatorios() if r.enlaces.get("outlook")}
+    def _externos_crudos(self) -> list[dict]:
+        """Eventos de Google, Outlook y Thunderbird que no son copia de un recordatorio de Enaap."""
+        mios = self.agenda.mis_recordatorios()
+        propios = {r.id for r in mios}
+        uids = {r.ical_uid for r in mios if r.ical_uid and not r.externo}
+        de_outlook = {r.enlaces.get("outlook") for r in mios if r.enlaces.get("outlook")}
+        out = []
         for ev in self.eventos_google + self.eventos_outlook + self.eventos_thunderbird:
             uid = ev.get("uid", "")
-            if ev.get("enaap_id") in propios or uid in uids or uid.split("@")[0] in propios \
+            if ev.get("enaap_id") in propios or (uid and uid in uids) or uid.split("@")[0] in propios \
                     or ev.get("entry_id") in de_outlook:
                 continue
-            clave = (ev["titulo"].strip().lower(), ev["inicio"].strftime("%Y%m%d%H%M"))
-            if clave in vistos:              # mismo evento en Google y en Thunderbird
-                continue
-            vistos.add(clave)
             out.append(ev)
         return out
+
+    def eventos_externos(self) -> list[dict]:
+        """Eventos externos que NO estan ya en Enaap (ni como copia ni como espejo sincronizado)."""
+        from .espejo import clave, clave_tiempo, es_copia_atendida
+        mios = self.agenda.mis_recordatorios()
+        espejos = {r.externo.get("clave") for r in mios if r.externo}
+        en_enaap = {clave_tiempo(r.titulo, r.inicio_dt) for r in mios if r.inicio_dt and r.estado != "reasignado"}
+        out, vistos = [], set()
+        for ev in self._externos_crudos():
+            if clave(ev) in espejos or es_copia_atendida(ev.get("titulo", "")):
+                continue
+            ct = clave_tiempo(ev["titulo"], ev["inicio"])
+            if ct in en_enaap or ct in vistos:      # copia de algo de Enaap, o el mismo evento en dos calendarios
+                continue
+            vistos.add(ct)
+            out.append(ev)
+        return out
+
+    # ------------------------------------------------------------------ sincronizar agendas (espejos)
+    def _espejar_externos(self) -> None:
+        """Pasa a Enaap los eventos de Outlook/Google/Thunderbird (y los mantiene al dia)."""
+        if not getattr(self.cfg, "sincronizar_agendas", True) or getattr(self, "_espejando", False):
+            return
+        self._espejando = True
+        try:
+            from . import espejo as E
+            ahora = datetime.now()
+            mios = self.agenda.mis_recordatorios()
+            espejos = [r for r in mios if r.externo]
+            propios = {E.clave_tiempo(r.titulo, r.inicio_dt) for r in mios
+                       if r.inicio_dt and r.estado != "reasignado"}
+            # solo se descarta lo que falta en una fuente que se leyo bien y trajo eventos (una lectura
+            # vacia por un perfil movido o un permiso vencido no debe borrar nada)
+            con_eventos = {f for f, lista in (("google", self.eventos_google), ("outlook", self.eventos_outlook),
+                                              ("thunderbird", self.eventos_thunderbird)) if lista}
+            p = E.plan(self._externos_crudos(), espejos, propios, ahora, self.cfg.dias_sincronizar,
+                       set(self._fuentes_ok) & con_eventos)
+            cambios = 0
+            for ev in p["crear"]:
+                self.espejar(ev)
+                cambios += 1
+            for rec, ev in p["actualizar"]:
+                movida = rec.inicio_dt != ev["inicio"]
+                E.aplicar_evento(rec, ev, self.cfg.aviso_externos_min)
+                if movida:
+                    rec.notificado = False
+                rec.tocar(f"actualizado desde {E.NOMBRE.get(rec.externo.get('fuente'), 'otro calendario')}",
+                          self.cfg.usuario)
+                self.agenda.guardar_local(rec)
+                self._publicar(rec)
+                cambios += 1
+            for rec in p["descartar"]:                 # lo borraron o cancelaron en su calendario
+                self.eliminar(rec)
+                cambios += 1
+            # las reuniones que ya terminaron quedan atendidas solas (sin sumar a la racha)
+            for rec in espejos:
+                fin = rec.fin_dt or (rec.inicio_dt + timedelta(hours=1) if rec.inicio_dt else None)
+                if rec.pendiente and fin and fin < ahora - timedelta(hours=1):
+                    self.agenda.completar(rec, True, publicar=False)
+                    self._publicar(rec)
+                    cambios += 1
+            if cambios:
+                self._actualizar_calendario_tb()
+                self._cambio()
+        except Exception:
+            traceback.print_exc()
+        finally:
+            self._espejando = False
+
+    def espejar(self, ev: dict, publicar: bool = True) -> Recordatorio:
+        """Crea en Enaap el espejo de un evento externo (enlazado a su original)."""
+        from . import espejo as E
+        fuente = ev.get("fuente") or "google"
+        disponibles = [d for d in self.destinos_disponibles()
+                       if d != "google" or (self.google_modo == "api" and self.google and self.google.conectado())]
+        destinos = E.destinos_para(fuente, disponibles, self.cfg.copiar_a_calendarios) if publicar else ["local"]
+        rec = self.agenda.nuevo(ev.get("titulo") or "(Reunión)", destinos, publicar=False, prioridad="alta",
+                                origen="sincronizado", detalle=f"De {E.NOMBRE.get(fuente, fuente)}"
+                                + (f" · {ev['calendario']}" if ev.get("calendario") else ""))
+        E.aplicar_evento(rec, ev, self.cfg.aviso_externos_min)
+        rec.externo = {"fuente": fuente, "clave": E.clave(ev), "id": ev.get("id", ""), "uid": ev.get("uid", ""),
+                       "calendario": ev.get("calendario", "")}
+        rec.ical_uid = ev.get("uid", "")
+        if ev["id"] in self.externos_avisados:          # ya se aviso antes de sincronizar
+            rec.notificado = True
+        self.agenda.guardar_local(rec)
+        if publicar:
+            self._publicar(rec)
+        return rec
+
+    def atender_externo(self, ev: dict) -> Recordatorio:
+        """«Hecho» sobre un evento de Outlook/Google/Thunderbird: queda atendido y no se vuelve a recordar."""
+        rec = self.espejar(ev, publicar=False)
+        self.externos_avisados.add(ev["id"])
+        self.agenda.completar(rec, True, publicar=False)
+        self._cambio()
+        return rec
 
     def _avisar_evento_externo(self, ahora: datetime) -> bool:
         if not self.cfg.avisar_externos:

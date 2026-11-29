@@ -1,0 +1,119 @@
+"""Sincronizar agendas: los eventos de Outlook/Google/Thunderbird pasan a Enaap, se actualizan,
+se pueden marcar atendidos y no se duplican con sus propias copias."""
+import os
+from datetime import datetime, timedelta
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QCoreApplication  # noqa: E402
+
+from enaap import espejo as E  # noqa: E402
+from enaap.config import Config  # noqa: E402
+from enaap.storage import AlmacenLocal  # noqa: E402
+
+_app = QCoreApplication.instance() or QCoreApplication([])
+AHORA = datetime.now().replace(second=0, microsecond=0)
+
+
+def _ev(titulo, horas, fuente="thunderbird", uid="u1", dur=1):
+    ini = AHORA + timedelta(hours=horas)
+    return {"id": f"tb:cal:{uid}:{ini:%Y%m%d%H%M}", "uid": uid, "titulo": titulo, "inicio": ini,
+            "fin": ini + timedelta(hours=dur), "fuente": fuente, "calendario": "Trabajo", "lugar": ""}
+
+
+def _nucleo(tmp_path, monkeypatch):
+    import enaap.config as cfgmod
+    from enaap.core import Nucleo
+    from enaap.racha import Historial
+    monkeypatch.setattr(cfgmod, "dir_datos", lambda: tmp_path)
+    n = Nucleo(Config(usuario="sup", nombre="Paola Ávila", perfil="supervisor", carpeta_red=""))
+    n.agenda.local = AlmacenLocal(tmp_path / "l.json")
+    n.historial = Historial(tmp_path / "h.json")
+    n.cfg.guardar = lambda: None
+    monkeypatch.setattr(n, "_en_fondo", lambda fn, *a, **k: None)      # sin red ni calendarios reales
+    monkeypatch.setattr(n, "_actualizar_calendario_tb", lambda: False)
+    return n
+
+
+def test_titulo_normal_y_destinos():
+    assert E.titulo_normal("✔  Comité   de Seguimiento ") == "comité de seguimiento"
+    assert E.destinos_para("thunderbird", ["local", "red", "google", "outlook", "thunderbird"], True) == \
+        ["local", "red", "google", "outlook"]
+    assert E.destinos_para("google", ["local", "google"], False) == ["local"]
+
+
+def test_ciclo_completo(tmp_path, monkeypatch):
+    n = _nucleo(tmp_path, monkeypatch)
+    ev = _ev("Comité de seguimiento", 2)
+    n.eventos_thunderbird = [ev]
+    n._fuentes_ok = {"thunderbird"}
+    n._espejar_externos()
+    espejos = [r for r in n.agenda.mis_recordatorios() if r.externo]
+    assert len(espejos) == 1 and espejos[0].titulo == "Comité de seguimiento"
+    r = espejos[0]
+    assert r.origen == "sincronizado" and r.inicio_dt == ev["inicio"] and r.pendiente
+    assert r.dt == ev["inicio"] - timedelta(minutes=n.cfg.aviso_externos_min)    # se recuerda como cualquier otro
+    assert n.eventos_externos() == []                                          # ya no es «externo suelto»
+    # una copia en Google (marcada ✔ o no) leida de vuelta por Thunderbird no se espeja otra vez
+    n.eventos_google = [dict(_ev("✔ Comité de seguimiento", 2, "google", "abc@google.com"), id="g1")]
+    n._espejar_externos()
+    assert len([x for x in n.agenda.mis_recordatorios() if x.externo]) == 1
+    # el original cambia de hora: el espejo se actualiza
+    ev2 = dict(ev, inicio=ev["inicio"] + timedelta(minutes=30), fin=ev["fin"] + timedelta(minutes=30))
+    n.eventos_thunderbird = [ev2]
+    n._espejar_externos()
+    r = next(x for x in n.agenda.mis_recordatorios() if x.externo)
+    assert r.inicio_dt == ev2["inicio"]
+    # lo borran en Thunderbird (la fuente se leyo bien y trajo otros eventos): se descarta
+    n.eventos_thunderbird = [_ev("Otra reunión", 5, uid="u9")]
+    n._espejar_externos()
+    titulos = {x.titulo for x in n.agenda.mis_recordatorios() if x.externo}
+    assert titulos == {"Otra reunión"}
+
+
+def test_lectura_vacia_no_borra(tmp_path, monkeypatch):
+    n = _nucleo(tmp_path, monkeypatch)
+    n.eventos_thunderbird = [_ev("Comité", 2)]
+    n._fuentes_ok = {"thunderbird"}
+    n._espejar_externos()
+    n.eventos_thunderbird = []                     # perfil movido, permiso vencido…
+    n._espejar_externos()
+    assert len([x for x in n.agenda.mis_recordatorios() if x.externo]) == 1
+
+
+def test_marcar_atendido_un_evento_externo(tmp_path, monkeypatch):
+    n = _nucleo(tmp_path, monkeypatch)
+    n.cfg.sincronizar_agendas = False              # aun sin sincronizar, «Hecho» funciona
+    ev = _ev("Revisión con TI", 1)
+    n.eventos_thunderbird = [ev]
+    assert n.eventos_externos() and n.eventos_externos()[0]["titulo"] == "Revisión con TI"
+    r = n.atender_externo(ev)
+    assert not r.pendiente and n.eventos_externos() == [] and ev["id"] in n.externos_avisados
+    assert n.historial.logros() == 0               # dar por atendida una reunion no infla la racha
+
+
+def test_reunion_terminada_queda_atendida_sola(tmp_path, monkeypatch):
+    n = _nucleo(tmp_path, monkeypatch)
+    n.eventos_thunderbird = [_ev("Daily", 3)]
+    n._fuentes_ok = {"thunderbird"}
+    n._espejar_externos()
+    r = next(x for x in n.agenda.mis_recordatorios() if x.externo)
+    r.inicio = (AHORA - timedelta(hours=4)).isoformat()
+    r.fin = (AHORA - timedelta(hours=3)).isoformat()
+    n.agenda.guardar_local(r)
+    n.eventos_thunderbird = [dict(_ev("Daily", -4), id=r.externo["id"])]
+    n.eventos_thunderbird[0]["inicio"] = r.inicio_dt
+    n.eventos_thunderbird[0]["fin"] = r.fin_dt
+    n._espejar_externos()
+    r = next(x for x in n.agenda.mis_recordatorios() if x.externo)
+    assert not r.pendiente
+
+
+def test_persistente_conserva_los_recientes(tmp_path, monkeypatch):
+    import enaap.core as core
+    monkeypatch.setattr(core, "dir_datos", lambda: tmp_path)
+    p = core._Persistente("x.json")
+    for i in range(5003):
+        p.add(f"{'z' if i < 3 else 'a'}{i:05d}")
+    p2 = core._Persistente("x.json")
+    assert "a05002" in p2 and "z00000" not in p2 and len(p2.datos) == 5000

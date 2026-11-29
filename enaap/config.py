@@ -128,6 +128,9 @@ class Config:
     todas_carpetas_correo: bool = True    # tambien subcarpetas (no enviados/papelera/spam)
     agenda_thunderbird: bool = True       # leer los calendarios de Thunderbird en "Mi agenda"
     avisar_externos: bool = True          # avisar tambien los eventos de Google / Thunderbird
+    sincronizar_agendas: bool = True      # los eventos de Outlook/Google/Thunderbird pasan a Enaap (enlazados)
+    copiar_a_calendarios: bool = True     # ...y se copian a los demas calendarios conectados y a la red
+    dias_sincronizar: int = 30            # cuantos dias hacia adelante se sincronizan
     aviso_externos_min: int = 10
     orden_correos: str = "prioridad"      # prioridad | antiguos | nuevos
     ver_correos: str = "pendientes"       # pendientes | todos (pestaña Correos)

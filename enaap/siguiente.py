@@ -102,7 +102,9 @@ def items(recs: list, eventos: list[dict], ahora: datetime | None = None, usuari
             ini = r.inicio_dt
             fin = r.fin_dt or ini + DURACION_DEFECTO
             if fin > ahora and ini <= hasta:
-                out.append(Item("reunion", r.titulo, ini, fin, r.lugar or "", rec=r, en_curso=ini <= ahora < fin))
+                ext = getattr(r, "externo", None) or {}
+                out.append(Item("evento" if ext else "reunion", r.titulo, ini, fin, r.lugar or "", rec=r,
+                                en_curso=ini <= ahora < fin, extra={"fuente": ext.get("fuente", "")} if ext else {}))
         elif r.dt and r.dt.date() >= ahora.date() and r.dt <= hasta:
             out.append(Item("tarea", r.titulo, r.dt, detalle=r.lugar or "", rec=r, urgente=r.dt < ahora,
                             en_curso=bool(getattr(r, "en_curso", False))))

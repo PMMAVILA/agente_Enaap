@@ -39,7 +39,7 @@ SECCIONES = [
     ("perfil", "Perfil", "Tu nombre y tu rol en el equipo", "equipo"),
     ("equipo", "Equipo y red", "Carpeta compartida del equipo", "tablero"),
     ("correo", "Correo", "Cuentas, prioridades y opcionales", "correo"),
-    ("calendarios", "Calendarios", "Google Calendar", "agenda"),
+    ("calendarios", "Calendarios", "Google Calendar y sincronizar agendas", "agenda"),
     ("jornada", "Jornada", "Horario, feriados, plan y cierre", "hoy"),
     ("productividad", "Productividad", "Reuniones, bloqueos y objetivos", "foco"),
     ("casos", "Casos", "Plazos, días de trabajo y cobertura", "recordatorio"),
@@ -292,6 +292,30 @@ class FormAjustes(QWidget):
         f.addRow(self.k_avanzado)
         f.addRow(self.w_cred)
         poner("calendarios", self.g_google)
+
+        # --- sincronizar agendas ---------------------------------------------------------
+        if not asistente:
+            g = QGroupBox("Sincronizar mis agendas")
+            f = QFormLayout(g)
+            nota = QLabel("Los eventos de Outlook, Google y Thunderbird pasan a Enaap: puedes marcarlos como "
+                          "atendidos (dejan de recordarse), aparecen en Hoy y en la línea de tiempo, y tu equipo los "
+                          "ve en la carpeta compartida. Si cambian de hora en su calendario, se actualizan solos.",
+                          wordWrap=True, objectName="sub")
+            f.addRow(nota)
+            self.k_sinc = QCheckBox("Sincronizar los eventos de mis calendarios con Enaap")
+            self.k_sinc.setChecked(getattr(cfg, "sincronizar_agendas", True))
+            f.addRow(self.k_sinc)
+            self.k_copiar = QCheckBox("Copiarlos también a mis otros calendarios conectados "
+                                      "(lo de Thunderbird a Outlook y Google, y viceversa)")
+            self.k_copiar.setChecked(getattr(cfg, "copiar_a_calendarios", True))
+            self.k_copiar.setToolTip("Las copias se crean solo en tu calendario: no se invita ni se avisa a nadie")
+            f.addRow(self.k_copiar)
+            self.s_dias_sinc = QSpinBox(minimum=7, maximum=90, singleStep=7, value=getattr(cfg, "dias_sincronizar", 30),
+                                        suffix=" días hacia adelante")
+            f.addRow("Sincronizar:", self.s_dias_sinc)
+            self.k_sinc.toggled.connect(self.k_copiar.setEnabled)
+            self.k_copiar.setEnabled(self.k_sinc.isChecked())
+            poner("calendarios", g)
 
         # --- avatar ------------------------------------------------------------------
         if not asistente:
@@ -1218,6 +1242,9 @@ class FormAjustes(QWidget):
             c.sonidos = self.k_sonidos.isChecked()
             c.sonido_volumen = self.s_volumen.value()
             c.sonidos_interfaz = self.k_sonidos_ui.isChecked()
+            c.sincronizar_agendas = self.k_sinc.isChecked()
+            c.copiar_a_calendarios = self.k_copiar.isChecked()
+            c.dias_sincronizar = self.s_dias_sinc.value()
             c.reacciones_correo = self.k_reacciones.isChecked()
             c.tema_avatar = self.c_tema.currentData()
             c.modulos_inactivos = [self.l_modulos.item(i).data(Qt.UserRole) for i in range(self.l_modulos.count())

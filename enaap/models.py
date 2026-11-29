@@ -44,11 +44,13 @@ class Recordatorio:
     creado_por_nombre: str = ""
     asignado_a: str = ""                   # usuario Windows dueno actual
     asignado_a_nombre: str = ""
-    origen: str = "manual"                 # manual | correo | convocatoria | reasignacion
+    origen: str = "manual"                 # manual | correo | convocatoria | reasignacion | sincronizado
     correo_id: str = ""
     ical_uid: str = ""
     destinos: list = field(default_factory=list)       # local / red / google
     enlaces: dict = field(default_factory=dict)        # {"google": eventId, "red": ruta}
+    externo: dict = field(default_factory=dict)        # espejo de un evento de Outlook/Google/Thunderbird:
+                                                       # {"fuente", "clave", "id", "uid", "calendario"}
     notificado: bool = False
     pospuesto_hasta: Optional[str] = None
     historial: list = field(default_factory=list)
@@ -146,6 +148,8 @@ class Recordatorio:
         r.pasos = [dict(p) for p in (r.pasos or []) if isinstance(p, dict) and p.get("texto")]
         if not isinstance(r.delegado, dict):
             r.delegado = {}
+        if not isinstance(r.externo, dict):
+            r.externo = {}
         if not isinstance(r.aprobacion, dict):
             r.aprobacion = {}
         if not isinstance(r.caso, dict):

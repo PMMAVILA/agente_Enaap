@@ -469,6 +469,9 @@ class MiAgenda(QWidget):
         e = self._sel()
         if e and e.get("rec"):
             self.n.completar(e["rec"], e["rec"].pendiente)
+        elif e and e.get("ev"):                          # evento de Outlook / Google / Thunderbird
+            self.n.atender_externo(e["ev"])
+            self.l_estado.setText(f"«{e['titulo'][:40]}» quedó atendido: no te lo vuelvo a recordar")
 
     def _a_thunderbird(self):
         e = self._sel()

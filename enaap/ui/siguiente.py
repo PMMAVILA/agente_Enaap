@@ -188,4 +188,6 @@ class PanelSiguiente(QFrame):
             b.append(("acta", "Acta", False))
         else:
             b.append(("mas15", "+15 min", False) if it.movible else ("avisar15", "Avisarme en 15", False))
+        if it.tipo == "evento" and it.rec is not None:          # sincronizada: se puede dar por atendida
+            b.append(("hecho", "✔", False))
         return b

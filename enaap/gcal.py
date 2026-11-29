@@ -267,6 +267,7 @@ class GoogleCalendar:
                 out.append({"id": ev.get("id"), "titulo": ev.get("summary", "(sin título)"),
                             "inicio": _p(ini), "fin": _p(fin), "todo_el_dia": todo_el_dia,
                             "lugar": ev.get("location", ""), "enlace": ev.get("htmlLink", ""),
+                            "uid": ev.get("iCalUID", ""), "fuente": "google",
                             "enaap_id": ev.get("extendedProperties", {}).get("private", {}).get("enaap_id", "")})
             except (ValueError, AttributeError):
                 continue

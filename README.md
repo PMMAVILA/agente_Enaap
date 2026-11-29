@@ -717,6 +717,29 @@ Al crear una reunión, sesión o recordatorio con hora, en **Sincronizar con** e
   con su hora de inicio y fin, y Enaap avisa 10 minutos antes.
 - En las sesiones creadas a mano, Enaap avisa con la anticipación que elijas.
 
+### Sincronizar todas las agendas
+
+Con **Configuración → Calendarios → Sincronizar mis agendas** (viene activo), cada evento de Outlook, Google
+y Thunderbird pasa a Enaap como un registro enlazado a su original:
+
+- **Se puede marcar como atendido** (✔ en Mi agenda, en el globo o en «Lo siguiente») y deja de
+  recordarse. Las reuniones que ya terminaron hace más de una hora quedan atendidas solas (sin sumar a la racha).
+- Aparece en **Hoy**, en **«Lo siguiente»**, en la **línea de tiempo** y, por la carpeta compartida, en la
+  **agenda del equipo**.
+- Con **Copiarlos también a mis otros calendarios** se copia a los demás calendarios conectados
+  (lo de Thunderbird a Outlook y Google, lo de Google a Outlook y Thunderbird…). La copia se crea solo en
+  tu calendario: no se invita ni se avisa a nadie, y nunca vuelve al calendario de donde vino.
+- Si en su calendario cambia de hora, de título o de lugar, se actualiza solo (y sus copias también); si lo
+  borran o lo cancelan, desaparece de Enaap y de las copias. Una lectura vacía (Outlook cerrado, permiso de
+  Google vencido) no borra nada.
+- No se duplica: lo que coincide en título y día con algo de Enaap se toma como su copia, y lo que empieza
+  con «✔» (una copia ya atendida) nunca se vuelve a traer.
+- Su hora la manda el calendario de origen: en la línea de tiempo se ve con borde punteado y no se arrastra.
+- Se sincronizan los próximos 30 días (configurable de 7 a 90). Los avisos propios de Thunderbird o de
+  Google siguen siendo de esos programas.
+
+Sin sincronizar, **Hecho** sobre un evento externo en Mi agenda igual lo deja atendido y no se vuelve a recordar.
+
 ## Cómo se enlazan los recordatorios
 
 Cada recordatorio tiene un `id` único y se guarda con ese mismo `id` en todos sus destinos:
