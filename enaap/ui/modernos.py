@@ -51,6 +51,20 @@ def entrar(w: QWidget, desplazar: int = 10, ms: int = 220) -> None:
     a.start(QVariantAnimation.DeleteWhenStopped)
 
 
+def deslizar_entrada(w: QWidget, fin: QPoint, desde_x: int = 40, ms: int = 320) -> None:
+    """Muestra una ventana flotante entrando desde la derecha con fundido (popups de casos)."""
+    if movimiento_reducido():
+        w.move(fin)
+        w.show()
+        return
+    w.move(fin + QPoint(desde_x, 0))
+    w.setWindowOpacity(0.0)
+    w.show()
+    a = QVariantAnimation(w, startValue=0.0, endValue=1.0, duration=ms, easingCurve=SUAVE)
+    a.valueChanged.connect(lambda v: (w.setWindowOpacity(v), w.move(fin.x() + int(desde_x * (1 - v)), fin.y())))
+    a.start(QVariantAnimation.DeleteWhenStopped)
+
+
 # --------------------------------------------------------------------------- barra lateral
 class BarraLateral(QFrame):
     """Navegacion con iconos; la franja jade se desliza hasta la opcion elegida."""

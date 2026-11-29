@@ -33,8 +33,10 @@ class DialogoPlantillasTareas(QDialog):
         self.personas, self.cargas = nucleo.personas_equipo()
         self.setWindowTitle("Plantillas de tareas")
         self.setStyleSheet(QSS)
-        self.resize(940, 600)
+        self.resize(940, 640)
         v = QVBoxLayout(self)
+        from .estilo import encabezado
+        v.addWidget(QLabel(encabezado("Plantillas de tareas", "Procesos que se repiten, con responsable, día hábil y hora")))
         sp = QSplitter()
         izq = QWidget()
         iv = QVBoxLayout(izq)
@@ -191,6 +193,9 @@ class DialogoPlantillasTareas(QDialog):
         d.setStyleSheet(QSS)
         d.resize(620, 460)
         v = QVBoxLayout(d)
+        import html as _h
+        from .estilo import encabezado
+        v.addWidget(QLabel(encabezado(f"Aplicar «{_h.escape(p['nombre'])}»", "Revisa responsables, días y horas antes de crear")))
         fila = QHBoxLayout()
         fila.addWidget(QLabel("Empieza el:"))
         hoy = date.today()

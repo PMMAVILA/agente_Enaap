@@ -48,8 +48,9 @@ class Globo(QWidget):
         for clave, etiqueta in acciones or []:
             b = QPushButton(etiqueta)
             b.setCursor(Qt.PointingHandCursor)
-            b.setStyleSheet("QPushButton{background:#188A5C;color:#FFFFFF;border:none;border-radius:9px;"
-                            "padding:4px 10px;font-weight:600;} QPushButton:hover{background:#12704A;}")
+            b.setStyleSheet("QPushButton{background:#0D5A3C;color:#FFFFFF;border:none;border-radius:13px;"
+                            "padding:5px 12px;font-weight:700;font-family:'Archivo','Segoe UI';}"
+                            " QPushButton:hover{background:#188A5C;}")
             b.clicked.connect(lambda _=False, k=clave: (self.accion.emit(k), self.hide()))
             self.botones.addWidget(b)
         self.color_borde = QColor("#C0433C" if urgente else "#2FA876")

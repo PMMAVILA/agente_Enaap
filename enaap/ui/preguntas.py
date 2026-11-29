@@ -16,7 +16,7 @@ class DialogoPreguntas(QDialog):
         self.setStyleSheet(QSS)
         self.resize(600, 420)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel(f"<b style='font-size:16px'>Lo que te preguntan o piden</b><br>"
+        v.addWidget(QLabel(f"<b style='font-size:24px;font-weight:800;color:#16301F'>Lo que te preguntan o piden</b><br>"
                            f"<span style='color:#4A7560'>«{correo.asunto[:80]}» · {correo.remitente[:50]}</span>",
                            wordWrap=True))
         v.addWidget(QLabel("Márcalas a medida que las respondas, para no olvidar ninguna.", objectName="sub"))

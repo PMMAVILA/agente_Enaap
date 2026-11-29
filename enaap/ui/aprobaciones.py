@@ -22,8 +22,10 @@ def pedir(nucleo, rec, parent=None) -> bool:
     d.setStyleSheet(QSS)
     d.resize(480, 280)
     v = QVBoxLayout(d)
-    v.addWidget(QLabel(f"<b>«{rec.titulo[:80]}»</b><br><span style='color:#4A7560'>Queda bloqueada hasta que te "
-                       "respondan.</span>", wordWrap=True))
+    import html as _h
+    from .estilo import encabezado
+    v.addWidget(QLabel(encabezado("Pedir visto bueno", f"«{_h.escape(rec.titulo[:80])}» · queda bloqueada hasta que te "
+                                  "respondan"), wordWrap=True))
     f = QFormLayout()
     c = QComboBox()
     for u in sup:
@@ -57,7 +59,7 @@ class DialogoAprobaciones(QDialog):
         self.setStyleSheet(QSS)
         self.resize(720, 520)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b style='font-size:17px'>Tareas que esperan tu visto bueno</b>"))
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Tareas que esperan tu visto bueno</b>"))
         self.lista = QListWidget()
         self.lista.setWordWrap(True)
         self.lista.itemDoubleClicked.connect(self._detalle)

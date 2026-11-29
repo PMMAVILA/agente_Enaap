@@ -21,12 +21,14 @@ def _boton(texto, sec=True, ic=None):
 
 
 class _ListaEditor(QDialog):
-    def __init__(self, titulo: str, parent=None):
+    def __init__(self, titulo: str, parent=None, sub: str = ""):
         super().__init__(parent)
         self.setWindowTitle(titulo)
         self.setStyleSheet(QSS)
-        self.resize(780, 520)
+        self.resize(780, 560)
         v = QVBoxLayout(self)
+        from .estilo import encabezado
+        v.addWidget(QLabel(encabezado(titulo, sub)))
         sp = QSplitter()
         self.lista = QListWidget()
         self.lista.currentItemChanged.connect(lambda *_: self._mostrar())
@@ -47,7 +49,7 @@ class _ListaEditor(QDialog):
 
 class DialogoNotas(_ListaEditor):
     def __init__(self, nucleo, elegir: str | None = None, parent=None):
-        super().__init__("Mis notas", parent)
+        super().__init__("Mis notas", parent, "Ideas rápidas; conviértelas en tarea cuando quieras")
         self.n = nucleo
         self.notas = nucleo.notas()
         self.dv.addWidget(QLabel("<b>Nota</b> <span style='color:#4A7560'>· escribe libre; desde Ctrl+K: "
@@ -124,7 +126,8 @@ class DialogoNotas(_ListaEditor):
 
 class DialogoPlantillasRespuesta(_ListaEditor):
     def __init__(self, nucleo, parent=None):
-        super().__init__("Plantillas de respuesta", parent)
+        super().__init__("Plantillas de respuesta", parent,
+                         "Respuestas listas con {nombre}, {asunto}, {fecha}, {manana} y {mi_nombre}")
         self.n = nucleo
         self.pl = nucleo.plantillas_respuesta()
         self.e_nombre = QLineEdit(placeholderText="Nombre (p. ej. Recibido, lo reviso hoy)")

@@ -45,10 +45,9 @@ class Asistente(QDialog):
         img.setPixmap(QPixmap(ruta_asset("enaap_feliz.png")).scaled(96, 96, Qt.KeepAspectRatio,
                                                                       Qt.SmoothTransformation))
         cab.addWidget(img)
-        txt = QLabel("<div style='font-size:20px;font-weight:800;color:#0D5A3C'>¡Hola! Soy Enaap</div>"
-                     "<div style='color:#5C8B71'>Te ayudaré con tus correos, recordatorios y la agenda "
-                     "del equipo. Cuéntame quién eres y dónde está la carpeta compartida.</div>",
-                     wordWrap=True)
+        from .ui.estilo import encabezado
+        txt = QLabel(encabezado("¡Hola! Soy Enaap", "Te ayudaré con tus correos, recordatorios y la agenda del equipo. "
+                                "Cuéntame quién eres y dónde está la carpeta compartida."), wordWrap=True)
         cab.addWidget(txt, 1)
         v.addLayout(cab)
         sc = QScrollArea()
@@ -1495,6 +1494,8 @@ def main():
             pass
     qapp = QApplication(sys.argv)
     qapp.setApplicationName("Agente Enaap")
+    from .ui.estilo import aplicar_global
+    aplicar_global(qapp)                     # mismo estilo en todas las ventanas, mensajes y menus
     lock = QLockFile(str(dir_datos() / "instancia.lock"))
     if not lock.tryLock(15_000 if "--reinicio" in sys.argv else 100):   # al reiniciar, esperar a que cierre
         QMessageBox.information(None, "Agente Enaap", "Enaap ya está abierto (busca el ícono en la bandeja).")

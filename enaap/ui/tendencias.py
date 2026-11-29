@@ -62,7 +62,7 @@ class DialogoTendencias(QDialog):
         self.setStyleSheet(QSS)
         self.resize(820, 620)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b style='font-size:17px'>Tendencias del equipo</b><br><span style='color:#4A7560'>"
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Tendencias del equipo</b><br><span style='color:#4A7560'>"
                            "Últimas 8 semanas por persona. La barra oscura es la semana actual; la flecha la compara "
                            "con el promedio de las 3 anteriores.</span>", wordWrap=True))
         fila = QHBoxLayout()

@@ -55,7 +55,7 @@ class DialogoKanban(QDialog):
         self.resize(1100, 680)
         v = QVBoxLayout(self)
         cab = QHBoxLayout()
-        cab.addWidget(QLabel("<b style='font-size:17px'>Mis tareas en tablero</b> "
+        cab.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Mis tareas en tablero</b> "
                              "<span style='color:#4A7560'>· arrastra una tarjeta para cambiarla de columna</span>"))
         cab.addStretch(1)
         self.c_proy = QComboBox()

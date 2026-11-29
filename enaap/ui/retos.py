@@ -38,12 +38,12 @@ class DialogoRetos(QDialog):
             p = RT.progreso(actual["tipo"], nucleo)
             estado = {True: "<b style='color:#188A5C'>¡cumplido!</b>", False: "<b style='color:#C0433C'>no se logró</b>",
                       None: "en curso"}[p["cumplido"]]
-            v.addWidget(QLabel(f"<b style='font-size:17px'>🏆 {html.escape(actual['titulo'])}</b><br>"
+            v.addWidget(QLabel(f"<b style='font-size:24px;font-weight:800;color:#16301F'>🏆 {html.escape(actual['titulo'])}</b><br>"
                                f"<span style='color:#4A7560'>{html.escape(RT.RETOS[actual['tipo']][1])} · propuesto por "
                                f"{html.escape(actual.get('creado_por', ''))}</span><br><br>Tu avance: "
                                f"<b>{html.escape(p['texto'])}</b> · {estado}", wordWrap=True))
         else:
-            v.addWidget(QLabel("<b style='font-size:17px'>No hay reto esta semana</b><br><span style='color:#4A7560'>"
+            v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>No hay reto esta semana</b><br><span style='color:#4A7560'>"
                                + ("Propón uno para tu equipo abajo." if nucleo.puede_enviar_avisos()
                                   else "Tu supervisor puede proponer uno.") + "</span>", wordWrap=True))
         if nucleo.cfg.retos_ganados:

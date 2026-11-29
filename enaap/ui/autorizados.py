@@ -20,7 +20,7 @@ class DialogoAutorizados(QDialog):
         self.raiz = raiz
         self.lista = AU.leer(raiz) if raiz else None
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b style='font-size:17px'>Líderes autorizados</b><br><span style='color:#4A7560'>Solo "
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Líderes autorizados</b><br><span style='color:#4A7560'>Solo "
                            "quienes estén aquí pueden usar el perfil Supervisor o Ejecutivo. Si alguien más intenta "
                            "ponérselo, Enaap lo rechaza y vuelve a su perfil establecido. Solo un ejecutivo autorizado "
                            "edita esta lista.</span>", wordWrap=True))

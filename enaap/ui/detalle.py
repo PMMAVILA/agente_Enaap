@@ -36,7 +36,7 @@ class DialogoDetalle(QDialog):
         self.setStyleSheet(QSS)
         self.resize(600, 660)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel(f"<b style='font-size:17px'>{rec.titulo}</b><br><span style='color:#4A7560'>"
+        v.addWidget(QLabel(f"<b style='font-size:24px;font-weight:800;color:#16301F'>{rec.titulo}</b><br><span style='color:#4A7560'>"
                            f"{cuando or 'sin hora'} · prioridad {NOMBRE_PRIORIDAD[rec.prioridad].lower()}"
                            + (f" · creado por {rec.creado_por_nombre}" if rec.creado_por_nombre else "")
                            + (f" · de {rec.asignado_a_nombre or rec.asignado_a}" if ajena else "") + "</span>",

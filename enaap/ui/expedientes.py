@@ -23,7 +23,7 @@ class DialogoExpedientes(QDialog):
         self.resize(980, 620)
         self.datos = nucleo.expedientes()
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b style='font-size:17px'>Expedientes y documentos</b><br><span style='color:#4A7560'>"
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Expedientes y documentos</b><br><span style='color:#4A7560'>"
                            "Todo lo que menciona el mismo número (Exp., Oficio, Memo, Informe, HR, Resolución…), "
                            "aunque venga de correos distintos.</span>", wordWrap=True))
         self.e_buscar = QLineEdit(placeholderText="Buscar número o tipo: 2481, oficio 123…")

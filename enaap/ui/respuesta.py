@@ -18,7 +18,7 @@ class DialogoRespuesta(QDialog):
         self.setStyleSheet(QSS)
         self.resize(720, 560)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b style='font-size:17px'>Tiempos de respuesta</b><br><span style='color:#4A7560'>"
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Tiempos de respuesta</b><br><span style='color:#4A7560'>"
                            "Desde que llega el correo hasta que lo marcas atendido. Si un remitente clave espera más "
                            "de 1,5 veces lo habitual, te aviso.</span>", wordWrap=True))
         fila = QHBoxLayout()

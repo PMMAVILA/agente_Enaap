@@ -17,6 +17,13 @@ Los avisos con **Deshacer** suben centrados abajo. Con los sonidos activos, la i
 cambiar de sección y al aparecer un aviso (se apaga aparte en Configuración → Avatar y disfraces).
 Todo se muestra sin animar si Windows tiene las animaciones desactivadas.
 
+**Un solo estilo en todas las ventanas.** El estilo se aplica a toda la aplicación: panel, diálogos,
+cuadros de mensaje, menús, ventanas emergentes de casos, copiloto y globos del avatar. Cada ventana abre
+con un fundido corto y un encabezado grande (título + línea de contexto). El botón principal es una
+píldora jade oscura y los de salida (Cancelar, Cerrar, No, Quitar) quedan blancos. Los cuadros de
+mensaje usan los iconos de Enaap y botones en castellano. Las alertas de casos y el copiloto entran
+deslizándose desde la derecha. Solo el selector de archivos de Windows mantiene su aspecto propio.
+
 ## Qué hace cada perfil
 
 | Función | Ejecutivo | Supervisor | Agente |

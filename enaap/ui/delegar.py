@@ -16,7 +16,7 @@ class DialogoDelegar(QDialog):
         self.setStyleSheet(QSS)
         self.resize(520, 380)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel(f"<b style='font-size:16px'>Delegar como tarea</b><br><span style='color:#4A7560'>"
+        v.addWidget(QLabel(f"<b style='font-size:24px;font-weight:800;color:#16301F'>Delegar como tarea</b><br><span style='color:#4A7560'>"
                            f"«{correo.asunto[:80]}» · {correo.remitente[:50]}</span>", wordWrap=True))
         f = QFormLayout()
         self.c_quien = QComboBox()

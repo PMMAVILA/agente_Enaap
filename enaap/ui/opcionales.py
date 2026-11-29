@@ -19,7 +19,7 @@ class DialogoOpcionales(QDialog):
         self.resize(760, 640)
         self.correos = de_la_semana(nucleo.correos_opcionales())
         v = QVBoxLayout(self)
-        v.addWidget(QLabel(f"<b style='font-size:17px'>Opcionales de la semana · {len(self.correos)}</b><br>"
+        v.addWidget(QLabel(f"<b style='font-size:24px;font-weight:800;color:#16301F'>Opcionales de la semana · {len(self.correos)}</b><br>"
                            "<span style='color:#4A7560'>Comunicados y correos en copia. Resalto "
                            "<b style='color:#0D5A3C'>montos</b>, <b style='color:#3E7CB1'>fechas</b> y "
                            "<b style='color:#C6821E'>nombres tuyos o de tu equipo</b>.</span>", wordWrap=True))

@@ -407,8 +407,9 @@ class DialogoBalanceo(QDialog):
         self.setStyleSheet(QSS)
         self.resize(560, 120 + 44 * len(sug))
         v = QVBoxLayout(self)
-        v.addWidget(QLabel(intro or "<b>Te propongo pasar estas tareas</b> de quien tiene más carga a quien tiene "
-                           "menos. Desmarca las que no quieras mover.", wordWrap=True))
+        from .estilo import encabezado
+        v.addWidget(QLabel(encabezado(titulo, intro or "Te propongo pasar estas tareas de quien tiene más carga a quien "
+                                      "tiene menos. Desmarca las que no quieras mover."), wordWrap=True))
         self.cajas = []
         for s in sug:
             txt = (f"«{s.rec.titulo}» — de {s.de.nombre} a {s.a.nombre}"

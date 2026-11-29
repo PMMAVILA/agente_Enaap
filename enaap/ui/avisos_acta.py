@@ -38,7 +38,7 @@ class DialogoAviso(QDialog):
         self.setStyleSheet(QSS)
         self.resize(560, 560)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b style='font-size:16px'>Aviso para el equipo</b><br><span style='color:#4A7560'>"
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Aviso para el equipo</b><br><span style='color:#4A7560'>"
                            "Aparece en el globo de Enaap de cada persona. Verás quién lo leyó.</span>"))
         self.e_texto = QPlainTextEdit(placeholderText="Ej.: Hoy a las 4 pm hay corte de sistema; guarden su avance.")
         self.e_texto.setMaximumHeight(110)
@@ -150,6 +150,8 @@ class DialogoActa(QDialog):
         self.setStyleSheet(QSS)
         self.resize(720, 640)
         v = QVBoxLayout(self)
+        from .estilo import encabezado
+        v.addWidget(QLabel(encabezado("Acta de reunión", "Acuerdos y tareas: las de otras personas quedan en su agenda")))
         f = QFormLayout()
         self.e_titulo = QLineEdit(reunion.get("titulo", ""), placeholderText="Reunión")
         self.e_asist = QLineEdit(placeholderText="Ej.: Juan, María, Luis")

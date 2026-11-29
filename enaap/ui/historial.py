@@ -50,7 +50,7 @@ class DialogoHistorial(QDialog):
         self.setStyleSheet(QSS)
         self.resize(760, 640)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b style='font-size:17px'>Historial de atendidos</b><br><span style='color:#4A7560'>"
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Historial de atendidos</b><br><span style='color:#4A7560'>"
                            "Correos atendidos y tareas terminadas, día por día.</span>"))
         fila = QHBoxLayout()
         self.c_rango = QComboBox()

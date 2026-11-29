@@ -19,7 +19,7 @@ class DialogoMatriz(QDialog):
         self.setStyleSheet(QSS)
         self.resize(1000, 700)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b style='font-size:17px'>¿Qué hago primero?</b> <span style='color:#4A7560'>· arrastra "
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>¿Qué hago primero?</b> <span style='color:#4A7560'>· arrastra "
                            "una tarea a otro cuadrante · «Delegar» la pasa a alguien del equipo · «Descartar» la cierra"
                            "</span>"))
         g = QGridLayout()

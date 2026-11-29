@@ -87,7 +87,7 @@ class DialogoMapaCalor(QDialog):
         self.setStyleSheet(QSS)
         self.resize(1080, 700)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b style='font-size:17px'>Mapa de calor de la operación</b><br><span style='color:#4A7560'>"
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Mapa de calor de la operación</b><br><span style='color:#4A7560'>"
                            "Cuándo entran los casos frente a cuántos líderes hay en horario. Borde rojo = casos sin "
                            "ningún líder en esa franja.</span>", wordWrap=True))
         fila = QHBoxLayout()

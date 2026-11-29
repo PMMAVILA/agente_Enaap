@@ -1165,6 +1165,8 @@ class Panel(QWidget):
         d.setWindowTitle("Fecha de compromiso")
         d.setStyleSheet(QSS)
         v = QVBoxLayout(d)
+        from .estilo import encabezado
+        v.addWidget(QLabel(encabezado("Fecha de compromiso", "Elige el día en que te comprometes a cumplirlo")))
         cal = QCalendarWidget()
         cal.setMinimumDate(QDate.currentDate())
         if actual:

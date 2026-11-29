@@ -21,11 +21,12 @@ class Copiloto(QFrame):
     def __init__(self, nucleo):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.n = nucleo
-        self.setObjectName("copiloto")
+        self.setAttribute(Qt.WA_TranslucentBackground)          # esquinas redondeadas de verdad
         self.setStyleSheet(QSS + """
-            QFrame#copiloto { background: #FFFFFF; border: 2px solid #188A5C; border-radius: 18px; }
+            QFrame#copiloto { background: #FFFFFF; border: 2px solid #188A5C; border-radius: 22px; }
+            QPushButton { padding: 8px 12px; }
             QLabel#cab { color: #0D5A3C; font-size: 15px; font-weight: 800; }
-            QLabel#reloj { color: #FFFFFF; background: #188A5C; border-radius: 10px; padding: 3px 10px;
+            QLabel#reloj { color: #FFFFFF; background: #0D5A3C; border-radius: 12px; padding: 3px 12px;
                            font-weight: 800; font-size: 14px; }
             QFrame#vivo { background: #F4F8F5; border-radius: 12px; }
             QLabel#alerta { background: #FBF0DA; color: #7A5010; border-radius: 10px; padding: 6px 10px; }
@@ -34,13 +35,20 @@ class Copiloto(QFrame):
         self.tipos = nucleo.tipos_caso()
         self._arrastre: QPoint | None = None
         self._editado = {"numero": False, "cliente": False, "tipo": False}
-        v = QVBoxLayout(self)
+        afuera = QVBoxLayout(self)
+        afuera.setContentsMargins(0, 0, 0, 0)
+        self.caja = QFrame(objectName="copiloto")
+        afuera.addWidget(self.caja)
+        v = QVBoxLayout(self.caja)
         v.setContentsMargins(16, 12, 16, 14)
         v.setSpacing(8)
         cab = QHBoxLayout()
         cab.addWidget(QLabel("🎧 Llamada en curso", objectName="cab"))
         cab.addStretch(1)
-        self.l_reloj = QLabel("00:00", objectName="reloj")
+        self.l_reloj = QLabel("00:00")
+        self.l_reloj.setStyleSheet("color: #FFFFFF; background: #0D5A3C; border: none; border-radius: 12px;"
+                                   " padding: 0 12px; font-weight: 800; font-size: 14px;")
+        self.l_reloj.setFixedHeight(28)
         cab.addWidget(self.l_reloj)
         b_min = QPushButton("▾")
         b_min.setFixedSize(34, 30)
@@ -110,15 +118,16 @@ class Copiloto(QFrame):
         self.t_reloj = QTimer(self, interval=1000, timeout=self._tic)
         self.t_reloj.start()
         self.t_analisis = QTimer(self, singleShot=True, interval=450, timeout=self._analizar)
-        self.setFixedWidth(470)
+        self.setFixedWidth(500)
         self.adjustSize()
 
     # ------------------------------------------------------------------ ventana
     def mostrar(self):
         pant = QGuiApplication.primaryScreen().availableGeometry()
         self.adjustSize()
-        self.move(pant.right() - self.width() - 24, pant.bottom() - self.height() - 24)
-        self.show()
+        from PySide6.QtCore import QPoint
+        from .modernos import deslizar_entrada
+        deslizar_entrada(self, QPoint(pant.right() - self.width() - 24, pant.bottom() - self.height() - 24))
         self.raise_()
         self.activateWindow()
         self.e_notas.setFocus()

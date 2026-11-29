@@ -62,6 +62,8 @@ class DialogoReunion(QDialog):
         self.setStyleSheet(QSS)
         self.setMinimumWidth(460)
         f = QFormLayout(self)
+        from .estilo import encabezado
+        f.addRow(QLabel(encabezado("Nueva reunión o sesión", "Se agenda y se sincroniza con los destinos que marques")))
         self.e_titulo = QLineEdit(placeholderText="Ej.: Sesión de seguimiento con supervisores")
         ahora = datetime.now()
         hora = (ahora + timedelta(hours=1)).replace(minute=0) if dia == ahora.date() else ahora.replace(hour=9, minute=0)
@@ -139,7 +141,7 @@ class DialogoPreparar(QDialog):
         self.resize(640, 420)
         v = QVBoxLayout(self)
         correos, self.claves = nucleo.preparar(titulo, uid)
-        cab = QLabel(f"<b style='font-size:16px'>{html.escape(titulo)}</b><br>"
+        cab = QLabel(f"<b style='font-size:24px;font-weight:800;color:#16301F'>{html.escape(titulo)}</b><br>"
                      f"<span style='color:#4A7560'>{html.escape(cuando)} · palabras clave: "
                      f"{html.escape(', '.join(self.claves) or '—')}</span>")
         v.addWidget(cab)

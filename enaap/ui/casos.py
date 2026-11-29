@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QTableWidget,
@@ -23,7 +23,7 @@ class DialogoCaso(QDialog):
         self.setStyleSheet(QSS)
         self.resize(620, 640)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b style='font-size:17px'>Nuevo caso</b><br><span style='color:#4A7560'>Elige el tipo: "
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Nuevo caso</b><br><span style='color:#4A7560'>Elige el tipo: "
                            "el plazo se calcula solo y tu líder recibe la alerta.</span>", wordWrap=True))
         f = QFormLayout()
         self.tipos = nucleo.tipos_caso()
@@ -145,7 +145,8 @@ def cerrar(nucleo, rec, parent=None) -> bool:
     d.setStyleSheet(QSS)
     d.resize(620, 640)
     v = QVBoxLayout(d)
-    v.addWidget(QLabel(f"<b>{html.escape(rec.titulo)}</b>", wordWrap=True))
+    from .estilo import encabezado
+    v.addWidget(QLabel(encabezado("Cerrar caso", html.escape(rec.titulo)), wordWrap=True))
     nombre_tipo = rec.caso.get("tipo", "")
     tipo = next((t for t in nucleo.tipos_caso() if t["nombre"] == nombre_tipo), None)
     opciones = CA.resultados(tipo, nombre_tipo)
@@ -256,7 +257,9 @@ def pedir_promesa(nucleo, rec, parent=None) -> bool:
     d.setWindowTitle("Promesa al cliente")
     d.setStyleSheet(QSS)
     v = QVBoxLayout(d)
-    v.addWidget(QLabel(f"<b>{html.escape(rec.titulo)}</b><br>¿Para cuándo le prometiste respuesta al cliente?<br>"
+    from .estilo import encabezado
+    v.addWidget(QLabel(encabezado("Promesa al cliente", html.escape(rec.titulo)) +
+                       "<br><br>¿Para cuándo le prometiste respuesta al cliente?<br>"
                        "<span style='color:#6B8577'>Te aviso 30 min antes y a la hora; si no se cumple, alerto al "
                        "líder.</span>", wordWrap=True))
     previo = rec.caso.get("promesa")
@@ -302,12 +305,27 @@ class PopupCaso(QFrame):
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.dato = dato
         borde, fondo, cab = self.COLORES.get(nivel, self.COLORES["nuevo"])
-        self.setStyleSheet(QSS + f"QFrame#pop {{ background: {fondo}; border: 2px solid {borde}; border-radius: 14px; }}")
-        self.setObjectName("pop")
-        v = QVBoxLayout(self)
-        v.setContentsMargins(16, 12, 16, 12)
-        v.addWidget(QLabel(f"<b style='color:{borde}; font-size:15px'>{cab}</b>"))
-        v.addWidget(QLabel(f"<b style='font-size:14px'>{html.escape(titulo)}</b>", wordWrap=True))
+        self.setAttribute(Qt.WA_TranslucentBackground)          # esquinas redondeadas de verdad
+        self.setStyleSheet(QSS + f"QFrame#pop {{ background: #FFFFFF; border: 2px solid {borde}; border-radius: 22px; }}"
+                           f"QLabel#chip {{ background: {fondo}; color: {borde}; border-radius: 11px; padding: 3px 10px;"
+                           " font-size: 12px; font-weight: 800; }")
+        afuera = QVBoxLayout(self)
+        afuera.setContentsMargins(0, 0, 0, 0)
+        caja = QFrame(objectName="pop")
+        afuera.addWidget(caja)
+        v = QVBoxLayout(caja)
+        v.setContentsMargins(18, 14, 18, 14)
+        v.setSpacing(6)
+        chip = QLabel(cab)
+        chip.setStyleSheet(f"background: {fondo}; color: {borde}; border: none; border-radius: 11px;"
+                           " padding: 0 10px; font-size: 12px; font-weight: 800;")
+        chip.setFixedHeight(24)
+        fila_chip = QHBoxLayout()
+        fila_chip.addWidget(chip)
+        fila_chip.addStretch(1)
+        v.addLayout(fila_chip)
+        v.addWidget(QLabel(f"<b style='font-size:16px;font-weight:800;color:#16301F'>{html.escape(titulo)}</b>",
+                           wordWrap=True))
         for x in lineas:
             v.addWidget(QLabel(html.escape(x), wordWrap=True))
         fila = QHBoxLayout()
@@ -336,8 +354,9 @@ class PopupCaso(QFrame):
 
     def mostrar(self, apilado: int = 0):
         pant = QGuiApplication.primaryScreen().availableGeometry()
-        self.move(pant.right() - self.width() - 20, pant.bottom() - self.height() - 20 - apilado)
-        self.show()
+        fin = QPoint(pant.right() - self.width() - 20, pant.bottom() - self.height() - 20 - apilado)
+        from .modernos import deslizar_entrada
+        deslizar_entrada(self, fin)
         self.raise_()
 
 
@@ -349,7 +368,7 @@ class DialogoTiposCaso(QDialog):
         self.setStyleSheet(QSS)
         self.resize(820, 520)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b style='font-size:17px'>Tipos de caso</b><br><span style='color:#4A7560'>Plazo en "
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Tipos de caso</b><br><span style='color:#4A7560'>Plazo en "
                            "horas (por ejemplo 2, 48, 0.5) o «fin_dia» para «dentro del mismo día». En la plantilla "
                            "puedes usar {cliente}, {numero} y {fecha}.</span>", wordWrap=True))
         self.t = QTableWidget(0, 5)
@@ -423,6 +442,8 @@ class DialogoTiposCaso(QDialog):
         d.setStyleSheet(QSS)
         d.resize(640, 120 + 230 * max(1, len(res)))
         v = QVBoxLayout(d)
+        from .estilo import encabezado
+        v.addWidget(QLabel(encabezado(f"Motivos y respuestas · {html.escape(nombre)}")))
         v.addWidget(QLabel("Motivos separados por «;» (vacío = no se pide motivo). En la respuesta puedes usar "
                            "{cliente}, {numero}, {tipo}, {motivo}, {nota} y {mi_nombre}.", wordWrap=True,
                            objectName="sub"))
@@ -489,7 +510,7 @@ class DialogoCasosEquipo(QDialog):
         self.setStyleSheet(QSS)
         self.resize(1180, 680)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b style='font-size:17px'>Casos del equipo</b> <span style='color:#4A7560'>· todos los "
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Casos del equipo</b> <span style='color:#4A7560'>· todos los "
                            "líderes ven todos los casos · doble clic: detalle y bitácora</span>"))
         fila = QHBoxLayout()
         self.c_estado = QComboBox()
@@ -688,7 +709,7 @@ class DialogoTurnos(QDialog):
         self.setStyleSheet(QSS)
         self.resize(720, 460)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b style='font-size:17px'>Líder de turno</b><br><span style='color:#4A7560'>Si el líder "
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Líder de turno</b><br><span style='color:#4A7560'>Si el líder "
                            "habitual está fuera de su horario (almuerzo, salida), ausente o desconectado, el caso va al "
                            "líder de turno de esa franja. Días como «L-V» o «L,M,X».</span>", wordWrap=True))
         self.t = QTableWidget(0, 4)

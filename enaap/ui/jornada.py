@@ -25,7 +25,7 @@ class DialogoJornada(QDialog):
         self.setStyleSheet(QSS)
         self.resize(620, 620)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b style='font-size:17px'>Mi jornada</b><br><span style='color:#4A7560'>Aproximada: "
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Mi jornada</b><br><span style='color:#4A7560'>Aproximada: "
                            "primera y última actividad de teclado o mouse en esta PC, menos el almuerzo. Solo la ves "
                            "tú.</span>", wordWrap=True))
         fila = QHBoxLayout()

@@ -129,7 +129,7 @@ class DialogoPlan(QDialog):
         self.lista.clear()
         ocupado = sum(b.minutos for b in self.plan.bloques if b.tipo in ("tarea", "correos", "foco"))
         tareas = sum(len(b.ids) for b in self.plan.bloques if b.tipo in ("tarea", "foco"))
-        self.l_cab.setText(f"<b style='font-size:17px'>Tu plan para hoy</b><br><span style='color:#4A7560'>"
+        self.l_cab.setText(f"<b style='font-size:24px;font-weight:800;color:#16301F'>Tu plan para hoy</b><br><span style='color:#4A7560'>"
                            f"{self.plan.inicio:%H:%M} – {self.plan.fin:%H:%M} · {tareas} tarea(s) · "
                            f"{ocupado // 60} h {ocupado % 60} min de trabajo planificado · "
                            f"{self.plan.libre_min // 60} h {self.plan.libre_min % 60} min libres</span>")
@@ -177,7 +177,7 @@ class DialogoAusencia(QDialog):
         self.resize(500, 420)
         v = QVBoxLayout(self)
         activa = cfg.ausencia_estado in ("programada", "activa")
-        v.addWidget(QLabel("<b style='font-size:16px'>Traspaso por ausencia</b><br><span style='color:#4A7560'>"
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Traspaso por ausencia</b><br><span style='color:#4A7560'>"
                            "El primer día paso tus pendientes al equipo; al volver te devuelvo lo que siga "
                            "pendiente.</span>", wordWrap=True))
         if activa:

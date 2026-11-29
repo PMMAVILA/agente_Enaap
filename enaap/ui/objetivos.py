@@ -20,7 +20,7 @@ class DialogoObjetivos(QDialog):
         from datetime import date
         lunes = date.fromisoformat(semana_de())
         v = QVBoxLayout(self)
-        v.addWidget(QLabel(f"<b style='font-size:17px'>Objetivos de la semana del {lunes:%d/%m}</b><br><span "
+        v.addWidget(QLabel(f"<b style='font-size:24px;font-weight:800;color:#16301F'>Objetivos de la semana del {lunes:%d/%m}</b><br><span "
                            "style='color:#4A7560'>Hasta 5. Vincula tareas a cada uno: el avance se calcula solo.</span>",
                            wordWrap=True))
         self.filas = []

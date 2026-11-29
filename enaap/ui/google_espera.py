@@ -19,7 +19,7 @@ class EsperaGoogle(QDialog):
         self.setMinimumWidth(460)
         self.url = ""
         v = QVBoxLayout(self)
-        self.titulo = QLabel("<b style='font-size:16px;color:#0D5A3C'>Abriendo Google en tu navegador…</b>")
+        self.titulo = QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>Abriendo Google en tu navegador…</b>")
         self.texto = QLabel(
             "1. Elige tu cuenta de Google.<br>"
             "2. Si aparece <i>«Google no verificó esta app»</i>, pulsa <b>Configuración avanzada → "
@@ -50,7 +50,7 @@ class EsperaGoogle(QDialog):
         self.url = url
         self.b_abrir.setEnabled(True)
         self.b_copiar.setEnabled(True)
-        self.titulo.setText("<b style='font-size:16px;color:#0D5A3C'>Completa el permiso en tu navegador</b>")
+        self.titulo.setText("<b style='font-size:24px;font-weight:800;color:#16301F'>Completa el permiso en tu navegador</b>")
         self.show()
         self.raise_()
         self.abrir()

@@ -60,7 +60,7 @@ class DialogoMiTiempo(QDialog):
         self.setStyleSheet(QSS)
         self.resize(760, 560)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("<b style='font-size:17px'>¿En qué se me fue la semana?</b><br><span style='color:#4A7560'>"
+        v.addWidget(QLabel("<b style='font-size:24px;font-weight:800;color:#16301F'>¿En qué se me fue la semana?</b><br><span style='color:#4A7560'>"
                            "Tiempo medido con el cronómetro, por proyecto, más tus reuniones.</span>", wordWrap=True))
         fila = QHBoxLayout()
         self.c_sem = QComboBox()
