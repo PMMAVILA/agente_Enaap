@@ -789,50 +789,74 @@ class DialogoTurnos(QDialog):
 
 
 class PantallaVivo(QDialog):
-    """Pantalla en vivo para un monitor de la sala: contadores grandes y cuenta regresiva."""
+    """Pantalla en vivo para un monitor de la sala: contadores grandes y cuenta regresiva,
+    con el mismo estilo claro del resto de Enaap (letras grandes para verse de lejos)."""
+
+    TARJETAS = (("abiertos", "Abiertos", "hoy", None), ("por_vencer", "Por vencer", "recordatorio", "#C6821E"),
+                ("vencidos", "Vencidos", "alerta", "#C0433C"), ("sin_tomar", "Sin tomar", "equipo", "#A8650F"))
 
     def __init__(self, nucleo, parent=None):
         super().__init__(parent, Qt.Window)
         self.n = nucleo
         self.setWindowTitle("Casos en vivo · Agente Enaap")
-        self.setStyleSheet("QDialog { background: #0F2A1E; } QLabel { color: #E8F3EC; }")
+        self.setStyleSheet(QSS + "QFrame#vivo { background: #FFFFFF; border: 1px solid #E3ECE6; border-radius: 24px; }"
+                           "QFrame#vivo_dest { border: none; border-radius: 24px; background: qlineargradient("
+                           "x1:0, y1:0, x2:1, y2:1, stop:0 #13704B, stop:1 #0D5A3C); } QLabel { background: transparent; }")
         self.resize(1280, 760)
         v = QVBoxLayout(self)
-        v.setContentsMargins(28, 20, 28, 20)
+        v.setContentsMargins(32, 24, 32, 24)
+        v.setSpacing(18)
         cab = QHBoxLayout()
-        self.l_hora = QLabel()
-        self.l_hora.setStyleSheet("font-size: 28px; font-weight: 800;")
-        cab.addWidget(QLabel("<span style='font-size:28px; font-weight:800'>Casos en vivo</span>"))
+        from .estilo import encabezado
+        tit = QLabel(encabezado("Casos en vivo", "Se actualiza solo cada 5 segundos · ordenados por lo que vence primero")
+                     .replace("font-size:24px", "font-size:34px").replace("font-size:13px", "font-size:17px"))
+        cab.addWidget(tit)
         cab.addStretch(1)
+        self.l_hora = QLabel()
+        self.l_hora.setStyleSheet("background: #0D5A3C; color: #FFFFFF; border-radius: 22px; padding: 0 18px;"
+                                  " font-size: 26px; font-weight: 800;")
+        self.l_hora.setFixedHeight(46)
         cab.addWidget(self.l_hora)
         b_full = QPushButton("Pantalla completa (F11)")
+        b_full.setProperty("secundario", True)
         b_full.clicked.connect(self._alternar)
         cab.addWidget(b_full)
         v.addLayout(cab)
         fila = QHBoxLayout()
+        fila.setSpacing(16)
         self.cuentas = {}
-        for clave, titulo, color in (("abiertos", "Abiertos", "#3E7CB1"), ("por_vencer", "Por vencer", "#E0A030"),
-                                     ("vencidos", "Vencidos", "#E0574F"), ("sin_tomar", "Sin tomar", "#C6821E")):
-            l = QLabel()
-            l.setAlignment(Qt.AlignCenter)
-            l.setStyleSheet(f"background: {color}; border-radius: 18px; padding: 10px; font-size: 22px; "
-                            "font-weight: 700; color: white;")
-            l.setMinimumHeight(120)
-            self.cuentas[clave] = (l, titulo)
-            fila.addWidget(l)
+        from .iconos import pixmap
+        for clave, titulo, ic, color in self.TARJETAS:
+            caja = QFrame(objectName="vivo" if color else "vivo_dest")
+            caja.setMinimumHeight(150)
+            cv = QVBoxLayout(caja)
+            cv.setContentsMargins(24, 18, 24, 18)
+            arriba = QHBoxLayout()
+            l_ic = QLabel()
+            l_ic.setPixmap(pixmap(ic, color or "#7FE0B0", 22, 2.4))
+            l_tit = QLabel(titulo)
+            l_tit.setStyleSheet(f"font-size: 20px; font-weight: 700; color: {'#4A7560' if color else '#BFE3CF'};")
+            arriba.addWidget(l_ic)
+            arriba.addWidget(l_tit, 1)
+            cv.addLayout(arriba)
+            l_num = QLabel("0")
+            l_num.setStyleSheet(f"font-size: 72px; font-weight: 800; color: {color or '#FFFFFF'};")
+            cv.addWidget(l_num)
+            self.cuentas[clave] = l_num
+            fila.addWidget(caja)
         v.addLayout(fila)
         self.lista = QTableWidget(0, 6)
         self.lista.setHorizontalHeaderLabels(["", "Caso", "Tipo", "Líder", "Agente", "Plazo"])
         self.lista.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        for c, w in ((0, 50), (2, 220), (3, 200), (4, 200), (5, 260)):
+        for c, w in ((0, 56), (2, 220), (3, 200), (4, 200), (5, 280)):
             self.lista.setColumnWidth(c, w)
         self.lista.verticalHeader().hide()
-        self.lista.verticalHeader().setDefaultSectionSize(48)
+        self.lista.verticalHeader().setDefaultSectionSize(54)
+        self.lista.setShowGrid(False)
         self.lista.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.lista.setStyleSheet("QTableWidget { background: #133626; color: #E8F3EC; font-size: 20px; border: none; "
-                                 "gridline-color: #1E4A35; } QHeaderView::section { background: #0F2A1E; color: #9CC9AE; "
-                                 "font-size: 16px; border: none; padding: 6px; }")
+        self.lista.setStyleSheet("QTableWidget { font-size: 20px; } QHeaderView::section { font-size: 15px; }")
         v.addWidget(self.lista, 1)
+        self._previo = {}
         self.t = QTimer(self, interval=5_000, timeout=self.refrescar)
         self.t.start()
         self.t_red = QTimer(self, interval=60_000, timeout=self.n.refrescar_equipo)
@@ -857,11 +881,13 @@ class PantallaVivo(QDialog):
                 por_id[r.id] = r
         abiertos = [r for r in por_id.values() if r.pendiente and not r.caso.get("cerrado")]
         res = CA.resumen({"x": abiertos})
-        for k, (l, titulo) in self.cuentas.items():
-            l.setText(f"<span style='font-size:60px; font-weight:800'>{res[k]}</span><br>{titulo}")
+        from .modernos import contar
+        for k, l in self.cuentas.items():
+            contar(l, self._previo.get(k, 0), int(res[k]))
+            self._previo[k] = int(res[k])
         orden = sorted(abiertos, key=lambda r: r.caso.get("vence", ""))
         self.lista.setRowCount(len(orden))
-        color = {"vencido": "#E0574F", "rojo": "#E0A030", "ambar": "#F3D36B", "verde": "#7FD3A0"}
+        color = {"vencido": "#C0433C", "rojo": "#C6821E", "ambar": "#A8780F", "verde": "#188A5C"}
         for i, r in enumerate(orden):
             c = r.caso
             e, resta = CA.estado(c)
@@ -870,7 +896,10 @@ class PantallaVivo(QDialog):
             for j, val in enumerate(vals):
                 it = QTableWidgetItem(val)
                 if j == 5:
-                    it.setForeground(QColor(color.get(e, "#E8F3EC")))
+                    it.setForeground(QColor(color.get(e, "#16301F")))
+                    f = it.font()
+                    f.setBold(True)
+                    it.setFont(f)
                 self.lista.setItem(i, j, it)
 
 

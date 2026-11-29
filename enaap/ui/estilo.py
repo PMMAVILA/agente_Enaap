@@ -29,6 +29,36 @@ COLOR_PRIORIDAD = {
     "baja": "#9FB3A6",
 }
 
+# --- imagenes de los controles (marca, flechas): SVG generados una vez con los colores de Enaap
+def _iconos_controles() -> dict:
+    import os
+    import tempfile
+    carpeta = os.path.join(tempfile.gettempdir(), "enaap_ui_v2")
+    os.makedirs(carpeta, exist_ok=True)
+    trazo = 'fill="none" stroke-linecap="round" stroke-linejoin="round"'
+    figuras = {
+        "check": f'<path d="m5 12.5 4.5 4.5L19 7.5" stroke="#FFFFFF" stroke-width="3.2" {trazo}/>',
+        "guion": f'<path d="M6 12h12" stroke="#FFFFFF" stroke-width="3.2" {trazo}/>',
+        "abajo": f'<path d="m6 9 6 6 6-6" stroke="#4A7560" stroke-width="2.6" {trazo}/>',
+        "arriba": f'<path d="m6 15 6-6 6 6" stroke="#4A7560" stroke-width="2.6" {trazo}/>',
+        "izq": f'<path d="m15 6-6 6 6 6" stroke="#0D5A3C" stroke-width="2.6" {trazo}/>',
+        "der": f'<path d="m9 6 6 6-6 6" stroke="#0D5A3C" stroke-width="2.6" {trazo}/>',
+    }
+    rutas = {}
+    for nombre, cuerpo in figuras.items():
+        ruta = os.path.join(carpeta, nombre + ".svg")
+        try:
+            if not os.path.exists(ruta):
+                with open(ruta, "w", encoding="utf-8") as f:
+                    f.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">{cuerpo}</svg>')
+        except OSError:
+            pass
+        rutas[nombre] = ruta.replace("\\", "/")
+    return rutas
+
+
+I = _iconos_controles()
+
 C = COLORS
 # Estilo B+C: minimal (aire, tarjetas blancas, sombras suaves) + toques divertidos (portada jade,
 # racha, colores de prioridad). Esquinas de 10-18 px, tipografia Archivo.
@@ -82,7 +112,59 @@ QGroupBox QLabel, QGroupBox QCheckBox, QGroupBox QRadioButton, QGroupBox QLineEd
 QGroupBox QSpinBox, QGroupBox QTimeEdit, QGroupBox QDateEdit, QGroupBox QDateTimeEdit, QGroupBox QListWidget,
 QGroupBox QTableWidget, QGroupBox QPlainTextEdit, QGroupBox QTextEdit {{ font-size: 13px; font-weight: 500; }}
 QGroupBox QPushButton {{ font-size: 13px; font-weight: 600; }}
-QCheckBox::indicator {{ width: 18px; height: 18px; }}
+QCheckBox, QRadioButton {{ spacing: 9px; background: transparent; }}
+QCheckBox::indicator, QGroupBox::indicator, QAbstractItemView::indicator {{ width: 16px; height: 16px;
+    border: 2px solid #B8CEC0; border-radius: 7px; background: {C['card']}; }}
+QCheckBox::indicator:hover, QAbstractItemView::indicator:hover {{ border-color: {C['accent']}; }}
+QCheckBox::indicator:checked, QGroupBox::indicator:checked, QAbstractItemView::indicator:checked {{
+    background: {C['jade_dark']}; border-color: {C['jade_dark']}; image: url("{I['check']}"); }}
+QCheckBox::indicator:checked:hover, QAbstractItemView::indicator:checked:hover {{ background: {C['accent']};
+    border-color: {C['accent']}; }}
+QCheckBox::indicator:indeterminate {{ background: {C['jade_dark']}; border-color: {C['jade_dark']}; image: url("{I['guion']}"); }}
+QCheckBox::indicator:disabled {{ background: #EDF3EE; border-color: #DCE7DE; }}
+QCheckBox::indicator:checked:disabled {{ background: #9FB3A6; border-color: #9FB3A6; }}
+QCheckBox:disabled, QRadioButton:disabled {{ color: {C['text_muted']}; }}
+QRadioButton::indicator {{ width: 16px; height: 16px; border: 2px solid #B8CEC0; border-radius: 10px;
+    background: {C['card']}; }}
+QRadioButton::indicator:hover {{ border-color: {C['accent']}; }}
+QRadioButton::indicator:checked {{ border: 6px solid {C['jade_dark']}; width: 8px; height: 8px; background: #FFFFFF; }}
+QComboBox {{ padding-right: 30px; }}
+QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; width: 28px; border: none;
+    background: transparent; }}
+QComboBox::down-arrow {{ image: url("{I['abajo']}"); width: 12px; height: 12px; }}
+QComboBox::down-arrow:on {{ image: url("{I['arriba']}"); }}
+QComboBox:editable {{ background: {C['card']}; }}
+QAbstractSpinBox {{ padding-right: 30px; }}
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ subcontrol-origin: border; width: 24px; border: none;
+    background: transparent; border-radius: 6px; }}
+QAbstractSpinBox::up-button {{ subcontrol-position: top right; margin: 4px 5px 0 0; }}
+QAbstractSpinBox::down-button {{ subcontrol-position: bottom right; margin: 0 5px 4px 0; }}
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{ background: #EDF3EE; }}
+QAbstractSpinBox::up-arrow {{ image: url("{I['arriba']}"); width: 10px; height: 10px; }}
+QAbstractSpinBox::down-arrow {{ image: url("{I['abajo']}"); width: 10px; height: 10px; }}
+QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::down-arrow:disabled {{ image: none; }}
+QDateTimeEdit::drop-down, QDateEdit::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right;
+    width: 28px; border: none; background: transparent; }}
+QDateTimeEdit::down-arrow, QDateEdit::down-arrow {{ image: url("{I['abajo']}"); width: 12px; height: 12px; }}
+QListView::item, QTreeView::item {{ padding: 8px 8px; border: none; border-radius: 10px; }}
+QListView::item:hover, QTreeView::item:hover {{ background: #F4F8F5; }}
+QListView::item:selected, QTreeView::item:selected {{ background: {C['card_selected']}; color: {C['text']}; }}
+QTableView {{ selection-background-color: {C['card_selected']}; selection-color: {C['text']}; outline: none; }}
+QTableView::item {{ padding: 4px 8px; border: none; border-bottom: 1px solid #EDF3EE; }}
+QTableView::item:hover {{ background: #F4F8F5; }}
+QCalendarWidget QTableView::item {{ border: none; padding: 0; }}
+QTableCornerButton::section {{ background: {C['card']}; border: none; }}
+QHeaderView {{ background: transparent; border: none; }}
+QSplitter::handle {{ background: transparent; }}
+QSplitter::handle:horizontal {{ width: 10px; }}
+QSplitter::handle:vertical {{ height: 10px; }}
+QProgressBar {{ background: #EDF3EE; border: none; border-radius: 8px; text-align: center; color: {C['text']};
+    font-weight: 700; min-height: 16px; }}
+QProgressBar::chunk {{ background: {C['accent']}; border-radius: 8px; }}
+QSlider::groove:horizontal {{ height: 6px; background: #E3ECE6; border-radius: 3px; }}
+QSlider::sub-page:horizontal {{ background: {C['accent']}; border-radius: 3px; }}
+QSlider::handle:horizontal {{ width: 18px; height: 18px; margin: -7px 0; border-radius: 9px; background: #FFFFFF;
+    border: 2px solid {C['jade_dark']}; }}
 QLabel#titulo {{ font-size: 26px; font-weight: 800; color: {C['text']}; }}
 QLabel#sub {{ color: {C['text_dim']}; }}
 QToolTip {{ background: {C['text']}; color: #FFFFFF; border: none; border-radius: 10px; padding: 7px 10px; }}
@@ -92,11 +174,19 @@ QScrollBar::handle:vertical:hover {{ background: #B8CEC0; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px 4px; }}
 QScrollBar::handle:horizontal {{ background: #CFDDD4; border-radius: 4px; min-width: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
-QCalendarWidget QWidget#qt_calendar_navigationbar {{ background-color: {C['accent']}; border-radius: 10px; }}
-QCalendarWidget QToolButton {{ color: #FFFFFF; background: transparent; font-weight: 600; padding: 4px 8px; }}
-QCalendarWidget QToolButton:hover {{ background: {C['accent_dim']}; border-radius: 6px; }}
-QCalendarWidget QAbstractItemView:enabled {{ selection-background-color: {C['accent']};
-    selection-color: #FFFFFF; background: {C['card']}; border-radius: 10px; }}
+QCalendarWidget QWidget#qt_calendar_navigationbar {{ background-color: {C['card']}; border: none;
+    border-bottom: 1px solid #EDF3EE; padding: 4px; }}
+QCalendarWidget QToolButton {{ color: {C['jade_dark']}; background: transparent; font-weight: 800; font-size: 14px;
+    padding: 6px 10px; border-radius: 10px; border: none; }}
+QCalendarWidget QToolButton:hover {{ background: #EDF3EE; }}
+QCalendarWidget QToolButton::menu-indicator {{ image: none; width: 0; }}
+QCalendarWidget QToolButton#qt_calendar_prevmonth {{ qproperty-icon: url("{I['izq']}"); qproperty-iconSize: 16px; }}
+QCalendarWidget QToolButton#qt_calendar_nextmonth {{ qproperty-icon: url("{I['der']}"); qproperty-iconSize: 16px; }}
+QCalendarWidget QSpinBox {{ padding: 4px 26px 4px 8px; font-weight: 700; }}
+QCalendarWidget QAbstractItemView:enabled {{ selection-background-color: {C['jade_dark']};
+    selection-color: #FFFFFF; background: {C['card']}; color: {C['text']}; border: none; outline: none; }}
+QCalendarWidget QAbstractItemView:disabled {{ color: #B8CEC0; }}
+QCalendarWidget QWidget {{ alternate-background-color: #F4F8F5; }}
 QMenu {{ background: {C['card']}; border: 1px solid #E3ECE6; border-radius: 14px; padding: 6px; }}
 QMenu::item {{ padding: 8px 18px 8px 12px; border-radius: 10px; }}
 QMenu::icon {{ padding-left: 8px; }}

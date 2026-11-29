@@ -8,12 +8,19 @@ Se instala una sola vez sobre la QApplication.
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QVariantAnimation
-from PySide6.QtWidgets import QDialog, QInputDialog, QMessageBox, QPushButton
+from PySide6.QtWidgets import QCalendarWidget, QDialog, QInputDialog, QMessageBox, QPushButton, QTableView
 
 
 class _Aparecer(QObject):
     def eventFilter(self, obj, ev):
-        if ev.type() == QEvent.Show and isinstance(obj, QDialog) and obj.isWindow() \
+        t = ev.type()
+        if t == QEvent.Polish:
+            if isinstance(obj, QCalendarWidget):
+                _pulir_calendario(obj)
+            elif isinstance(obj, QTableView) and not obj.property("_enaap_grilla"):
+                obj.setShowGrid(False)                 # filas separadas por una linea suave (ver QSS)
+            return False
+        if t == QEvent.Show and isinstance(obj, QDialog) and obj.isWindow() \
                 and not obj.property("_enaap_visto"):
             obj.setProperty("_enaap_visto", True)
             if isinstance(obj, QMessageBox):
@@ -41,6 +48,25 @@ def _botones_secundarios(d) -> None:
             b.setProperty("secundario", True)
             b.style().unpolish(b)
             b.style().polish(b)
+
+
+def _pulir_calendario(cal) -> None:
+    """Calendarios en castellano, sin numero de semana y con los fines de semana en tinta normal
+    (se trabaja de lunes a domingo)."""
+    from PySide6.QtCore import QLocale, Qt
+    from PySide6.QtGui import QColor, QFont, QTextCharFormat
+    cal.setLocale(QLocale(QLocale.Spanish, QLocale.Peru))
+    cal.setVerticalHeaderFormat(QCalendarWidget.NoVerticalHeader)
+    cal.setGridVisible(False)
+    cal.setFirstDayOfWeek(Qt.Monday)
+    normal = cal.weekdayTextFormat(Qt.Monday)
+    normal.setForeground(QColor("#16301F"))
+    for dia in (Qt.Monday, Qt.Tuesday, Qt.Wednesday, Qt.Thursday, Qt.Friday, Qt.Saturday, Qt.Sunday):
+        cal.setWeekdayTextFormat(dia, normal)
+    cab = QTextCharFormat()
+    cab.setForeground(QColor("#6B8A78"))
+    cab.setFontWeight(QFont.Bold)
+    cal.setHeaderTextFormat(cab)
 
 
 def _fundido(w) -> None:
