@@ -21,7 +21,13 @@ SONIDOS = {
     "campana": [((1046.5,), 0.16), ((1318.5,), 0.28)],
     "alerta": [((740,), 0.12), ((0,), 0.05), ((740,), 0.12)],
     "yay": [((523.3,), 0.10), ((659.3,), 0.10), ((784.0,), 0.10), ((1046.5,), 0.30)],
+    # interfaz: muy cortos y bajitos
+    "tic": [((1567.98,), 0.05)],                    # cambiar de seccion o pulsar
+    "suave": [((659.3, 987.8), 0.06)],               # aparece un aviso
 }
+
+INTERFAZ = {"tic": 0.35, "suave": 0.45}             # volumen relativo de los sonidos de interfaz
+_ultimo_ui = [0.0]
 
 
 def _onda(notas, volumen: float) -> bytes:
@@ -53,6 +59,21 @@ def archivo(nombre: str, volumen: int, carpeta: Path) -> Path:
             w.setframerate(TASA)
             w.writeframes(_onda(SONIDOS[nombre], volumen / 100))
     return ruta
+
+
+def tocar_ui(cfg, nombre: str) -> bool:
+    """Sonido de interfaz (clic, aviso): solo si los sonidos y los de interfaz están activos, más bajo
+    que los demás y como máximo uno cada 90 ms para que no se amontonen."""
+    import time
+    if not getattr(cfg, "sonidos_interfaz", True) or nombre not in INTERFAZ:
+        return False
+    ahora = time.monotonic()
+    if ahora - _ultimo_ui[0] < 0.09:
+        return False
+    _ultimo_ui[0] = ahora
+    from types import SimpleNamespace
+    vol = max(5, int(getattr(cfg, "sonido_volumen", 40) * INTERFAZ[nombre]))
+    return tocar(SimpleNamespace(sonidos=getattr(cfg, "sonidos", False), sonido_volumen=vol), nombre)
 
 
 def tocar(cfg, nombre: str) -> bool:

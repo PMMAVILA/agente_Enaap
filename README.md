@@ -6,6 +6,17 @@ MDY Call Reminder v2, y la paleta **Jade Light** del Call Reminder. Tiene tres p
 
 ![Estados de Enaap](enaap/assets/enaap_estados.png)
 
+## Diseño del panel
+
+Menú superior en «píldora»: la sección activa es una píldora jade oscura que se desliza (si la ventana es
+angosta, las demás quedan solo con icono y el nombre en el tooltip). A la derecha: Buscar (Ctrl+K),
+Configuración (engranaje), tus iniciales (borde verde = red conectada, ámbar = sin red) y **Nuevo**.
+Cada sección abre con su título grande y una línea de contexto. Las tarjetas de indicadores cuentan
+hasta su valor, se elevan al pasar el mouse y la destacada (jade oscuro) trae un mini gráfico de 14 días.
+Los avisos con **Deshacer** suben centrados abajo. Con los sonidos activos, la interfaz suena bajito al
+cambiar de sección y al aparecer un aviso (se apaga aparte en Configuración → Avatar y disfraces).
+Todo se muestra sin animar si Windows tiene las animaciones desactivadas.
+
 ## Qué hace cada perfil
 
 | Función | Ejecutivo | Supervisor | Agente |

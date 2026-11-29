@@ -20,7 +20,7 @@ from .estilo import COLOR_PRIORIDAD, QSS
 from .iconos import icono as icono_svg
 from .iconos import pixmap
 from .lista_hoy import ListaHoy
-from .modernos import Anillo, Aviso, BarraLateral, Confeti, Mosaico, RachaSemana, entrar, flotar_texto
+from .modernos import Anillo, Aviso, BarraSuperior, Confeti, Mosaico, RachaSemana, entrar, flotar_texto
 
 ROL_REC, ROL_CORREO = Qt.UserRole, Qt.UserRole + 1
 
@@ -111,6 +111,19 @@ SECCIONES = {
 }
 
 
+NAV_CORTO = {"agenda": "Agenda", "resumen": "Resumen", "tablero": "Tablero", "equipo": "Equipo"}
+SUBTITULOS = {
+    "agenda": "Tus reuniones y tareas con hora, de todas tus agendas",
+    "avance": "Tu racha, tu meta y cómo va la semana",
+    "correos": "Tu bandeja priorizada y agrupada por conversación",
+    "resumen": "Lo último que llegó a tu correo",
+    "recs": "Todos tus recordatorios, con fecha, prioridad y destinos",
+    "tablero": "La carga y el estado de cada persona del equipo",
+    "equipo": "Las tareas de tu equipo, con su bitácora",
+    "ajustes": "Tus preferencias, ordenadas por tema",
+}
+
+
 def _fecha_larga() -> str:
     d = date.today()
     dias = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
@@ -141,65 +154,67 @@ class Panel(QWidget):
         self.setWindowTitle("Agente Enaap")
         self.setWindowIcon(icono)
         self.setStyleSheet(QSS)
-        self.resize(1120, 740)
+        from PySide6.QtGui import QGuiApplication
+        pant = QGuiApplication.primaryScreen()
+        disp = pant.availableGeometry() if pant else None
+        self.resize(min(1280, disp.width() - 40) if disp else 1280, min(780, disp.height() - 60) if disp else 780)
         self.setMinimumSize(900, 600)
         self._construyendo = False
 
-        raiz = QHBoxLayout(self)
+        raiz = QVBoxLayout(self)
         raiz.setContentsMargins(0, 0, 0, 0)
         raiz.setSpacing(0)
 
-        # --- barra lateral: logo arriba, usuario abajo
+        # --- barra superior: marca a la izquierda, menu en pildora al centro, acciones a la derecha
         cab = QWidget()
         hc = QHBoxLayout(cab)
-        hc.setContentsMargins(4, 0, 0, 6)
+        hc.setContentsMargins(0, 0, 0, 0)
+        hc.setSpacing(10)
         logo = QLabel()
         from PySide6.QtGui import QPixmap
         px = QPixmap(_asset("enaap_128.png"))
         if not px.isNull():
-            px = px.scaled(36, 36, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            logo.setPixmap(px)
-        marca = QLabel("<b style='font-size:16px'>Agente Enaap</b><br>"
+            logo.setPixmap(px.scaled(34, 34, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        marca = QLabel("<b style='font-size:15px'>Enaap</b><br>"
                        "<span style='color:#6B8A78;font-size:11px'>tu asistente del día</span>")
         hc.addWidget(logo)
-        hc.addWidget(marca, 1)
-        pie = QFrame(objectName="pieLateral")
-        pie.setStyleSheet("QFrame#pieLateral { background: #F4F8F5; border-radius: 14px; }"
-                          "QLabel { background: transparent; }")
-        vp = QVBoxLayout(pie)
-        vp.setContentsMargins(12, 10, 12, 10)
-        vp.setSpacing(2)
-        self.l_usuario = QLabel()
-        self.l_usuario.setStyleSheet("font-weight: 700;")
-        self.l_sub = QLabel(objectName="sub", wordWrap=True)
-        self.l_sub.setStyleSheet("font-size: 11px;")
-        vp.addWidget(self.l_usuario)
-        vp.addWidget(self.l_sub)
-        self.lateral = BarraLateral(cab, pie)
-        self.lateral.elegido.connect(self._ir_a)
-        raiz.addWidget(self.lateral)
+        hc.addWidget(marca)
 
-        # --- columna derecha: barra superior + contenido
-        der = QWidget()
-        dv = QVBoxLayout(der)
-        dv.setContentsMargins(28, 20, 28, 20)
-        dv.setSpacing(14)
-        sup = QHBoxLayout()
-        self.l_titulo = QLabel(objectName="titulo")
-        sup.addWidget(self.l_titulo)
-        sup.addStretch(1)
-        self.b_buscar = QPushButton("  Buscar o crear…          Ctrl K")
+        acciones = QWidget()
+        ha = QHBoxLayout(acciones)
+        ha.setContentsMargins(0, 0, 0, 0)
+        ha.setSpacing(6)
+        self.b_buscar = QPushButton("  Buscar")
         self.b_buscar.setIcon(icono_svg("buscar", "#6B8A78", 16))
         self.b_buscar.setCursor(Qt.PointingHandCursor)
-        self.b_buscar.setStyleSheet("QPushButton { background: #FFFFFF; color: #6B8A78; border: 1px solid #DCE7DE;"
-                                    " border-radius: 12px; padding: 8px 14px; font-weight: 500; text-align: left;"
-                                    " min-width: 230px; } QPushButton:hover { border-color: #188A5C; color: #0D5A3C; }")
+        self.b_buscar.setToolTip("Buscar o crear (Ctrl+K)")
+        self.b_buscar.setStyleSheet("QPushButton { background: #FFFFFF; color: #6B8A78; border: 1px solid #E3ECE6;"
+                                    " border-radius: 19px; padding: 0 14px; height: 38px; font-weight: 500; }"
+                                    " QPushButton:hover { border-color: #188A5C; color: #0D5A3C; }")
+        self.b_buscar.setFixedHeight(38)
         self.b_buscar.clicked.connect(self.pedir_paleta.emit)
-        sup.addWidget(self.b_buscar)
+        ha.addWidget(self.b_buscar)
+        self.b_ajustes = QPushButton()
+        self.b_ajustes.setIcon(icono_svg("ajustes", "#3D5F4C", 17))
+        self.b_ajustes.setToolTip("Configuración")
+        self.b_ajustes.setCursor(Qt.PointingHandCursor)
+        self.b_ajustes.setFixedSize(38, 38)
+        self.b_ajustes.setStyleSheet("QPushButton { background: #FFFFFF; border: 1px solid #E3ECE6; border-radius: 19px;"
+                                     " padding: 0; } QPushButton:hover { border-color: #188A5C; background: #F4F8F5; }"
+                                     " QPushButton[activo=\"true\"] { background: #0D5A3C; border-color: #0D5A3C; }")
+        self.b_ajustes.clicked.connect(lambda: (self._sonar_ui("tic"), self.ir_a("ajustes")))
+        ha.addWidget(self.b_ajustes)
+        self.b_usuario = QPushButton()
+        self.b_usuario.setFixedSize(38, 38)
+        self.b_usuario.setCursor(Qt.PointingHandCursor)
+        self.b_usuario.clicked.connect(lambda: self.ir_a("ajustes"))
+        ha.addWidget(self.b_usuario)
         self.b_nuevo = QPushButton("  Nuevo")
         self.b_nuevo.setIcon(icono_svg("mas", "#FFFFFF", 16))
         self.b_nuevo.setCursor(Qt.PointingHandCursor)
-        self.b_nuevo.setStyleSheet("QPushButton { border-radius: 12px; padding: 8px 16px; }")
+        self.b_nuevo.setFixedHeight(38)
+        self.b_nuevo.setStyleSheet("QPushButton { background: #0D5A3C; border-radius: 19px; padding: 0 16px; }"
+                                   " QPushButton:hover { background: #188A5C; } QPushButton::menu-indicator { width: 0; }")
         menu_nuevo = QMenu(self.b_nuevo)
         menu_nuevo.addAction(icono_svg("tablero"), "Caso (cancelación, NC, OCC, visita…)", lambda: self.nuevo_caso())
         menu_nuevo.addAction(icono_svg("ajustes"), "Editar tipos de caso…", self._tipos_caso)
@@ -214,7 +229,26 @@ class Panel(QWidget):
         menu_nuevo.addAction(icono_svg("foco"), "Bloque de concentración",
                              lambda: self.n.terminar_foco(False) if self.n.foco else self.n.iniciar_foco())
         self.b_nuevo.setMenu(menu_nuevo)
-        sup.addWidget(self.b_nuevo)
+        ha.addWidget(self.b_nuevo)
+
+        self.lateral = BarraSuperior(cab, acciones)          # se llama «lateral» por compatibilidad
+        self.lateral.elegido.connect(self._ir_a)
+        self.lateral.al_elegir = lambda _i: self._sonar_ui("tic")
+        raiz.addWidget(self.lateral)
+
+        # --- contenido: titulo grande + subtitulo, y la seccion
+        der = QWidget()
+        dv = QVBoxLayout(der)
+        dv.setContentsMargins(30, 10, 30, 18)
+        dv.setSpacing(14)
+        sup = QVBoxLayout()
+        sup.setSpacing(0)
+        self.l_titulo = QLabel(objectName="titulo")
+        self.l_titulo.setStyleSheet("font-size: 32px; font-weight: 800; color: #16301F;")
+        self.l_subtitulo = QLabel(objectName="sub")
+        self.l_subtitulo.setStyleSheet("font-size: 13px; color: #4A7560;")
+        sup.addWidget(self.l_titulo)
+        sup.addWidget(self.l_subtitulo)
         dv.addLayout(sup)
 
         self.tabs = QTabWidget()
@@ -225,6 +259,7 @@ class Panel(QWidget):
         raiz.addWidget(der, 1)
 
         self.aviso = Aviso(self)
+        self.aviso.al_mostrar = lambda: self._sonar_ui("suave")
         self.confeti = Confeti(self)
         self._meta_avisada = None
 
@@ -241,7 +276,7 @@ class Panel(QWidget):
         n.correos_cambio.connect(self._pedir_refresco)
         from PySide6.QtCore import QTimer
         self._t_refresco = QTimer(self, singleShot=True, interval=250, timeout=self._refresco_diferido)
-        n.animo_cambio.connect(lambda a: self.l_sub.setText(self._subtitulo(a.frase)))
+        n.animo_cambio.connect(lambda a: self._poner_sub(self._subtitulo(a.frase)))
         n.resumen_listo.connect(lambda _: self.refrescar_resumen())
         n.equipo_cambio.connect(self.refrescar_equipo)
         n.google_conectado.connect(self._google_resultado)
@@ -257,7 +292,9 @@ class Panel(QWidget):
         def agregar(clave, w):
             texto, ic, _ = SECCIONES[clave]
             self.tabs.addTab(w, texto)
-            self.lateral.agregar(SECCIONES[clave][2], ic)
+            k = self.lateral.agregar(NAV_CORTO.get(clave, SECCIONES[clave][2]), ic)
+            if clave == "ajustes":                       # va como engranaje a la derecha
+                self.lateral.botones[k].hide()
             self._claves.append(clave)
 
         self.w_hoy = self._tab_hoy()
@@ -286,8 +323,8 @@ class Panel(QWidget):
         agregar("ajustes", self._tab_ajustes())
         self.tabs.blockSignals(False)
         self.lateral.elegir(0, emitir=False)
-        self.l_usuario.setText(cfg.nombre_visible)
-        self.l_sub.setText(self._subtitulo(""))
+        self._nombre_usuario = cfg.nombre_visible
+        self._poner_sub(self._subtitulo(""))
         self._pestana_cambio(0)
         self.refrescar()
 
@@ -307,7 +344,12 @@ class Panel(QWidget):
         if 0 <= i < len(getattr(self, "_claves", [])):
             self.lateral.elegir(i, emitir=False)
             clave = self._claves[i]
-            self.l_titulo.setText("Hoy · " + _fecha_larga() if clave == "hoy" else SECCIONES[clave][2])
+            self.l_titulo.setText(SECCIONES[clave][2])
+            self.l_subtitulo.setText(_fecha_larga().capitalize() if clave == "hoy" else SUBTITULOS.get(clave, ""))
+            self.b_ajustes.setProperty("activo", clave == "ajustes")
+            self.b_ajustes.setIcon(icono_svg("ajustes", "#FFFFFF" if clave == "ajustes" else "#3D5F4C", 17))
+            self.b_ajustes.style().unpolish(self.b_ajustes)
+            self.b_ajustes.style().polish(self.b_ajustes)
         self._refrescar_pestana(self.tabs.currentWidget())
 
     def _subtitulo(self, frase: str) -> str:
@@ -317,6 +359,26 @@ class Panel(QWidget):
         else:
             red = {True: "red conectada", False: "red no disponible", None: "conectando a la red…"}[self.n.red_ok]
         return f"{NOMBRE_PERFIL[cfg.perfil]} · {cfg.usuario}<br>{red}"
+
+    def _poner_sub(self, texto: str) -> None:
+        """Estado del usuario en el boton redondo con sus iniciales (punto verde = red conectada)."""
+        nombre = getattr(self, "_nombre_usuario", "") or self.n.cfg.nombre_visible
+        ini = "".join(p[0] for p in nombre.split()[:2]).upper() or "?"
+        ok = self.n.red_ok is True or not self.n.cfg.carpeta_red
+        self.b_usuario.setText(ini)
+        self.b_usuario.setToolTip(f"<b>{nombre}</b><br>{texto}")
+        borde = "#2FA876" if ok else "#C6821E"
+        self.b_usuario.setStyleSheet(f"QPushButton {{ background: #E3F1E8; color: #0D5A3C; border: 2px solid {borde};"
+                                     " border-radius: 19px; font-weight: 800; font-size: 12px; padding: 0; }"
+                                     " QPushButton:hover { background: #D4EBDD; }")
+
+    def _poner_correos(self, correos) -> None:
+        crit = sum(1 for c in correos if getattr(c, "prioridad", "") == "critica")
+        self.mos_correos.poner(str(len(correos)), f"{crit} crítico{'s' if crit != 1 else ''}" if crit else "Al día con lo urgente")
+
+    def _sonar_ui(self, nombre: str) -> None:
+        from .. import sonidos
+        sonidos.tocar_ui(self.n.cfg, nombre)
 
     def _foco_rapido(self):
         self.ir_a("hoy")
@@ -372,7 +434,7 @@ class Panel(QWidget):
         fila = QHBoxLayout()
         fila.setSpacing(14)
         self.m_racha = Mosaico("llama", "#FDF1E4", "#C6821E", "Racha")
-        self.m_hechos = Mosaico("check", "#E3F1E8", "#188A5C", "Resueltos hoy")
+        self.m_hechos = Mosaico("check", "#E3F1E8", "#188A5C", "Resueltos hoy", oscuro=True)
         self.m_reunion = Mosaico("reunion", "#E6EEF7", "#3E7CB1", "Próxima reunión")
         self.mos_correos = Mosaico("correo", "#FBE7E5", "#C0433C", "Correos por atender")
         for m in (self.m_racha, self.m_hechos, self.m_reunion, self.mos_correos):
@@ -512,8 +574,10 @@ class Panel(QWidget):
                 estado = "falta"
             dias.append((letras[k], estado))
         self.racha_semana.poner(dias)
-        self.m_racha.poner(f"{r} día{'s' if r != 1 else ''}")
-        self.m_hechos.poner(str(hoy))
+        self.m_racha.poner(f"{r} día{'s' if r != 1 else ''}", f"Mejor racha: {h.mejor_racha()} días")
+        serie = [x["logros"] for x in h.serie(14)]
+        self.m_hechos.poner(str(hoy), f"Meta {meta} · {sum(serie[-7:])} en los últimos 7 días")
+        self.m_hechos.poner_serie(serie)
         # celebrar una vez al dia al llegar a la meta
         if hoy >= meta and self._meta_avisada not in (None, date.today()) and self.isVisible():
             self.confeti.lanzar()
@@ -529,11 +593,13 @@ class Panel(QWidget):
         cands += [(ev["inicio"], ev["titulo"]) for ev in self.n.eventos_externos()
                   if not ev.get("todo_el_dia") and ev["inicio"] >= ahora]
         if not cands:
+            self._reunion_titulo = "Nada más por hoy"
             return "Sin reuniones"
         ini, titulo = min(cands)
         cuando = f"{ini:%H:%M}" if ini.date() == ahora.date() else (
             f"mañana {ini:%H:%M}" if ini.date() == ahora.date() + timedelta(days=1) else f"{ini:%d/%m %H:%M}")
         self.m_reunion.setToolTip(titulo)
+        self._reunion_titulo = titulo
         return cuando
 
     def _fila_rec(self, r: Recordatorio, completado=False) -> dict:
@@ -709,8 +775,8 @@ class Panel(QWidget):
             msg = AU.resumen(self.n.cfg).capitalize() + (" · tus pendientes están con el equipo"
                                                         if self.n.cfg.ausencia_estado == "activa" else " (programada)")
         self.l_hero_msg.setText(msg)
-        self.m_reunion.poner(self._proxima_reunion())
-        self.mos_correos.poner(str(len(correos)))
+        self.m_reunion.poner(self._proxima_reunion(), getattr(self, "_reunion_titulo", "")[:38])
+        self._poner_correos(correos)
 
         secciones = []
         n_corr = len(correos)
@@ -776,7 +842,7 @@ class Panel(QWidget):
                     self._hilos_hoy[g[0].id] = g
                 ordenados = [g[0] for g in grupos]
             n_corr = len(ordenados)
-            self.mos_correos.poner(str(n_corr))
+            self._poner_correos(ordenados)
             filas = []
             for c in ordenados[:TOPE_CHECKLIST]:
                 det = f"{c.remitente} · {c.motivo}" if c.remitente else c.motivo
@@ -1789,7 +1855,7 @@ class Panel(QWidget):
         else:
             self.l_equipo_est.setText(f"{len(usuarios)} usuario(s) · actualizado "
                                       f"{self.n.equipo_actualizado:%H:%M:%S}")
-        self.l_sub.setText(self._subtitulo(""))
+        self._poner_sub(self._subtitulo(""))
 
     def _agenda_de(self, usuario: str):
         """Desde el tablero: abre «Agenda del equipo» con esa persona elegida."""

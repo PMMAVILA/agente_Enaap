@@ -12,10 +12,10 @@ import random
 import sys
 from functools import lru_cache
 
-from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, Qt,
+from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, QSize, Qt,
                             QTimer, QVariantAnimation, Signal)
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import (QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton,
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton,
                                QSizePolicy, QVBoxLayout, QWidget)
 
 from .estilo import COLORS
@@ -160,6 +160,180 @@ class BarraLateral(QFrame):
             self.indicador.setGeometry(self.botones[self.actual].geometry())
 
 
+# --------------------------------------------------------------------------- barra superior
+class BarraSuperior(QFrame):
+    """Menu horizontal en «pildora»: la seccion activa es una pildora jade oscura que se desliza.
+    Misma interfaz que BarraLateral (agregar, elegir, poner_insignia, limpiar, elegido).
+    Si no cabe, los botones quedan solo con icono (el nombre va en el tooltip)."""
+    elegido = Signal(int)
+
+    def __init__(self, izquierda: QWidget | None = None, derecha: QWidget | None = None):
+        super().__init__()
+        self.setObjectName("superior")
+        self.setStyleSheet(
+            "QFrame#superior { background: transparent; }"
+            "QFrame#pildora { background: #FFFFFF; border: 1px solid #E3ECE6; border-radius: 22px; }"
+            "QPushButton#navtop { background: transparent; border: none; border-radius: 17px; padding: 0 12px;"
+            " color: #3D5F4C; font-size: 13px; font-weight: 600; }"
+            "QPushButton#navtop:hover { background: #EDF3EE; color: #0D5A3C; }"
+            "QPushButton#navtop[activo=\"true\"] { color: #FFFFFF; background: transparent; }"
+            "QPushButton#navtop[activo=\"true\"]:hover { background: transparent; }")
+        h = QHBoxLayout(self)
+        h.setContentsMargins(22, 14, 22, 6)
+        h.setSpacing(14)
+        self.izquierda, self.derecha = izquierda, derecha
+        if izquierda:
+            h.addWidget(izquierda)
+        h.addStretch(1)
+        self.pildora = QFrame(objectName="pildora")
+        self.pildora.setFixedHeight(44)
+        hp = QHBoxLayout(self.pildora)
+        hp.setContentsMargins(4, 4, 4, 4)
+        hp.setSpacing(2)
+        self.zona = QWidget(self.pildora)
+        self.zona.setStyleSheet("background: transparent;")
+        self.zona_lay = QHBoxLayout(self.zona)
+        self.zona_lay.setContentsMargins(0, 0, 0, 0)
+        self.zona_lay.setSpacing(2)
+        hp.addWidget(self.zona)
+        self.indicador = QFrame(self.zona)
+        self.indicador.setStyleSheet("background: #0D5A3C; border-radius: 17px;")
+        self.indicador.lower()
+        h.addWidget(self.pildora)
+        h.addStretch(1)
+        if derecha:
+            h.addWidget(derecha)
+        self.botones: list[QPushButton] = []
+        self.textos: list[str] = []
+        self.iconos: list[str] = []
+        self.insignias: dict[int, QLabel] = {}
+        self.actual = 0
+        self.compacto = False
+        self._anim = None
+        self.al_elegir = None            # gancho opcional (p. ej. sonido de clic)
+
+    def agregar(self, texto: str, icono: str, insignia: str = "") -> int:
+        i = len(self.botones)
+        b = QPushButton(f" {texto}")
+        b.setObjectName("navtop")
+        b.setCursor(Qt.PointingHandCursor)
+        b.setIcon(_icono_nav(icono))
+        b.setIconSize(QSize(16, 16))
+        b.setFixedHeight(34)
+        b.setToolTip(texto)
+        b.clicked.connect(lambda _=False, k=i: self._clic(k))
+        etq = QLabel(insignia, b)
+        etq.setStyleSheet("background: #C0433C; color: #FFFFFF; border-radius: 8px; padding: 0 5px;"
+                          " font-size: 10px; font-weight: 800; border: 2px solid #FFFFFF;")
+        etq.setFixedHeight(18)
+        etq.setAlignment(Qt.AlignCenter)
+        etq.setVisible(bool(insignia))
+        self.insignias[i] = etq
+        self.zona_lay.addWidget(b)
+        self.botones.append(b)
+        self.textos.append(texto)
+        self.iconos.append(icono)
+        self._marcar(self.actual if self.botones else 0)
+        QTimer.singleShot(0, self._ajustar)
+        return i
+
+    def limpiar(self) -> None:
+        for b in self.botones:
+            self.zona_lay.removeWidget(b)
+            b.deleteLater()
+        self.botones, self.textos, self.iconos, self.insignias, self.actual = [], [], [], {}, 0
+
+    def poner_insignia(self, i: int, texto: str) -> None:
+        if i in self.insignias:
+            e = self.insignias[i]
+            e.setText(texto)
+            e.adjustSize()
+            e.setVisible(bool(texto))
+            self._ubicar_insignia(i)
+
+    def _ubicar_insignia(self, i: int) -> None:
+        e, b = self.insignias[i], self.botones[i]
+        e.move(max(0, b.width() - e.width() + 2), -1)
+        e.raise_()
+
+    def _clic(self, i: int) -> None:
+        if self.al_elegir:
+            self.al_elegir(i)
+        self.elegir(i)
+
+    def _marcar(self, i: int) -> None:
+        for k, b in enumerate(self.botones):
+            activo = k == i
+            b.setProperty("activo", activo)
+            b.setIcon(icono_nav_color(self.iconos[k], "#FFFFFF" if activo else "#3D5F4C"))
+            # en modo compacto solo la seccion activa muestra su nombre
+            b.setText(f" {self.textos[k]}" if (activo or not self.compacto) else "")
+            b.setMinimumWidth(b.sizeHint().width() if b.text() else 34)
+            b.style().unpolish(b)
+            b.style().polish(b)
+
+    def elegir(self, i: int, emitir: bool = True) -> None:
+        if not (0 <= i < len(self.botones)):
+            return
+        self.actual = i
+        self._marcar(i)
+        self.indicador.setVisible(not self.botones[i].isHidden())
+        self.zona_lay.activate()
+        destino = self.botones[i].geometry()
+        if self._anim:
+            self._anim.stop()
+        if movimiento_reducido() or not self.isVisible() or self.indicador.width() < 4:
+            self.indicador.setGeometry(destino)
+        else:
+            self._anim = QPropertyAnimation(self.indicador, b"geometry", self, duration=340,
+                                            easingCurve=_curva_pildora(), startValue=self.indicador.geometry(),
+                                            endValue=destino)
+            self._anim.start()
+        if emitir:
+            self.elegido.emit(i)
+
+    # --- tamaño: modo compacto si no cabe
+    def _ancho_necesario(self, compacto: bool) -> int:
+        fm = self.fontMetrics()
+        total = 8 + 2 * max(0, len(self.botones) - 1)
+        for b, t in zip(self.botones, self.textos):
+            if not b.isHidden():
+                total += (16 + 24) if compacto else (16 + 24 + fm.horizontalAdvance(" " + t) + 4)
+        otros = sum(w.sizeHint().width() for w in (self.izquierda, self.derecha) if w) + 44 + 14 * 2
+        return total + otros
+
+    def _ajustar(self) -> None:
+        self.compacto = self._ancho_necesario(False) > self.width()
+        self._marcar(self.actual)
+        QTimer.singleShot(0, self._reubicar)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._ajustar()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._ajustar()
+
+    def _reubicar(self):
+        if self.botones and (not self._anim or self._anim.state() != QPropertyAnimation.Running):
+            self.indicador.setGeometry(self.botones[self.actual].geometry())
+        if self.botones:
+            for i in self.insignias:
+                self._ubicar_insignia(i)
+
+
+def _curva_pildora() -> QEasingCurve:
+    c = QEasingCurve(QEasingCurve.OutBack)
+    c.setOvershoot(0.9)
+    return c
+
+
+def icono_nav_color(nombre: str, color: str):
+    from .iconos import icono
+    return icono(nombre, color, 16)
+
+
 def _icono_nav(nombre: str):
     from .iconos import icono
     return icono(nombre, "#3D5F4C", 18)
@@ -167,21 +341,24 @@ def _icono_nav(nombre: str):
 
 # --------------------------------------------------------------------------- aviso (toast)
 class Aviso(QFrame):
-    """Aviso oscuro abajo a la derecha, con accion opcional (Deshacer). Se va solo."""
+    """Aviso en pildora oscura, centrado abajo, con accion opcional (Deshacer). Sube con un fundido
+    y se va solo. `al_mostrar` es un gancho opcional (p. ej. un sonido suave)."""
 
     def __init__(self, padre: QWidget):
         super().__init__(padre)
         self.setObjectName("aviso")
-        self.setStyleSheet("QFrame#aviso { background: #16301F; border-radius: 14px; }"
-                           "QLabel { color: #FFFFFF; font-size: 14px; font-weight: 600; background: transparent; }"
-                           "QPushButton { background: transparent; color: #7FE0B0; font-weight: 700; font-size: 14px;"
-                           " border: none; padding: 6px 8px; border-radius: 8px; }"
-                           "QPushButton:hover { background: rgba(255,255,255,0.1); }")
+        self.setStyleSheet("QFrame#aviso { background: #16301F; border-radius: 20px; }"
+                           "QLabel { color: #FFFFFF; font-size: 13px; font-weight: 600; background: transparent; }"
+                           "QPushButton { background: rgba(255,255,255,0.12); color: #FFFFFF; font-weight: 700;"
+                           " font-size: 13px; border: none; padding: 6px 14px; border-radius: 13px; }"
+                           "QPushButton:hover { background: rgba(127,224,176,0.28); }")
+        sombra = QGraphicsDropShadowEffect(self, blurRadius=28, offset=QPointF(0, 8), color=QColor(13, 90, 60, 70))
+        self.setGraphicsEffect(sombra)
         h = QHBoxLayout(self)
-        h.setContentsMargins(16, 10, 10, 10)
+        h.setContentsMargins(18, 8, 8, 8)
         h.setSpacing(12)
         self.ic = QLabel()
-        self.ic.setPixmap(pixmap("check", "#7FE0B0", 18, 2.4))
+        self.ic.setPixmap(pixmap("check", "#7FE0B0", 16, 2.6))
         self.texto = QLabel()
         self.boton = QPushButton("Deshacer")
         self.boton.setCursor(Qt.PointingHandCursor)
@@ -190,25 +367,36 @@ class Aviso(QFrame):
         h.addWidget(self.texto)
         h.addWidget(self.boton)
         self._accion = None
+        self._anim = None
+        self.al_mostrar = None
         self.t = QTimer(self, singleShot=True, timeout=self.ocultar)
         self.hide()
+
+    def _destino(self) -> QPoint:
+        p = self.parentWidget()
+        return QPoint((p.width() - self.width()) // 2, p.height() - self.height() - 26)
 
     def mostrar(self, texto: str, accion=None, etiqueta: str = "Deshacer", segundos: float = 5):
         self.texto.setText(texto)
         self._accion = accion
         self.boton.setText(etiqueta)
         self.boton.setVisible(accion is not None)
+        self.setFixedHeight(44)
         self.adjustSize()
-        p = self.parentWidget()
-        fin = QPoint(p.width() - self.width() - 28, p.height() - self.height() - 28)
+        fin = self._destino()
         self.raise_()
+        ya_visible = self.isVisible()
         self.show()
-        if movimiento_reducido():
+        if self.al_mostrar:
+            self.al_mostrar()
+        if movimiento_reducido() or ya_visible:
             self.move(fin)
         else:
-            a = QPropertyAnimation(self, b"pos", self, duration=280, easingCurve=SUAVE,
-                                   startValue=fin + QPoint(0, 24), endValue=fin)
-            a.start(QPropertyAnimation.DeleteWhenStopped)
+            if self._anim:
+                self._anim.stop()
+            self._anim = QPropertyAnimation(self, b"pos", self, duration=360, easingCurve=_curva_pildora(),
+                                            startValue=fin + QPoint(0, 30), endValue=fin)
+            self._anim.start()
         self.t.start(int(segundos * 1000))
 
     def _accion_click(self):
@@ -219,7 +407,17 @@ class Aviso(QFrame):
 
     def ocultar(self):
         self.t.stop()
-        self.hide()
+        if not self.isVisible():
+            return
+        if movimiento_reducido():
+            self.hide()
+            return
+        if self._anim:
+            self._anim.stop()
+        self._anim = QPropertyAnimation(self, b"pos", self, duration=220, easingCurve=QEasingCurve.InCubic,
+                                        startValue=self.pos(), endValue=self.pos() + QPoint(0, 40))
+        self._anim.finished.connect(self.hide)
+        self._anim.start()
 
 
 # --------------------------------------------------------------------------- anillo de meta
@@ -408,36 +606,156 @@ def flotar_texto(padre: QWidget, texto: str, punto: QPoint, color: str = JADE) -
     a.start(QVariantAnimation.DeleteWhenStopped)
 
 
-class Mosaico(QFrame):
-    """Tarjeta de estadistica: icono en cuadro de color + etiqueta + cifra."""
+class Sparkline(QWidget):
+    """Linea suave con area debajo y punto final resaltado. Se dibuja de izquierda a derecha al cambiar."""
 
-    def __init__(self, icono: str, fondo: str, color: str, etiqueta: str):
+    def __init__(self, color: str = JADE, relleno: str = "#33188A5C", ancho: int = 92, alto: int = 34):
+        super().__init__()
+        self.setFixedSize(ancho, alto)
+        self.color, self.relleno = QColor(color), QColor(relleno)
+        self.valores: list[float] = []
+        self._avance = 1.0
+        self.setAttribute(Qt.WA_TranslucentBackground)
+
+    def poner(self, valores: list[float]) -> None:
+        valores = [float(v) for v in valores]
+        if valores == self.valores:
+            return
+        self.valores = valores
+        if movimiento_reducido() or not self.isVisible():
+            self._avance = 1.0
+            self.update()
+            return
+        a = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=700, easingCurve=SUAVE)
+        a.valueChanged.connect(lambda v: (setattr(self, "_avance", v), self.update()))
+        a.start(QVariantAnimation.DeleteWhenStopped)
+
+    def paintEvent(self, _):
+        if len(self.valores) < 2:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h, m = self.width(), self.height(), 4
+        hi = max(self.valores) or 1
+        n = len(self.valores)
+        pts = [QPointF(m + (w - 2 * m) * k / (n - 1), h - m - (h - 2 * m) * v / hi) for k, v in enumerate(self.valores)]
+        corte = m + (w - 2 * m) * self._avance
+        linea = QPainterPath(pts[0])
+        for a, b in zip(pts, pts[1:]):
+            cx = (a.x() + b.x()) / 2
+            linea.cubicTo(QPointF(cx, a.y()), QPointF(cx, b.y()), b)
+        area = QPainterPath(linea)
+        area.lineTo(QPointF(pts[-1].x(), h))
+        area.lineTo(QPointF(pts[0].x(), h))
+        area.closeSubpath()
+        p.setClipRect(QRectF(0, 0, corte, h))
+        p.fillPath(area, self.relleno)
+        p.setPen(QPen(self.color, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(linea)
+        if self._avance >= 0.99:
+            p.setPen(Qt.NoPen)
+            p.setBrush(self.color)
+            p.drawEllipse(pts[-1], 3.2, 3.2)
+
+
+def contar(etiqueta: QLabel, desde: int, hasta: int, sufijo: str = "", ms: int = 650) -> None:
+    """Los numeros suben (o bajan) contando hasta su valor."""
+    if movimiento_reducido() or desde == hasta or not etiqueta.isVisible():
+        etiqueta.setText(f"{hasta}{sufijo}")
+        return
+    a = QVariantAnimation(etiqueta, startValue=float(desde), endValue=float(hasta), duration=ms, easingCurve=SUAVE)
+    a.valueChanged.connect(lambda v: etiqueta.setText(f"{int(round(v))}{sufijo}"))
+    a.start(QVariantAnimation.DeleteWhenStopped)
+
+
+class Mosaico(QFrame):
+    """Tarjeta de indicador: icono y etiqueta arriba, cifra grande que cuenta al cambiar, nota abajo y
+    mini grafico opcional. `oscuro=True` es la tarjeta destacada (jade oscuro). Se eleva al pasar el mouse."""
+
+    def __init__(self, icono: str, fondo: str, color: str, etiqueta: str, oscuro: bool = False):
         super().__init__()
         self.setObjectName("tarjeta")
-        self.setStyleSheet("QFrame#tarjeta { background: #FFFFFF; border: 1px solid #E3ECE6; border-radius: 18px; }")
+        self.oscuro = oscuro
+        tinta, tinta2 = ("#FFFFFF", "#BFE3CF") if oscuro else (TINTA, TINTA2)
+        fondo_tarjeta = ("QFrame#tarjeta { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #13704B,"
+                         " stop:1 #0D5A3C); border: none; border-radius: 20px; }") if oscuro else \
+            "QFrame#tarjeta { background: #FFFFFF; border: 1px solid #E3ECE6; border-radius: 20px; }"
+        self.setStyleSheet(fondo_tarjeta + "QLabel { background: transparent; }")
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        h = QHBoxLayout(self)
-        h.setContentsMargins(16, 14, 16, 14)
-        h.setSpacing(14)
+        self.setMinimumHeight(104)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(18, 14, 16, 14)
+        v.setSpacing(4)
+        arriba = QHBoxLayout()
+        arriba.setSpacing(8)
         cuadro = QLabel()
-        cuadro.setFixedSize(44, 44)
+        cuadro.setFixedSize(26, 26)
         cuadro.setAlignment(Qt.AlignCenter)
-        cuadro.setStyleSheet(f"background: {fondo}; border-radius: 14px;")
-        cuadro.setPixmap(pixmap(icono, color, 22, 2.2))
-        col = QVBoxLayout()
-        col.setSpacing(0)
+        cuadro.setStyleSheet(f"background: {'rgba(255,255,255,0.14)' if oscuro else fondo}; border-radius: 9px;")
+        cuadro.setPixmap(pixmap(icono, "#7FE0B0" if oscuro else color, 15, 2.4))
         self.l_et = QLabel(etiqueta)
-        self.l_et.setStyleSheet(f"color: {TINTA2}; font-size: 12px; background: transparent;")
+        self.l_et.setStyleSheet(f"color: {tinta2}; font-size: 12px; font-weight: 600;")
+        arriba.addWidget(cuadro)
+        arriba.addWidget(self.l_et, 1)
+        v.addLayout(arriba)
+        medio = QHBoxLayout()
+        medio.setSpacing(8)
         self.l_val = QLabel("—")
-        self.l_val.setStyleSheet(f"color: {TINTA}; font-size: 22px; font-weight: 800; background: transparent;")
-        col.addWidget(self.l_et)
-        col.addWidget(self.l_val)
-        h.addWidget(cuadro)
-        h.addLayout(col, 1)
+        self.l_val.setStyleSheet(f"color: {tinta}; font-size: 26px; font-weight: 800;")
+        medio.addWidget(self.l_val, 1, Qt.AlignBottom)
+        self.grafico = Sparkline("#7FE0B0" if oscuro else color, "#337FE0B0" if oscuro else "#26" + color.lstrip("#"))
+        self.grafico.hide()
+        medio.addWidget(self.grafico, 0, Qt.AlignBottom)
+        v.addLayout(medio)
+        self.l_nota = QLabel()
+        self.l_nota.setStyleSheet(f"color: {tinta2}; font-size: 11px;")
+        self.l_nota.hide()
+        v.addWidget(self.l_nota)
+        self._num: int | None = None
+        self._sombra = QGraphicsDropShadowEffect(self, blurRadius=0, offset=QPointF(0, 0),
+                                                 color=QColor(13, 90, 60, 60))
+        self.setGraphicsEffect(self._sombra)
+        self._anim_sombra = None
 
-    def poner(self, valor: str):
-        self.l_val.setText(valor)
+    def poner(self, valor: str, nota: str | None = None):
+        import re
+        m = re.match(r"^(\d+)(.*)$", valor or "")
+        if m:
+            nuevo, suf = int(m.group(1)), m.group(2)
+            desde = self._num if self._num is not None else 0
+            self._num = nuevo
+            contar(self.l_val, desde, nuevo, suf)
+        else:
+            self._num = None
+            self.l_val.setText(valor)
+        if nota is not None:
+            self.l_nota.setText(nota)
+            self.l_nota.setVisible(bool(nota))
 
+    def poner_serie(self, valores: list[float]):
+        self.grafico.setVisible(len(valores) >= 2 and any(valores))
+        self.grafico.poner(valores)
+
+    # elevacion al pasar el mouse
+    def _elevar(self, arriba: bool):
+        if movimiento_reducido():
+            return
+        if self._anim_sombra:
+            self._anim_sombra.stop()
+        ini = self._sombra.blurRadius()
+        fin = 26.0 if arriba else 0.0
+        a = QVariantAnimation(self, startValue=ini, endValue=fin, duration=180, easingCurve=SUAVE)
+        a.valueChanged.connect(lambda r: (self._sombra.setBlurRadius(r), self._sombra.setOffset(0, r / 4)))
+        a.start()
+        self._anim_sombra = a
+
+    def enterEvent(self, e):
+        self._elevar(True)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._elevar(False)
+        super().leaveEvent(e)
 
 
 # --------------------------------------------------------------------------- pestañas (segmentos)
