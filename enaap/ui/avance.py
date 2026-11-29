@@ -18,12 +18,15 @@ SERIE_PEND = "#3E7CB1"          # azul
 TINTA, TINTA_2, TINTA_3 = COLORS["text"], COLORS["text_dim"], COLORS["text_muted"]
 GRILLA = "#E4EEE6"
 DIAS = ["L", "M", "X", "J", "V", "S", "D"]
+METRICAS = {"logros": "Logros", "completados": "Completadas", "correos": "Correos", "vencidos": "Vencidos"}
+DESCRIPCION = {"logros": "tareas completadas + correos atendidos", "completados": "tareas y recordatorios tachados",
+               "correos": "correos marcados como atendidos", "vencidos": "pendientes vencidos al cierre"}
 
 
 def _tarjeta() -> QFrame:
     f = QFrame()
-    f.setStyleSheet(f"QFrame#tarjeta {{ background: {COLORS['card']}; border: 1px solid {COLORS['border']};"
-                    " border-radius: 12px; }")
+    f.setStyleSheet(f"QFrame#tarjeta {{ background: {COLORS['card']}; border: 1px solid #E3ECE6;"
+                    " border-radius: 20px; }")
     f.setObjectName("tarjeta")
     return f
 
@@ -255,40 +258,80 @@ class PanelAvance(QWidget):
         exterior.addWidget(sc)
         v = QVBoxLayout(cuerpo)
 
+        from .modernos import Mosaico, Segmentos
+        from .graficos import GraficoBarras, GraficoLinea
+        v.setSpacing(14)
+        v.setContentsMargins(0, 0, 6, 0)
+        self.l_titulo = QLabel()                      # compatibilidad (el titulo grande lo pone el panel)
+        self.l_titulo.hide()
         cab = QHBoxLayout()
-        self.l_titulo = QLabel(objectName="titulo")
-        cab.addWidget(self.l_titulo)
+        cab.setSpacing(8)
+        self.seg_met = Segmentos([(k, t, "") for k, t in METRICAS.items()])
+        self.seg_met.elegido.connect(lambda _k: self.refrescar())
+        self.seg_per = Segmentos([("14d", "14 días", ""), ("8s", "8 semanas", ""), ("12s", "12 semanas", "")])
+        self.seg_per.elegido.connect(lambda _k: self.refrescar())
+        cab.addWidget(self.seg_met)
         cab.addStretch(1)
+        cab.addWidget(self.seg_per)
         self.b_excel = QPushButton("Exportar a Excel")
         self.b_excel.setProperty("secundario", True)
         self.b_excel.clicked.connect(self._exportar)
         self.b_tiempo = QPushButton("Mi tiempo")
         self.b_tiempo.setProperty("secundario", True)
         self.b_tiempo.clicked.connect(self._mi_tiempo)
-        cab.addWidget(self.b_tiempo)
         self.b_jornada = QPushButton("Mi jornada")
         self.b_jornada.setProperty("secundario", True)
         self.b_jornada.setToolTip("Entradas y salidas aproximadas del mes (solo tú lo ves)")
         self.b_jornada.clicked.connect(self._jornada)
         self.b_jornada.setVisible(self.n.cfg.registro_jornada)
-        cab.addWidget(self.b_jornada)
-        cab.addWidget(self.b_excel)
+        for b in (self.b_tiempo, self.b_jornada, self.b_excel):
+            cab.addWidget(b)
         v.addLayout(cab)
 
+        # tarjetas del periodo elegido
         fila = QHBoxLayout()
-        self.k_racha, self.k_mejor = Indicador("🔥 Racha actual"), Indicador("🏆 Mejor racha")
-        self.k_hoy, self.k_pend = Indicador("✔ Hoy"), Indicador("Pendientes ahora")
-        self.k_venc, self.k_cump = Indicador("⏰ Vencidos"), Indicador("Cumplimiento 7 días")
-        for k in (self.k_racha, self.k_mejor, self.k_hoy, self.k_pend, self.k_venc, self.k_cump):
-            fila.addWidget(k)
+        fila.setSpacing(14)
+        self.m_total = Mosaico("avance", "#E3F1E8", "#188A5C", "Total", oscuro=True)
+        self.m_mejor = Mosaico("llama", "#FDF1E4", "#C6821E", "Mejor")
+        self.m_ultimo = Mosaico("agenda", "#E6EEF7", "#3E7CB1", "Último")
+        self.m_prom = Mosaico("equipo", "#E3F1E8", "#188A5C", "Promedio")
+        for m in (self.m_total, self.m_mejor, self.m_ultimo, self.m_prom):
+            fila.addWidget(m)
         v.addLayout(fila)
 
+        # graficos: linea (periodo) + barras (por semana)
+        fila_g = QHBoxLayout()
+        fila_g.setSpacing(14)
         t = _tarjeta()
         tv = QVBoxLayout(t)
-        tv.addWidget(QLabel("<b>Avance vs pendientes · últimos 14 días</b>"))
-        self.grafico = GraficoAvance()
-        tv.addWidget(self.grafico)
-        v.addWidget(t)
+        tv.setContentsMargins(20, 16, 20, 12)
+        self.l_graf = QLabel()
+        tv.addWidget(self.l_graf)
+        self.grafico_linea = GraficoLinea()
+        tv.addWidget(self.grafico_linea, 1)
+        fila_g.addWidget(t, 3)
+        t2 = _tarjeta()
+        tv2 = QVBoxLayout(t2)
+        tv2.setContentsMargins(20, 16, 20, 12)
+        self.l_barras = QLabel()
+        tv2.addWidget(self.l_barras)
+        self.grafico_barras = GraficoBarras()
+        tv2.addWidget(self.grafico_barras, 1)
+        fila_g.addWidget(t2, 2)
+        v.addLayout(fila_g)
+
+        # tu racha y tu estado de hoy
+        fila_r = QHBoxLayout()
+        fila_r.setSpacing(14)
+        self.k_racha = Mosaico("llama", "#FDF1E4", "#C6821E", "Racha actual")
+        self.k_hoy = Mosaico("check", "#E3F1E8", "#188A5C", "Hoy")
+        self.k_pend = Mosaico("hoy", "#E6EEF7", "#3E7CB1", "Pendientes ahora")
+        self.k_venc = Mosaico("recordatorio", "#FBE7E5", "#C0433C", "Vencidos")
+        self.k_cump = Mosaico("avance", "#E3F1E8", "#188A5C", "Cumplimiento 7 días")
+        for k in (self.k_racha, self.k_hoy, self.k_pend, self.k_venc, self.k_cump):
+            fila_r.addWidget(k)
+        v.addLayout(fila_r)
+        self.grafico = None                         # (el grafico antiguo de 14 dias se reemplazo)
 
         fila2 = QHBoxLayout()
         self.lm_prio, self.lm_origen = ListaMeter(), ListaMeter()
@@ -348,21 +391,15 @@ class PanelAvance(QWidget):
         recs = [r for r in self.n.recordatorios() if r.pendiente]
         correos = self.n.correos_pendientes()
         racha, mejor = h.racha(), h.mejor_racha()
-        self.l_titulo.setText(f"Tu avance, {self.n.cfg.nombre_visible}")
         hoy_ok = h.logros() >= h.meta
-        self.k_racha.poner(f"{racha} día{'s' if racha != 1 else ''}",
-                           "¡hoy ya suma!" if hoy_ok else "cumple la meta de hoy para sumar")
-        self.k_mejor.poner(f"{mejor} día{'s' if mejor != 1 else ''}", "tu récord")
-        self.k_hoy.poner(f"{h.logros()} / {h.meta}", "meta cumplida 🎉" if hoy_ok else
-                         f"faltan {h.meta - h.logros()}", fraccion=h.logros() / h.meta)
+        self.k_racha.poner(f"{racha} día{'s' if racha != 1 else ''}", f"Mejor racha: {mejor} días")
+        self.k_hoy.poner(f"{h.logros()}/{h.meta}", "¡Meta cumplida!" if hoy_ok else f"Faltan {h.meta - h.logros()}")
         vencidos = sum(1 for r in recs if r.vencido)
         self.k_pend.poner(str(len(recs) + len(correos)), f"{len(recs)} tareas · {len(correos)} correos")
-        self.k_venc.poner(str(vencidos), "⚠ requieren atención" if vencidos else "nada vencido",
-                          alerta=vencidos > 0)
+        self.k_venc.poner(str(vencidos), "Requieren atención" if vencidos else "Nada vencido")
         cump = h.cumplimiento(7)
-        self.k_cump.poner("—" if cump is None else f"{cump}%", "días con la meta cumplida",
-                          fraccion=None if cump is None else cump / 100)
-        self.grafico.poner(h.serie(14), h.meta)
+        self.k_cump.poner("—" if cump is None else f"{cump}%", "Días con la meta cumplida")
+        self._graficos()
 
         prio = {"critica": 0, "alta": 0, "media": 0, "baja": 0}
         for x in recs + correos:
@@ -391,6 +428,70 @@ class PanelAvance(QWidget):
 
         if self.t_equipo_card.isVisible():
             self._equipo()
+
+    # ------------------------------------------------------------------ graficos del periodo
+    def datos(self, metrica: str, periodo: str) -> dict:
+        """Serie del periodo, barras por semana y el periodo anterior (para comparar)."""
+        h = self.n.historial
+
+        def val(x):
+            if metrica == "logros":
+                return (x.get("logros") if "logros" in x else (x.get("completados", 0) + x.get("correos", 0))) or 0
+            return x.get(metrica) or 0
+
+        if periodo == "14d":
+            serie = h.serie(28)
+            previa, actual = serie[:14], serie[14:]
+            etiquetas = [f"{x['fecha']:%d/%m}" for x in actual]
+            unidad, sem = "día", 8
+        else:
+            n = 8 if periodo == "8s" else 12
+            semanas = h.semanas(2 * n)
+            previa, actual = semanas[:n], semanas[n:]
+            from datetime import date as _d
+            etiquetas = [f"{_d.fromisoformat(x['semana']):%d/%m}" for x in actual]
+            unidad, sem = "semana", n
+        barras = h.semanas(sem)
+        from datetime import date as _d2
+        return {"valores": [val(x) for x in actual], "etiquetas": etiquetas,
+                "previo": sum(val(x) for x in previa), "unidad": unidad,
+                "barras": [val(x) for x in barras],
+                "etiquetas_barras": [f"{_d2.fromisoformat(x['semana']):%d/%m}" for x in barras],
+                "meta": h.meta if (metrica == "logros" and periodo == "14d") else None}
+
+    def _graficos(self):
+        metrica, periodo = self.seg_met.actual, self.seg_per.actual
+        d = self.datos(metrica, periodo)
+        vals, et, u = d["valores"], d["etiquetas"], d["unidad"]
+        nombre = METRICAS[metrica]
+        total = sum(vals)
+        malo_si_sube = metrica == "vencidos"
+        nota = ""
+        if d["previo"]:
+            cambio = round(100 * (total - d["previo"]) / d["previo"])
+            flecha = "↑" if cambio > 0 else ("↓" if cambio < 0 else "→")
+            nota = f"{flecha} {abs(cambio)} % vs el periodo anterior"
+        self.m_total.l_et.setText(f"Total · {nombre.lower()}")
+        self.m_total.poner(str(total), nota or DESCRIPCION[metrica].capitalize())
+        self.m_total.poner_serie(vals)
+        if vals:
+            k = (vals.index(min(vals)) if malo_si_sube else vals.index(max(vals)))
+            self.m_mejor.l_et.setText(f"{'Mejor' if not malo_si_sube else 'Menos vencidos'} {u}")
+            self.m_mejor.poner(str(vals[k]), f"{'Semana del' if u == 'semana' else 'El'} {et[k]}")
+            self.m_ultimo.l_et.setText("Hoy" if u == "día" else "Esta semana")
+            self.m_ultimo.poner(str(vals[-1]), f"{'Semana del' if u == 'semana' else 'El'} {et[-1]}")
+            prom = total / len(vals)
+            self.m_prom.l_et.setText(f"Promedio por {u}")
+            self.m_prom.poner(f"{prom:.1f}".replace(".0", "") if prom < 10 else f"{prom:.0f}",
+                              f"En {len(vals)} {u}{'s' if len(vals) != 1 else ''}")
+        per_txt = {"14d": "últimos 14 días", "8s": "últimas 8 semanas", "12s": "últimas 12 semanas"}[periodo]
+        self.l_graf.setText(f"<b style='font-size:15px'>{nombre}</b><br><span style='color:#4A7560'>"
+                            f"{DESCRIPCION[metrica].capitalize()} · {per_txt}"
+                            + (" · línea punteada: meta diaria" if d["meta"] else "") + "</span>")
+        self.l_barras.setText("<b style='font-size:15px'>Por semana</b><br><span style='color:#4A7560'>"
+                              "Pasa el mouse sobre una barra para leerla</span>")
+        self.grafico_linea.poner(vals, et, meta=d["meta"], nombre=nombre)
+        self.grafico_barras.poner(d["barras"], d["etiquetas_barras"])
 
     def _equipo(self):
         filas = []

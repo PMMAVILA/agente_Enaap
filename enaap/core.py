@@ -1393,6 +1393,20 @@ class Nucleo(QObject):
             self.agenda.eliminar_remoto(rec)))
         self._cambio()
 
+    def mover_minutos(self, rec: Recordatorio, minutos: int) -> None:
+        """«+15 min»: corre la reunion o tarea (aviso, inicio y fin) y lo publica en sus destinos."""
+        from .siguiente import mover
+        mover(rec, minutos)
+        rec.notificado = False
+        rec.pospuesto_hasta = None
+        rec.tocar(f"movida {minutos:+d} min", self.cfg.usuario)
+        self.guardar(rec)
+
+    def avisarme_en(self, titulo: str, minutos: int = 15) -> Recordatorio:
+        """Para citas externas: no se mueven (avisaria a los invitados); solo se recuerda mas tarde."""
+        cuando = (datetime.now() + timedelta(minutes=minutos)).replace(second=0, microsecond=0)
+        return self.crear(titulo, ["local"], prioridad="alta", fecha=cuando.isoformat())
+
     def posponer(self, rec: Recordatorio, minutos: int = 10) -> None:
         rec.pospuesto_hasta = (datetime.now() + timedelta(minutes=minutos)).replace(
             microsecond=0).isoformat()

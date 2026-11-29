@@ -391,7 +391,12 @@ class Panel(QWidget):
     # ------------------------------------------------------------------ hoy
     def _tab_hoy(self):
         w = QWidget()
-        v = QVBoxLayout(w)
+        exterior = QHBoxLayout(w)
+        exterior.setContentsMargins(0, 0, 0, 0)
+        exterior.setSpacing(16)
+        col_izq = QWidget()
+        exterior.addWidget(col_izq, 1)
+        v = QVBoxLayout(col_izq)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(14)
 
@@ -517,7 +522,61 @@ class Panel(QWidget):
         self.lista_hoy.abrir.connect(self._abrir_item_hoy)
         self.lista_hoy.menu.connect(self._menu_item_hoy)
         v.addWidget(self.lista_hoy, 1)
+        # a la derecha, a toda la altura: «Lo siguiente»
+        from .siguiente import PanelSiguiente
+        self.siguiente = PanelSiguiente((self.n.cfg.nombre_visible or "").split(" ")[0])
+        self.siguiente.accion.connect(self._accion_siguiente)
+        exterior.addWidget(self.siguiente)
         return w
+
+    # ------------------------------------------------------------------ «Lo siguiente»
+    def _refrescar_siguiente(self):
+        from .. import siguiente as S
+        try:
+            self.siguiente.poner(S.items(self.n.recordatorios(), self.n.eventos_externos()))
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("No pude armar «Lo siguiente»")
+
+    def _accion_siguiente(self, clave: str, it):
+        r, t = it.rec, it.titulo[:40]
+        if clave == "abrir":
+            from .detalle import DialogoDetalle
+            if r is not None:
+                DialogoDetalle(self.n, r, _fecha_txt(r), self).exec()
+            else:
+                self.ir_a("agenda")
+        elif clave == "preparar":
+            from .agenda import DialogoPreparar
+            uid = (it.evento or {}).get("uid", "") or (getattr(r, "ical_uid", "") if r else "")
+            cuando = f"{it.cuando:%d/%m %H:%M}" + (f" · {it.detalle}" if it.detalle else "")
+            d = DialogoPreparar(self.n, it.titulo, uid or "", cuando, self)
+            d.b_ver.clicked.connect(lambda: (d.accept(), self.ver_correos_filtrados(" ".join(d.claves[:2]))))
+            d.exec()
+        elif clave == "mas15" and r is not None:
+            self.n.mover_minutos(r, 15)
+            hora = r.inicio_dt or r.dt
+            self.aviso.mostrar(f"«{t}» pasó a las {hora:%H:%M}" if hora else f"«{t}» movida 15 min",
+                               lambda: self.n.mover_minutos(r, -15))
+        elif clave == "avisar15":
+            nuevo = self.n.avisarme_en(f"Reunión: {it.titulo}", 15)
+            self.aviso.mostrar("Te aviso en 15 min (la reunión no se movió para los invitados)",
+                               lambda: self.n.eliminar(nuevo))
+        elif clave == "tomar" and r is not None:
+            self.n.tomar_caso(r)
+            self.aviso.mostrar(f"Tomaste «{t}»: el agente ya lo ve")
+        elif clave == "cerrar" and r is not None:
+            self._cerrar_caso(r)
+        elif clave == "respondi" and r is not None:
+            self.n.cumplir_promesa(r)
+            self.aviso.mostrar("Promesa cumplida ✔")
+        elif clave == "hecho" and r is not None:
+            self.n.completar(r)
+            self.aviso.mostrar(f"«{t}» listo", lambda: self.n.completar(r, False))
+        elif clave == "acta":
+            from .avisos_acta import DialogoActa
+            DialogoActa(self.n, {"titulo": it.titulo, "inicio": it.cuando, "lugar": it.detalle}, self).exec()
+        self.refrescar_hoy()
 
     def _previsualizar_rapido(self, texto: str):
         from ..lenguaje import interpretar
@@ -776,6 +835,7 @@ class Panel(QWidget):
                                                         if self.n.cfg.ausencia_estado == "activa" else " (programada)")
         self.l_hero_msg.setText(msg)
         self.m_reunion.poner(self._proxima_reunion(), getattr(self, "_reunion_titulo", "")[:38])
+        self._refrescar_siguiente()
         self._poner_correos(correos)
 
         secciones = []

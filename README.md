@@ -24,6 +24,30 @@ píldora jade oscura y los de salida (Cancelar, Cerrar, No, Quitar) quedan blanc
 mensaje usan los iconos de Enaap y botones en castellano. Las alertas de casos y el copiloto entran
 deslizándose desde la derecha. Solo el selector de archivos de Windows mantiene su aspecto propio.
 
+## Lo siguiente (Hoy)
+
+A la derecha de Hoy, una tarjeta jade oscura muestra **lo que viene**: arriba lo más próximo con su
+cuenta regresiva («En 48 min», «Ahora · termina 16:00», «Vence en 25 min») y debajo **Después**, las
+siguientes 4 cosas del día. Lo urgente pasa delante: un caso por vencer o vencido que lideras, una
+promesa al cliente a punto de cumplirse o una tarea con hora atrasada; si no, una reunión en curso;
+si no, lo más próximo.
+
+| Lo siguiente es… | Botones |
+|---|---|
+| Reunión de Enaap | Abrir · Preparar (correos relacionados) · **+15 min** (la corre con Deshacer) · Acta si ya empezó |
+| Reunión de Outlook / Google / Thunderbird | Abrir · Preparar · **Avisarme en 15** (no se mueve para los invitados) |
+| Tarea con hora | ✔ Hecho · +15 min · Abrir |
+| Caso que lideras | ✋ Lo tomo · Cerrar caso · Ver |
+| Promesa al cliente | ✔ Ya le respondí · Ver |
+
+## Avance con gráficos animados
+
+Arriba eliges **Logros · Completadas · Correos · Vencidos** y **14 días · 8 semanas · 12 semanas**.
+Cuatro tarjetas resumen el periodo (total con la comparación contra el periodo anterior, mejor día o
+semana, el último y el promedio). La línea se dibuja de izquierda a derecha con su área y la meta diaria
+punteada; las barras por semana suben escalonadas y la semana actual va en jade oscuro. Al pasar el
+mouse, una etiqueta muestra el valor de ese punto o barra.
+
 ## Qué hace cada perfil
 
 | Función | Ejecutivo | Supervisor | Agente |
