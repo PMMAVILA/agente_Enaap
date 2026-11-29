@@ -66,6 +66,17 @@ estado (de turno, disponible, fuera de horario). Cada caso va de su registro a s
 regresiva; los sin tomar laten suave y las franjas sin ningún líder en horario se ven rosadas. Arrastrar un
 caso a otro líder lo reasigna (pide el motivo, queda en la bitácora y en el reporte; solo líderes autorizados).
 
+## Reportes del equipo (Avance → Equipo)
+
+Supervisor y ejecutivo ven arriba de Avance el selector **Mío · Equipo**. En **Equipo**: **Completadas ·
+Correos · Vencidos · Cumplimiento** de las últimas 8 semanas, para todo el equipo o una persona (selector
+**Ver**). Tarjetas con el total (y la comparación de esta semana con las anteriores), la mejor semana, esta
+semana y el promedio por persona; la línea animada por semana y las barras de esta semana por persona.
+Para los líderes autorizados, la tarjeta **Casos · últimas 8 semanas**: % dentro del plazo, retención de
+cancelaciones, tiempo hasta tomar (mediana) y abiertos, con barras por tipo en rojo si bajan del 80 %.
+Debajo, el avance de cada persona. **Exportar a Excel** baja una hoja por indicador (personas × semanas,
+con el total del equipo) y los casos por tipo.
+
 ## Qué hace cada perfil
 
 | Función | Ejecutivo | Supervisor | Agente |

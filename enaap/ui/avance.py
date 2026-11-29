@@ -256,12 +256,23 @@ class PanelAvance(QWidget):
         exterior = QVBoxLayout(self)
         exterior.setContentsMargins(0, 0, 0, 0)
         exterior.addWidget(sc)
-        v = QVBoxLayout(cuerpo)
+        v_ext = QVBoxLayout(cuerpo)
+        v_ext.setContentsMargins(0, 0, 6, 0)
+        v_ext.setSpacing(14)
+        from .modernos import Segmentos as _Seg
+        self.es_lider = bool(nucleo.cfg.permisos["ver_agenda_de"])
+        self.seg_vista = _Seg([("mio", "Mío", ""), ("equipo", "Equipo", "")])
+        self.seg_vista.setVisible(self.es_lider)
+        self.seg_vista.elegido.connect(self._cambiar_vista)
+        v_ext.addWidget(self.seg_vista, 0, Qt.AlignLeft)
+        self.w_mio = QWidget()
+        v_ext.addWidget(self.w_mio)
+        v = QVBoxLayout(self.w_mio)
 
         from .modernos import Mosaico, Segmentos
         from .graficos import GraficoBarras, GraficoLinea
         v.setSpacing(14)
-        v.setContentsMargins(0, 0, 6, 0)
+        v.setContentsMargins(0, 0, 0, 0)
         self.l_titulo = QLabel()                      # compatibilidad (el titulo grande lo pone el panel)
         self.l_titulo.hide()
         cab = QHBoxLayout()
@@ -338,13 +349,15 @@ class PanelAvance(QWidget):
         for titulo, lm in (("Pendientes por prioridad", self.lm_prio), ("Pendientes por origen", self.lm_origen)):
             c = _tarjeta()
             cv = QVBoxLayout(c)
-            cv.addWidget(QLabel(f"<b>{titulo}</b>"))
+            cv.setContentsMargins(20, 16, 20, 16)
+            cv.addWidget(QLabel(f"<b style='font-size:15px'>{titulo}</b>"))
             cv.addWidget(lm)
             cv.addStretch(1)
             fila2.addWidget(c)
         c = _tarjeta()
         cv = QVBoxLayout(c)
-        cv.addWidget(QLabel("<b>Medallas de racha</b>"))
+        cv.setContentsMargins(20, 16, 20, 16)
+        cv.addWidget(QLabel("<b style='font-size:15px'>Medallas de racha</b>"))
         self.l_medallas = QLabel(wordWrap=True)
         cv.addWidget(self.l_medallas)
         cv.addStretch(1)
@@ -353,8 +366,9 @@ class PanelAvance(QWidget):
 
         self.t_equipo_card = _tarjeta()
         ev = QVBoxLayout(self.t_equipo_card)
-        ev.addWidget(QLabel("<b>Avance del equipo</b> <span style='color:#5C8B71'>(datos de la carpeta "
-                            "compartida; cada persona publica su avance al sincronizar)</span>"))
+        ev.setContentsMargins(20, 16, 20, 16)
+        ev.addWidget(QLabel("<b style='font-size:15px'>Avance de cada persona</b><br><span style='color:#4A7560'>"
+                            "Datos de la carpeta compartida: cada persona publica su avance al sincronizar</span>"))
         self.t_equipo = QTableWidget(0, 8)
         self.t_equipo.setHorizontalHeaderLabels(["Nombre", "Perfil", "🔥 Racha", "Hoy", "Logros 7 días",
                                                  "Pendientes", "Vencidos", "Cumpl. 7 días"])
@@ -363,11 +377,16 @@ class PanelAvance(QWidget):
         self.t_equipo.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.t_equipo.setSortingEnabled(True)
         self.t_equipo.sortByColumn(2, Qt.DescendingOrder)
-        self.t_equipo.setMinimumHeight(180)
+        self.t_equipo.setMinimumHeight(220)
+        self.t_equipo.setShowGrid(False)
+        self.t_equipo.setStyleSheet("QTableWidget { border: none; }")
         ev.addWidget(self.t_equipo)
-        v.addWidget(self.t_equipo_card)
-        self.t_equipo_card.setVisible(bool(nucleo.cfg.permisos["ver_agenda_de"]))
-        v.addStretch(1)
+        self.t_equipo_card.setVisible(self.es_lider)
+        from .reportes import PanelReportesEquipo
+        self.w_equipo = PanelReportesEquipo(nucleo, self.t_equipo_card)
+        self.w_equipo.hide()
+        v_ext.addWidget(self.w_equipo)
+        v_ext.addStretch(1)
 
         self._sucio = True
         nucleo.datos_cambio.connect(self._pedir)
@@ -426,8 +445,19 @@ class PanelAvance(QWidget):
                           f"{icono if ganada else '🔒'}</span> <span style='{estilo}'>{texto}</span>")
         self.l_medallas.setText("<br>".join(partes))
 
-        if self.t_equipo_card.isVisible():
+        if self.es_lider:
             self._equipo()
+            if self.w_equipo.isVisible():
+                self.w_equipo.refrescar()
+
+    def _cambiar_vista(self, clave: str):
+        from .modernos import entrar
+        equipo = clave == "equipo"
+        self.w_mio.setVisible(not equipo)
+        self.w_equipo.setVisible(equipo)
+        if equipo:
+            self.w_equipo.refrescar()
+        entrar(self.w_equipo if equipo else self.w_mio, 8, 200)
 
     # ------------------------------------------------------------------ graficos del periodo
     def datos(self, metrica: str, periodo: str) -> dict:
