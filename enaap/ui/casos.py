@@ -558,6 +558,11 @@ class DialogoCasosEquipo(QDialog):
         abajo.addWidget(QLabel("El reporte respeta los filtros. El Excel trae además la bitácora completa "
                                "(comentarios, alertas y escalamientos).", objectName="sub"))
         abajo.addStretch(1)
+        self.b_linea = QPushButton("Línea de tiempo")
+        self.b_linea.setProperty("secundario", True)
+        self.b_linea.setToolTip("Los casos de hoy por líder, con su plazo; arrastra uno a otro líder para reasignarlo")
+        self.b_linea.clicked.connect(self._linea)
+        abajo.addWidget(self.b_linea)
         self.b_reasig = QPushButton("↪ Reasignar a otro líder…")
         self.b_reasig.setProperty("secundario", True)
         self.b_reasig.setVisible(nucleo.soy_lider())
@@ -574,6 +579,27 @@ class DialogoCasosEquipo(QDialog):
         b.clicked.connect(self.accept)
         abajo.addWidget(b)
         v.addLayout(abajo)
+        self.refrescar()
+
+    def _linea(self):
+        from .estilo import encabezado
+        from .linea_tiempo import VistaLinea
+        d = QDialog(self)
+        d.setWindowTitle("Casos por líder")
+        d.resize(1180, 640)
+        v = QVBoxLayout(d)
+        v.addWidget(QLabel(encabezado("Casos por líder", "Cada caso va de su registro a su vencimiento; "
+                                      "arrastra uno a otro líder para reasignarlo")))
+        vista = VistaLinea(self.n, None, "casos", d)
+        v.addWidget(vista, 1)
+        b = QPushButton("Cerrar")
+        b.setProperty("secundario", True)
+        b.clicked.connect(d.accept)
+        fila = QHBoxLayout()
+        fila.addStretch(1)
+        fila.addWidget(b)
+        v.addLayout(fila)
+        d.exec()
         self.refrescar()
 
     def todos(self) -> list:

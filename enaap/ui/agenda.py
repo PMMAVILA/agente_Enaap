@@ -189,6 +189,7 @@ class MiAgenda(QWidget):
         self.c_vista = QComboBox()
         self.c_vista.addItem("Vista: día", "dia")
         self.c_vista.addItem("Vista: semana", "semana")
+        self.c_vista.addItem("Vista: línea de tiempo", "linea")
         self.b_nueva = _boton_ic("Nueva reunión", "mas", False)
         self.b_nueva.setToolTip("Nueva reunión o sesión")
         self.b_google = _boton_ic("Actualizar", "refrescar")
@@ -264,7 +265,13 @@ class MiAgenda(QWidget):
         dv.addLayout(fila)
         sp.addWidget(der)
         sp.setSizes([340, 560])
-        v.addWidget(sp, 1)          # el calendario y la lista ocupan el alto disponible
+        from PySide6.QtWidgets import QStackedWidget
+        from .linea_tiempo import VistaLinea
+        self.pila_vistas = QStackedWidget()
+        self.pila_vistas.addWidget(sp)
+        self.vista_linea = VistaLinea(nucleo, None, "mio")
+        self.pila_vistas.addWidget(self.vista_linea)
+        v.addWidget(self.pila_vistas, 1)   # el calendario y la lista ocupan el alto disponible
         v.addWidget(QLabel("Las reuniones que llegan por correo (convocatorias) se agendan solas y te aviso antes "
                            "de que empiecen. Los días con actividad aparecen resaltados.", objectName="sub",
                            wordWrap=True))
@@ -272,7 +279,7 @@ class MiAgenda(QWidget):
         self.b_gcal.setVisible(nucleo.cfg.puede("google"))
 
         self.b_hoy.clicked.connect(lambda: self.cal.setSelectedDate(QDate.currentDate()))
-        self.c_vista.currentIndexChanged.connect(lambda _: self.refrescar())
+        self.c_vista.currentIndexChanged.connect(lambda _: self._cambiar_vista())
         self.cal.selectionChanged.connect(self.refrescar)
         self.cal.currentPageChanged.connect(lambda *_: self._marcar_dias())
         self.b_nueva.clicked.connect(self._nueva)
@@ -285,6 +292,16 @@ class MiAgenda(QWidget):
         self._sucio = False
         self._marcados: set[date] = set()
         self.refrescar()
+
+    def _cambiar_vista(self):
+        linea = self.c_vista.currentData() == "linea"
+        self.pila_vistas.setCurrentIndex(1 if linea else 0)
+        if linea:
+            from .modernos import entrar
+            self.vista_linea.refrescar()
+            entrar(self.vista_linea, 8, 200)
+        else:
+            self.refrescar()
 
     def _pedir(self):
         if self.isVisible():

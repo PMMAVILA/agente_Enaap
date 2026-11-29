@@ -48,6 +48,24 @@ semana, el último y el promedio). La línea se dibuja de izquierda a derecha co
 punteada; las barras por semana suben escalonadas y la semana actual va en jade oscuro. Al pasar el
 mouse, una etiqueta muestra el valor de ese punto o barra.
 
+## Línea de tiempo del día
+
+En **Agenda del equipo → Línea de tiempo** (supervisor y ejecutivo) y en **Mi agenda → Vista: línea de
+tiempo** (todos): una fila por persona con sus reuniones (jade oscuro), tareas con hora (blanco, 30 min),
+reuniones de Outlook/Google/Thunderbird (borde punteado) y casos (color del semáforo), más la línea de
+«ahora» que avanza sola. Filtros **Todos · Míos** y **Todo · Reuniones · Tareas · Casos**, y flechas para
+cambiar de día. Doble clic abre el detalle con su bitácora.
+
+- **Arrastrar de lado** cambia la hora en pasos de 15 min; aparece un aviso con **Deshacer** y el cambio
+  llega a los destinos. Si es de otra persona, se escribe en su agenda en la red y le llega un aviso.
+- **Arrastrar a otra fila** reasigna la tarea (pide confirmación).
+- El agente solo mueve lo suyo; supervisor y ejecutivo, lo de su equipo. Las reuniones externas no se mueven.
+
+**Casos por líder** (selector arriba, o Casos del equipo → **Línea de tiempo**): una fila por líder con su
+estado (de turno, disponible, fuera de horario). Cada caso va de su registro a su vencimiento con la cuenta
+regresiva; los sin tomar laten suave y las franjas sin ningún líder en horario se ven rosadas. Arrastrar un
+caso a otro líder lo reasigna (pide el motivo, queda en la bitácora y en el reporte; solo líderes autorizados).
+
 ## Qué hace cada perfil
 
 | Función | Ejecutivo | Supervisor | Agente |

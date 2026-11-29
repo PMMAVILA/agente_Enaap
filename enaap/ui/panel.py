@@ -1844,8 +1844,25 @@ class Panel(QWidget):
 
     # ------------------------------------------------------------------ equipo
     def _tab_equipo(self):
+        from PySide6.QtWidgets import QStackedWidget
+        from .linea_tiempo import VistaLinea
+        from .modernos import Segmentos, entrar
+        exterior = QWidget()
+        ev = QVBoxLayout(exterior)
+        ev.setContentsMargins(0, 0, 0, 0)
+        ev.setSpacing(12)
+        self.seg_equipo = Segmentos([("linea", "Línea de tiempo", ""), ("lista", "Lista por persona", "")])
+        ev.addWidget(self.seg_equipo, 0, Qt.AlignLeft)
+        self.pila_equipo = QStackedWidget()
+        ev.addWidget(self.pila_equipo, 1)
+        self.linea_equipo = VistaLinea(self.n, self.aviso, "personas")
+        self.pila_equipo.addWidget(self.linea_equipo)
+        self.seg_equipo.elegido.connect(lambda k: (self.pila_equipo.setCurrentIndex(0 if k == "linea" else 1),
+                                                   entrar(self.pila_equipo.currentWidget(), 8, 200)))
         w = QWidget()
+        self.pila_equipo.addWidget(w)
         v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
         sp = QSplitter()
         self.l_usuarios = QListWidget()
         self.l_usuarios.currentItemChanged.connect(lambda *_: self.refrescar_agenda_usuario())
@@ -1881,7 +1898,7 @@ class Panel(QWidget):
         v.addWidget(sp)
         self.l_equipo_est = QLabel(objectName="sub")
         v.addWidget(self.l_equipo_est)
-        return w
+        return exterior
 
     def refrescar_equipo(self):
         if hasattr(self, "tablero") and self.tabs.currentWidget() is self.tablero:

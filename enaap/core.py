@@ -1402,6 +1402,36 @@ class Nucleo(QObject):
         rec.tocar(f"movida {minutos:+d} min", self.cfg.usuario)
         self.guardar(rec)
 
+    def mover_ajeno(self, rec: Recordatorio, minutos: int) -> None:
+        """Supervisor o ejecutivo corre una tarea o reunion de otra persona (en su agenda en red).
+        A esa persona le llega un aviso con la nueva hora."""
+        if not self.cfg.puede("reasignar"):
+            raise PermissionError("Tu perfil no permite mover tareas de otras personas")
+        from .siguiente import mover
+        duenio, titulo = rec.asignado_a, rec.titulo
+        mover(rec, minutos)                                    # se ve al instante en la linea de tiempo
+
+        def tarea():
+            if not self.agenda.red.disponible:
+                raise OSError("Carpeta de red no disponible")
+            hecho = []
+
+            def cambiar(items):
+                for x in items:
+                    if x.id == rec.id and x.pendiente:
+                        mover(x, minutos)
+                        x.notificado = False
+                        x.tocar(f"movida {minutos:+d} min por {self.cfg.nombre_visible}", self.cfg.usuario)
+                        hecho.append(x)
+                return items
+            self.agenda.red.modificar_agenda(duenio, cambiar)
+            if hecho:
+                nueva = hecho[0].inicio_dt or hecho[0].dt
+                self.enviar_aviso(f"🕑 {self.cfg.nombre_visible} movió «{titulo[:60]}»"
+                                  + (f" a las {nueva:%H:%M}" if nueva else "") + ".", [duenio], dias=1)
+            self._refrescar_equipo()
+        self._en_fondo(tarea)
+
     def avisarme_en(self, titulo: str, minutos: int = 15) -> Recordatorio:
         """Para citas externas: no se mueven (avisaria a los invitados); solo se recuerda mas tarde."""
         cuando = (datetime.now() + timedelta(minutes=minutos)).replace(second=0, microsecond=0)
