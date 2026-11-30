@@ -790,6 +790,34 @@ class Panel(QWidget):
         self.c_proy.blockSignals(False)
         self.c_proy.setVisible(bool(proyectos))
 
+    def contar_insignias(self) -> tuple[int, int]:
+        """(pendientes de Hoy, conversaciones de correo por atender) para el menu. Se calcula siempre,
+        este en la pestaña que este (antes quedaba congelado si no estabas en Hoy)."""
+        hoy = date.today()
+        recs = self.n.recordatorios()
+        casos = sum(1 for r in recs if r.pendiente and r.caso)
+        resto = [r for r in recs if r.pendiente and not r.caso and not r.bloqueado_por]
+        curso = [r for r in resto if not r.es_reunion and (r.en_curso or r.cron_inicio)]
+        pend = [r for r in resto if r not in curso and (not r.dt or r.dt.date() <= hoy + timedelta(days=1))]
+        n_corr = 0
+        if self.n.cfg.puede("correo"):
+            correos = self.n.correos_pendientes()
+            if self.n.cfg.agrupar_hilos:
+                from ..hilos import agrupar
+                n_corr = len(agrupar(correos))
+            else:
+                n_corr = len(correos)
+        return len(pend) + len(curso) + casos + n_corr, n_corr
+
+    def _actualizar_insignias(self):
+        if not getattr(self, "_claves", None):
+            return
+        n_hoy, n_corr = self.contar_insignias()
+        if "hoy" in self._claves:
+            self.lateral.poner_insignia(self._claves.index("hoy"), str(n_hoy) if n_hoy else "")
+        if "correos" in self._claves:
+            self.lateral.poner_insignia(self._claves.index("correos"), str(n_corr) if n_corr else "")
+
     def refrescar_hoy(self):
         self._mostrar_racha()
         recs = self.n.recordatorios()
@@ -993,11 +1021,7 @@ class Panel(QWidget):
                                     "correos": n_corr,
                                     "opcionales": cuenta.get("opcionales", 0),
                                     "hecho": cuenta.get("hecho", 0)})
-        n_pend = len(pend) + len(curso) + len(casos_hoy) + n_corr
-        if self._claves and "hoy" in self._claves:
-            self.lateral.poner_insignia(self._claves.index("hoy"), str(n_pend) if n_pend else "")
-        if "correos" in self._claves:
-            self.lateral.poner_insignia(self._claves.index("correos"), str(n_corr) if n_corr else "")
+        self._actualizar_insignias()
 
     def _cambiar_vista_hoy(self, _clave: str):
         self.refrescar_hoy()
@@ -2139,6 +2163,7 @@ class Panel(QWidget):
         actual = self.tabs.currentWidget() if hasattr(self, "tabs") else None
         self._pestanas_sucias = {"hoy", "recs", "correos"}
         self._refrescar_pestana(actual)
+        self._actualizar_insignias()                 # los contadores del menu, en cualquier pestaña
 
     def _refrescar_pestana(self, w):
         sucias = getattr(self, "_pestanas_sucias", set())
