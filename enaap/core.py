@@ -282,6 +282,7 @@ class Nucleo(QObject):
         from .seguimiento import EstadoSeguimiento
         self.enviados: list[Correo] = []
         self.seguimientos: list = []
+        self.bandeja_enviados: list = []           # «Esperando respuesta» (Correos → Enviados)
         self.estado_seguimiento = EstadoSeguimiento(dir_datos() / "seguimiento.json")
         self.foco: Optional[dict] = None
         self.preparadas = _Persistente("reuniones_preparadas.json")
@@ -1758,11 +1759,12 @@ class Nucleo(QObject):
 
     # ------------------------------------------------------------------ seguimiento de enviados
     def recalcular_seguimientos(self, avisar: bool = False) -> None:
-        from .seguimiento import calcular
+        from .seguimiento import bandeja, calcular
         if not (self.cfg.seguimiento_activo and self.cfg.puede("correo")):
-            self.seguimientos = []
+            self.seguimientos, self.bandeja_enviados = [], []
         else:
             self.seguimientos = calcular(self.enviados, self.correos, self.cfg, self.estado_seguimiento)
+            self.bandeja_enviados = bandeja(self.enviados, self.correos, self.cfg, self.estado_seguimiento)
         if avisar:
             hoy = date.today().isoformat()
             nuevos = [x for x in self.seguimientos if self.estado_seguimiento.avisados.get(x.id) != hoy]
@@ -1794,7 +1796,7 @@ class Nucleo(QObject):
         """Abre un correo de seguimiento listo para enviar (responder a todos en Outlook,
         redactar en Thunderbird o el programa de correo predeterminado)."""
         from .seguimiento import texto_insistir
-        x = self.seguimiento(sid)
+        x = self.seguimiento(sid) or next((e for e in self.bandeja_enviados if e.id == sid), None)
         if x is None:
             return
         asunto, cuerpo = texto_insistir(x, self.cfg.nombre_visible)

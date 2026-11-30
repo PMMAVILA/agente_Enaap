@@ -72,20 +72,23 @@ class Seguimiento:
         return nombre_destino(self.para)
 
 
-def respondido(env: Correo, recibidos: list[Correo]) -> bool:
+def respuesta(env: Correo, recibidos: list[Correo]) -> Correo | None:
+    """La primera respuesta a un enviado (la que lo cita, de su conversacion o con su asunto)."""
     mid = env.id.split("#")[0].strip("<> ").lower()
     base = asunto_base(env.asunto)
     yo = _correo_de(env.remitente)
+    mejor = None
     for c in recibidos:
-        if c.recibido <= env.recibido:
+        if c.recibido <= env.recibido or (mejor is not None and c.recibido >= mejor.recibido):
             continue
-        if mid and mid in _ids(c.refs):
-            return True
-        if env.hilo and c.hilo and env.hilo == c.hilo:
-            return True
-        if base and asunto_base(c.asunto) == base and (not yo or _correo_de(c.remitente) != yo):
-            return True
-    return False
+        if (mid and mid in _ids(c.refs)) or (env.hilo and c.hilo and env.hilo == c.hilo) or \
+                (base and asunto_base(c.asunto) == base and (not yo or _correo_de(c.remitente) != yo)):
+            mejor = c
+    return mejor
+
+
+def respondido(env: Correo, recibidos: list[Correo]) -> bool:
+    return respuesta(env, recibidos) is not None
 
 
 def elegible(env: Correo, modo: str, asuntos: dict) -> bool:
@@ -167,3 +170,97 @@ def texto_insistir(s: Seguimiento, nombre: str) -> tuple[str, str]:
     cuerpo = (f"Hola,\n\nTe escribo para dar seguimiento a mi correo del {s.enviado:%d/%m} sobre "
               f"«{s.asunto}». ¿Me podrías confirmar cómo va?\n\nGracias,\n{nombre}")
     return asunto, cuerpo
+
+
+# --------------------------------------------------------------------------- bandeja de enviados
+@dataclass
+class Enviado:
+    """Un enviado en la bandeja «Esperando respuesta»."""
+    id: str
+    asunto: str
+    para: str
+    enviado: datetime
+    cuenta: str = ""
+    estado: str = "esperando"          # reciente | esperando | atrasado | respondido | descartado
+    espera: timedelta = timedelta(0)    # cuanto lleva esperando (o cuanto tardaron en responder)
+    dias: int = 0                       # dias habiles esperando
+    respondio: str = ""                 # quien respondio
+    respondido_en: datetime | None = None
+    habitual: timedelta | None = None   # lo que suele tardar ese destinatario
+    pospuesto: bool = False
+
+    @property
+    def destino(self) -> str:
+        return nombre_destino(self.para)
+
+    @property
+    def contacto(self) -> str:
+        return _correo_de(self.para.split(",")[0])
+
+    @property
+    def mas_de_lo_habitual(self) -> bool:
+        return self.estado in ("esperando", "atrasado") and self.habitual is not None and \
+            self.espera > max(self.habitual * 1.5, timedelta(hours=2))
+
+
+def texto_espera(t: timedelta) -> str:
+    """«45 min», «5 h», «2 d 4 h»."""
+    s = max(0, int(t.total_seconds()))
+    if s < 3600:
+        return f"{max(1, s // 60)} min"
+    if s < 86400:
+        h, m = divmod(s // 60, 60)
+        return f"{h} h" + (f" {m:02d}" if m and h < 6 else "")
+    d, h = divmod(s // 3600, 24)
+    return f"{d} d" + (f" {h} h" if h else "")
+
+
+def bandeja(enviados: list[Correo], recibidos: list[Correo], cfg, estado: EstadoSeguimiento,
+            ahora: datetime | None = None) -> list[Enviado]:
+    """Todos los enviados que esperan respuesta (no solo los atrasados) y los ya respondidos,
+    con su espera y lo que suele tardar cada destinatario."""
+    ahora = ahora or datetime.now()
+    umbral = max(1, int(getattr(cfg, "seguimiento_dias", 3)))
+    out, vistos = [], set()
+    for env in sorted(enviados, key=lambda c: c.recibido, reverse=True):
+        base = asunto_base(env.asunto)
+        if base in vistos:
+            continue
+        vistos.add(base)
+        if not elegible(env, "todos", cfg.asuntos):
+            continue
+        r = respuesta(env, recibidos)
+        x = Enviado(env.id, env.asunto, env.para, env.recibido, env.cuenta)
+        if r is not None:
+            x.estado, x.espera = "respondido", r.recibido - env.recibido
+            x.respondio, x.respondido_en = nombre_destino(r.remitente), r.recibido
+        else:
+            x.espera = ahora - env.recibido
+            x.dias = dias_habiles(env.recibido, ahora)
+            if env.id in estado.descartados:
+                x.estado = "descartado"
+            else:
+                x.pospuesto = estado.oculto(env.id, ahora)
+                x.estado = "atrasado" if x.dias >= umbral else ("reciente" if x.dias < 1 else "esperando")
+        out.append(x)
+    habitual = tiempos_por_contacto(out)
+    for x in out:
+        x.habitual = habitual.get(x.contacto, {}).get("mediana")
+    return out
+
+
+def tiempos_por_contacto(items: list[Enviado]) -> dict[str, dict]:
+    """{contacto: {"nombre", "mediana", "respondidos", "esperando"}}: cuanto tarda cada uno en responderte."""
+    por: dict[str, dict] = {}
+    for x in items:
+        d = por.setdefault(x.contacto, {"nombre": x.destino.split(" y ")[0], "tiempos": [], "esperando": 0})
+        if x.estado == "respondido":
+            d["tiempos"].append(x.espera)
+        elif x.estado in ("esperando", "atrasado", "reciente"):
+            d["esperando"] += 1
+    out = {}
+    for k, d in por.items():
+        ts = sorted(d["tiempos"])
+        out[k] = {"nombre": d["nombre"], "mediana": ts[len(ts) // 2] if ts else None,
+                  "respondidos": len(ts), "esperando": d["esperando"]}
+    return out

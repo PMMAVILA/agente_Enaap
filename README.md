@@ -185,6 +185,21 @@ llega un correo que lo cita, de la misma conversación de Outlook o con el mismo
 - Por defecto sigue solo los asuntos vigilados; en Configuración → Correo puedes seguir todos
   los que envías (sin contar tus respuestas «RE:»).
 
+### Esperando respuesta (Correos)
+
+**Correos → Esperando respuesta** reúne **todos tus enviados** de los últimos 14 días (no solo los atrasados
+ni solo los de asuntos vigilados), salvo tus respuestas «RE:»:
+
+- Tarjetas: cuántos esperan (y cuántos están atrasados, más de 3 días hábiles), la **espera más larga**,
+  cuánto **te responden en** (mediana) y cuántos esperan **más de lo habitual** para esa persona.
+- Filtros **Esperando · Atrasados · Respondidos · Todos** y búsqueda por asunto o destinatario.
+- Tabla con destinatario, asunto, cuándo lo enviaste, **la espera** (verde reciente, ámbar esperando, rojo
+  atrasado; ⚠ si ya pasa 1,5 veces lo que esa persona suele tardar), lo que **suele responder** y el estado.
+  En los respondidos, cuánto tardaron y quién respondió.
+- **Quién tarda en responderte**: la mediana de cada destinatario y cuántos le esperan ahora.
+- **Insistir** (correo de seguimiento ya redactado), **Ya respondieron**, **En 2 días**, **Abrir** y **Excel**
+  (hojas «Enviados» y «Por persona»).
+
 ## Preparar reunión
 
 15 minutos antes de cada reunión (propia, de Google, Outlook o Thunderbird) Enaap junta los

@@ -1184,9 +1184,10 @@ class Panel(QWidget):
     def _cambiar_ver(self, clave: str):
         self.n.cfg.ver_correos = clave
         self.n.cfg.guardar()
+        self._vista_correos(clave)
         self.refrescar_correos()
         from .modernos import entrar
-        entrar(self.t_correos, 6, 160)
+        entrar(self.panel_enviados if clave == "enviados" else self.t_correos, 6, 160)
 
     def _rec(self, rid) -> Recordatorio | None:
         return next((r for r in self.n.agenda.mis_recordatorios() if r.id == rid), None)
@@ -1427,7 +1428,9 @@ class Panel(QWidget):
         v = QVBoxLayout(w)
         from .modernos import Segmentos
         self.seg_ver = Segmentos([("pendientes", "Pendientes", "#188A5C"), ("copia", "Opcionales", "#3E7CB1"),
-                                  ("todos", "Todos", "#3D5F4C")])
+                                  ("todos", "Todos", "#3D5F4C"), ("enviados", "Esperando respuesta", "#C6821E")])
+        self.seg_ver.botones["enviados"].setToolTip("Tus enviados: cuánto llevan esperando respuesta y cuánto suele "
+                                                    "tardar cada persona en responderte")
         self.seg_ver.botones["pendientes"].setToolTip("Dirigidos a ti y por atender")
         self.seg_ver.botones["copia"].setToolTip("En copia, enviados a un grupo, comunicados, cumpleaños, noreply…: "
                                                  "secundarios")
@@ -1444,7 +1447,8 @@ class Panel(QWidget):
         self._t_filtro = QTimer(self, singleShot=True, interval=220, timeout=self.refrescar_correos)
         self.e_filtro.textChanged.connect(lambda _: self._t_filtro.start())   # espera a que termines de escribir
         v.addWidget(_fila(self.seg_ver, "stretch"))
-        v.addWidget(_fila(self.e_filtro, self.c_orden_correos))
+        self._fila_filtro_correos = _fila(self.e_filtro, self.c_orden_correos)
+        v.addWidget(self._fila_filtro_correos)
         from PySide6.QtWidgets import QTableView
         from .modelo_correos import ModeloCorreos
         self.m_correos = ModeloCorreos(self)
@@ -1523,9 +1527,23 @@ class Panel(QWidget):
         b_ok.setText(" Atendido")
         b_despues.setText(" Después")
         b_plant.setText(" Responder")
-        v.addWidget(_fila(b_act, b_ok, b_todos, b_abrir, b_despues, b_plant, "stretch", b_mas))
+        self._fila_botones_correos = _fila(b_act, b_ok, b_todos, b_abrir, b_despues, b_plant, "stretch", b_mas)
+        v.addWidget(self._fila_botones_correos)
         v.addWidget(self.l_correo_est)
+        from .enviados import PanelEnviados
+        self.panel_enviados = PanelEnviados(self.n, self.aviso)
+        v.addWidget(self.panel_enviados, 1)
+        self._vista_correos(ver)
         return w
+
+    def _vista_correos(self, clave: str):
+        """«Esperando respuesta» reemplaza la tabla de recibidos por la de enviados."""
+        enviados = clave == "enviados"
+        for w in (self._fila_filtro_correos, self.t_correos, self._fila_botones_correos, self.l_correo_est):
+            w.setVisible(not enviados)
+        self.panel_enviados.setVisible(enviados)
+        if enviados:
+            self.panel_enviados.refrescar()
 
     def _llenar_menu_comp(self):
         from ..compromiso import opciones
@@ -1654,8 +1672,13 @@ class Panel(QWidget):
         cs = self._correos_visibles()
         sel = self._correo_sel()
         self.m_correos.poner(cs, set(self.n.atendidos.datos), self.n.cfg.agrupar_hilos)   # tabla virtual: instantaneo
+        esperando = sum(1 for x in getattr(self.n, "bandeja_enviados", []) if x.estado in ("reciente", "esperando",
+                                                                                              "atrasado"))
         self.seg_ver.poner_cuentas({"pendientes": len(self.n.correos_pendientes()),
-                                    "copia": len(self.n.correos_opcionales()), "todos": len(self.n.correos)})
+                                    "copia": len(self.n.correos_opcionales()), "todos": len(self.n.correos),
+                                    "enviados": esperando})
+        if getattr(self, "panel_enviados", None) is not None and self.panel_enviados.isVisible():
+            self.panel_enviados.refrescar()
         if sel is not None:
             fila = self.m_correos.fila_de(sel.id)
             if fila >= 0:
