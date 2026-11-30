@@ -128,9 +128,6 @@ def responder_aviso(nucleo, aviso: dict, parent=None) -> None:
 
 
 # =============================================================================== acta
-PLAZOS = (("Sin fecha", None), ("Hoy 17:00", 0), ("Mañana 9:00", 1), ("En 3 días", 3), ("En 1 semana", 7))
-
-
 def _plazo(dias):
     if dias is None:
         return None
@@ -138,6 +135,19 @@ def _plazo(dias):
     if dias == 0:
         return base.replace(hour=17, minute=0) if base.hour < 17 else base + timedelta(hours=1)
     return (base + timedelta(days=dias)).replace(hour=9, minute=0)
+
+
+def _selector_plazo():
+    """Plazo con fecha y hora concretas (calendario al desplegar); propone mañana 9:00."""
+    from PySide6.QtCore import QDateTime, QLocale
+    from PySide6.QtWidgets import QDateTimeEdit
+    e = QDateTimeEdit(calendarPopup=True)
+    e.setLocale(QLocale(QLocale.Spanish, QLocale.Peru))
+    e.setDisplayFormat("ddd dd/MM/yyyy  HH:mm")
+    e.setMinimumDateTime(QDateTime.currentDateTime().addSecs(-60))
+    e.setDateTime(QDateTime(_plazo(1)))
+    e.setToolTip("Fecha y hora límite de la tarea (despliega el calendario para elegir el día)")
+    return e
 
 
 class DialogoActa(QDialog):
@@ -182,7 +192,7 @@ class DialogoActa(QDialog):
         self.t = QTableWidget(0, 4)
         self.t.setHorizontalHeaderLabels(["Tarea", "Responsable", "Plazo", "Prioridad"])
         self.t.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        for c, ancho in ((1, 170), (2, 140), (3, 110)):
+        for c, ancho in ((1, 180), (2, 220), (3, 120)):
             self.t.setColumnWidth(c, ancho)
         self.t.verticalHeader().hide()
         self.t.verticalHeader().setDefaultSectionSize(40)
@@ -219,11 +229,7 @@ class DialogoActa(QDialog):
         for u, nombre in self._responsables():
             c.addItem(nombre, u)
         self.t.setCellWidget(i, 1, c)
-        p = QComboBox()
-        for t, d in PLAZOS:
-            p.addItem(t, d)
-        p.setCurrentIndex(2)
-        self.t.setCellWidget(i, 2, p)
+        self.t.setCellWidget(i, 2, _selector_plazo())
         pr = QComboBox()
         for x in PRIORIDADES:
             pr.addItem(NOMBRE_PRIORIDAD[x], x)
@@ -241,7 +247,7 @@ class DialogoActa(QDialog):
             c = self.t.cellWidget(i, 1)
             tareas.append(TareaActa(it.text().strip(), c.currentData() or "",
                                     "" if not c.currentData() else c.currentText(),
-                                    _plazo(self.t.cellWidget(i, 2).currentData()),
+                                    self.t.cellWidget(i, 2).dateTime().toPython().replace(second=0, microsecond=0),
                                     self.t.cellWidget(i, 3).currentData()))
         return Acta(self.e_titulo.text().strip() or "Reunión", self.inicio, self.e_asist.text().strip(),
                     self.e_acuerdos.toPlainText(), tareas)
