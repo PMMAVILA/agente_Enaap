@@ -83,3 +83,45 @@ def test_renovacion_normal_sigue_funcionando(monkeypatch, tmp_path):
 def test_error_de_red_no_borra_el_permiso():
     assert not G._permiso_vencido(OSError("Connection reset"))
     assert G._permiso_vencido(_RefreshError("invalid_grant: Token has been expired or revoked."))
+
+
+def test_llamadas_en_paralelo_van_de_a_una_y_reintentan_ssl(monkeypatch, tmp_path):
+    """Varias copias a la vez compartiendo la conexión corrompían el SSL: ahora van de a una."""
+    import ssl
+    import threading
+    import time
+    monkeypatch.setattr(G, "dir_datos", lambda: tmp_path)
+    g = G.GoogleCalendar("cred.json")
+    estado = {"dentro": 0, "max": 0, "llamadas": 0, "fallo": True}
+    cand = threading.Lock()
+
+    class Req:
+        def execute(self):
+            with cand:
+                estado["dentro"] += 1
+                estado["max"] = max(estado["max"], estado["dentro"])
+                estado["llamadas"] += 1
+                fallar = estado["fallo"]
+                estado["fallo"] = False
+            time.sleep(0.01)
+            with cand:
+                estado["dentro"] -= 1
+            if fallar:
+                raise ssl.SSLError("DECRYPTION_FAILED_OR_BAD_RECORD_MAC")
+            return {"id": "e"}
+
+    class Srv:
+        def events(self):
+            return self
+
+        def insert(self, **kw):
+            return Req()
+
+    monkeypatch.setattr(g, "_servicio", lambda *a, **k: Srv())
+    hilos = [threading.Thread(target=lambda: g._llamar(lambda s: s.insert())) for _ in range(8)]
+    for h in hilos:
+        h.start()
+    for h in hilos:
+        h.join()
+    assert estado["max"] == 1                       # nunca dos a la vez
+    assert estado["llamadas"] == 9                  # 8 + 1 reintento por el SSL

@@ -106,9 +106,30 @@ class GoogleCalendar:
     modo = "api"
 
     def __init__(self, credenciales: str, calendario: str = "primary"):
+        import threading
         self.credenciales = credenciales
         self.calendario = calendario or "primary"
         self._srv = None
+        # La conexion de Google (httplib2) no admite varios hilos a la vez: compartida en paralelo se
+        # corrompe el SSL («decryption failed or bad record mac»). Todas las llamadas pasan de a una.
+        self._lock = threading.RLock()
+
+    def _llamar(self, fn, intentos: int = 3):
+        """fn(servicio) -> request. Ejecuta de a una; ante un corte de red o SSL pasajero, rehace la
+        conexion y reintenta."""
+        import socket
+        import ssl
+        import time
+        with self._lock:
+            for k in range(intentos):
+                try:
+                    return fn(self.servicio()).execute()
+                except (ssl.SSLError, ConnectionError, socket.timeout, TimeoutError, OSError) as e:
+                    if isinstance(e, PermissionError) or k == intentos - 1:
+                        raise
+                    log.info("Google: reintento tras %s", e)
+                    self._srv = None                       # conexion nueva
+                    time.sleep(0.6 * (k + 1))
 
     @property
     def token_path(self):
@@ -118,6 +139,10 @@ class GoogleCalendar:
         return self.token_path.exists()
 
     def servicio(self, interactivo: bool = False, al_url=None):
+        with self._lock:
+            return self._servicio(interactivo, al_url)
+
+    def _servicio(self, interactivo: bool = False, al_url=None):
         if self._srv is not None:
             return self._srv
         from google.auth.transport.requests import Request
@@ -181,7 +206,7 @@ class GoogleCalendar:
         revocado nunca bloquea la reconexión."""
         self._srv = None
         self.token_path.unlink(missing_ok=True)
-        self.servicio(interactivo=True, al_url=al_url)
+        self._servicio(interactivo=True, al_url=al_url)     # sin el candado: el navegador puede tardar
 
     def desconectar(self) -> None:
         self._srv = None
@@ -205,8 +230,7 @@ class GoogleCalendar:
         }
 
     def crear_evento(self, rec: Recordatorio) -> str:
-        ev = self.servicio().events().insert(calendarId=self.calendario,
-                                             body=self._cuerpo(rec)).execute()
+        ev = self._llamar(lambda srv: srv.events().insert(calendarId=self.calendario, body=self._cuerpo(rec)))
         return ev["id"]
 
     def actualizar_evento(self, rec: Recordatorio) -> None:
@@ -215,13 +239,13 @@ class GoogleCalendar:
         cuerpo = self._cuerpo(rec)
         if not rec.pendiente:
             cuerpo["summary"] = "✔ " + rec.titulo
-        self.servicio().events().patch(calendarId=self.calendario,
-                                       eventId=rec.enlaces["google"], body=cuerpo).execute()
+        self._llamar(lambda srv: srv.events().patch(calendarId=self.calendario,
+                                                    eventId=rec.enlaces["google"], body=cuerpo))
 
     def eliminar_evento(self, event_id: str) -> None:
         if event_id == MARCA_NAVEGADOR:
             return
-        self.servicio().events().delete(calendarId=self.calendario, eventId=event_id).execute()
+        self._llamar(lambda srv: srv.events().delete(calendarId=self.calendario, eventId=event_id))
 
     def importar_convocatoria(self, conv: dict, rec_id: str) -> str:
         """Importa una convocatoria del correo. Usa el iCalUID original, de modo que
@@ -236,7 +260,7 @@ class GoogleCalendar:
             "end": {"dateTime": conv["fin"].replace(tzinfo=tz).isoformat()},
             "extendedProperties": {"private": {"enaap_id": rec_id}},
         }
-        ev = self.servicio().events().import_(calendarId=self.calendario, body=cuerpo).execute()
+        ev = self._llamar(lambda srv: srv.events().import_(calendarId=self.calendario, body=cuerpo))
         return ev["id"]
 
     def eventos(self, desde: datetime, hasta: datetime) -> list[dict]:
@@ -244,10 +268,10 @@ class GoogleCalendar:
         tz = datetime.now().astimezone().tzinfo
         items, token = [], None
         while True:
-            res = self.servicio().events().list(
+            res = self._llamar(lambda srv, t=token: srv.events().list(
                 calendarId=self.calendario, timeMin=desde.replace(tzinfo=tz).isoformat(),
                 timeMax=hasta.replace(tzinfo=tz).isoformat(), singleEvents=True,
-                orderBy="startTime", maxResults=250, pageToken=token).execute()
+                orderBy="startTime", maxResults=250, pageToken=t))
             items += res.get("items", [])
             token = res.get("nextPageToken")
             if not token or len(items) > 1000:
@@ -275,8 +299,8 @@ class GoogleCalendar:
 
     def proximos(self, dias: int = 7) -> list[dict]:
         ahora = datetime.now().astimezone()
-        res = self.servicio().events().list(
+        res = self._llamar(lambda srv: srv.events().list(
             calendarId=self.calendario, timeMin=ahora.isoformat(),
             timeMax=(ahora + timedelta(days=dias)).isoformat(),
-            singleEvents=True, orderBy="startTime", maxResults=50).execute()
+            singleEvents=True, orderBy="startTime", maxResults=50))
         return res.get("items", [])

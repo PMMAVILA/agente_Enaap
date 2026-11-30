@@ -384,8 +384,23 @@ class Nucleo(QObject):
     def _publicar_ya(self, rec: Recordatorio) -> None:
         errores = self.agenda.publicar(rec)
         if errores:
-            self.error.emit("; ".join(errores))
+            self._avisar_error_publicar(errores)
         self.datos_cambio.emit()
+
+    def _avisar_error_publicar(self, errores: list[str]) -> None:
+        """El mismo problema (p. ej. «Google: sin red») se avisa como mucho una vez cada 10 minutos:
+        al sincronizar muchas copias no debe llenarse la pantalla de notificaciones. Se reintenta solo."""
+        ahora = datetime.now()
+        vistos = getattr(self, "_errores_avisados", {})
+        self._errores_avisados = vistos
+        nuevos = []
+        for e in errores:
+            clave = e.split(":")[0] + ":" + re.sub(r"[\d\W]+", " ", e)[:60]
+            if ahora - vistos.get(clave, datetime.min) > timedelta(minutes=10):
+                vistos[clave] = ahora
+                nuevos.append(e)
+        if nuevos:
+            self.error.emit("; ".join(nuevos) + " · lo reintento solo")
 
     # ------------------------------------------------------------------ recordatorios
     # Todo lo de esta seccion corre en el hilo de la interfaz y SOLO toca el archivo
