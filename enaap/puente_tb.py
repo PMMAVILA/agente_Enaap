@@ -29,8 +29,9 @@ log = logging.getLogger(__name__)
 
 ID_COMPLEMENTO = "enaap@agente-enaap"
 PUERTOS = range(47615, 47630)
-VERSION = "1.0"
-MAX_INTENTOS = 60                    # ~5 min con Thunderbird abierto: si no aparece el mensaje, se deja
+VERSION = "1.1"
+MAX_INTENTOS = 8                     # si no aparece en su carpeta tras unas vueltas, se deja
+POR_VUELTA = 5                       # pocos por vez: Thunderbird nunca se queda pensando
 
 
 class _Servidor(ThreadingHTTPServer):
@@ -57,6 +58,7 @@ class Puente:
         self.puerto = int(cfg.get("puerto") or 0)
         cola = self._leer("tb_por_leer.json", {})
         self.leer: dict[str, int] = dict(cola.get("leer", {}))          # Message-ID -> intentos
+        self.carpetas: dict[str, str] = dict(cola.get("carpetas", {}))  # Message-ID -> carpeta donde esta
         self.abrir: list[str] = list(cola.get("abrir", []))
         self.ultimo_contacto = 0.0
         self.version_complemento = ""
@@ -71,25 +73,31 @@ class Puente:
 
     def _guardar_cola(self):
         try:
-            (self.carpeta / "tb_por_leer.json").write_text(json.dumps({"leer": self.leer, "abrir": self.abrir[-20:]}),
+            (self.carpeta / "tb_por_leer.json").write_text(json.dumps({"leer": self.leer, "abrir": self.abrir[-20:],
+                                                                       "carpetas": {k: v for k, v in self.carpetas.items()
+                                                                                    if k in self.leer or k in self.abrir}}),
                                                            encoding="utf-8")
         except OSError:
             pass
 
-    def marcar_leido(self, message_id: str) -> None:
+    def marcar_leido(self, message_id: str, carpeta: str = "") -> None:
         mid = (message_id or "").strip()
         if not mid:
             return
         with self._lock:
             self.leer.setdefault(mid, 0)
+            if carpeta:
+                self.carpetas[mid] = carpeta
             if len(self.leer) > 2000:                     # nunca crece sin limite
                 for k in list(self.leer)[:len(self.leer) - 2000]:
                     self.leer.pop(k, None)
             self._guardar_cola()
 
-    def pedir_abrir(self, message_id: str) -> None:
+    def pedir_abrir(self, message_id: str, carpeta: str = "") -> None:
         with self._lock:
             self.abrir.append(message_id)
+            if carpeta:
+                self.carpetas[message_id] = carpeta
             self._guardar_cola()
 
     @property
@@ -126,7 +134,10 @@ class Puente:
                 puente.ultimo_contacto = time.time()
                 puente.version_complemento = (q.get("v") or [""])[0]
                 with puente._lock:
-                    datos = {"leer": list(puente.leer)[:200], "abrir": list(puente.abrir)}
+                    leer = list(puente.leer)[:POR_VUELTA]
+                    abrir = list(puente.abrir)[:2]
+                    datos = {"leer": leer, "abrir": abrir,
+                             "carpetas": {m: puente.carpetas[m] for m in leer + abrir if m in puente.carpetas}}
                 self._ok(datos)
 
             def do_POST(self):
@@ -141,11 +152,14 @@ class Puente:
                 with puente._lock:
                     for mid in d.get("leer") or []:
                         puente.leer.pop(mid, None)
+                        puente.carpetas.pop(mid, None)
                     for mid in d.get("no_encontrados") or []:   # aun no descargado: se reintenta unas veces
                         if mid in puente.leer:
                             puente.leer[mid] += 1
                             if puente.leer[mid] >= MAX_INTENTOS:
                                 puente.leer.pop(mid, None)
+                            elif mid in puente.leer:            # al final de la cola: no tapa a los demas
+                                puente.leer[mid] = puente.leer.pop(mid)
                     abiertos = set(d.get("abrir") or [])
                     puente.abrir = [m for m in puente.abrir if m not in abiertos]
                     puente._guardar_cola()
@@ -196,6 +210,26 @@ class Puente:
             z.writestr("background.js", _script(self.puerto, self.token))
         return ruta
 
+    def actualizar_instalados(self, perfiles: list[Path]) -> list[Path]:
+        """Si el complemento ya esta en un perfil y es de otra version, lo reemplaza (Thunderbird toma
+        el nuevo al abrirse). No lo instala donde no estaba."""
+        hechos = []
+        nuevo = None
+        for p in perfiles:
+            dest = Path(p) / "extensions" / f"{ID_COMPLEMENTO}.xpi"
+            try:
+                if not dest.exists():
+                    continue
+                with zipfile.ZipFile(dest) as z:
+                    if json.loads(z.read("manifest.json")).get("version") == VERSION:
+                        continue
+                nuevo = nuevo or self.armar_complemento().read_bytes()
+                dest.write_bytes(nuevo)
+                hechos.append(Path(p))
+            except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+                continue
+        return hechos
+
     def instalar_en_perfiles(self, perfiles: list[Path]) -> list[Path]:
         """Deja el complemento en la carpeta extensions de cada perfil: Thunderbird pregunta si
         activarlo la proxima vez que se abre. Devuelve los perfiles donde se dejo."""
@@ -214,19 +248,57 @@ class Puente:
 
 def _script(puerto: int, token: str) -> str:
     return """// Agente Enaap: marca como leidos los correos que atiendes en Enaap.
+// Busca SOLO en la carpeta del correo (o en las bandejas de entrada), pocos por vuelta, y una vuelta
+// no empieza hasta que termina la anterior: Thunderbird nunca se queda congelado.
 const PUERTOS = [%PUERTO%, %OTROS%];
 const TOKEN = "%TOKEN%";
 const VERSION = "%VERSION%";
+const PAUSA = 5000;
 let BASE = `http://127.0.0.1:${PUERTOS[0]}`;
+let CARPETAS = null, CARPETAS_EN = 0;
+
+const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function pedir(base) {
   const r = await fetch(`${base}/pendientes?token=${encodeURIComponent(TOKEN)}&v=${VERSION}`);
   return r.ok ? await r.json() : null;
 }
 
-async function buscar(mid) {
-  const limpio = mid.replace(/^<|>$/g, "");
-  let pagina = await messenger.messages.query({ headerMessageId: limpio });
+function aplanar(lista, out) {
+  for (const f of lista || []) {
+    out.push(f);
+    aplanar(f.subFolders, out);
+  }
+  return out;
+}
+
+async function carpetas() {
+  if (CARPETAS && Date.now() - CARPETAS_EN < 600000) return CARPETAS;
+  const out = [];
+  for (const a of await messenger.accounts.list()) {
+    let fs = a.folders;
+    if (!fs && a.rootFolder) fs = a.rootFolder.subFolders || [];
+    aplanar(fs, out);
+  }
+  CARPETAS = out; CARPETAS_EN = Date.now();
+  return out;
+}
+
+function normal(t) { return String(t || "").toLowerCase().replace(/\\.sbd$/, ""); }
+
+async function dondeBuscar(pista) {
+  const todas = await carpetas();
+  const p = normal(pista);
+  let elegidas = p ? todas.filter((f) => normal(f.name) === p || normal((f.path || "").split("/").pop()) === p) : [];
+  if (!elegidas.length) elegidas = todas.filter((f) => f.type === "inbox" || (f.specialUse || []).includes("inbox"));
+  return elegidas.slice(0, 12);
+}
+
+async function enCarpeta(limpio, f) {
+  let consulta = f.id !== undefined ? { headerMessageId: limpio, folderId: f.id } : { headerMessageId: limpio, folder: f };
+  let pagina;
+  try { pagina = await messenger.messages.query(consulta); }
+  catch (e) { pagina = await messenger.messages.query({ headerMessageId: limpio, folder: f }); }
   const todos = [];
   while (true) {
     todos.push(...pagina.messages);
@@ -234,6 +306,16 @@ async function buscar(mid) {
     pagina = await messenger.messages.continueList(pagina.id);
   }
   return todos;
+}
+
+async function buscar(mid, pista) {
+  const limpio = mid.replace(/^<|>$/g, "");
+  for (const f of await dondeBuscar(pista)) {
+    const msgs = await enCarpeta(limpio, f);
+    if (msgs.length) return msgs;
+    await dormir(20);                       // deja respirar a la ventana de Thunderbird
+  }
+  return [];
 }
 
 async function ciclo() {
@@ -246,12 +328,13 @@ async function ciclo() {
         if (d) { BASE = `http://127.0.0.1:${p}`; datos = d; break; }
       } catch (e) { /* siguiente */ }
     }
-    if (!datos) return;           // se reintenta en el siguiente ciclo
+    if (!datos) return;
   }
+  const pistas = datos.carpetas || {};
   const leidos = [], noEncontrados = [], abiertos = [];
-  for (const mid of datos.leer || []) {
+  for (const mid of (datos.leer || []).slice(0, 5)) {
     try {
-      const msgs = await buscar(mid);
+      const msgs = await buscar(mid, pistas[mid]);
       if (!msgs.length) { noEncontrados.push(mid); continue; }
       for (const m of msgs) {
         if (!m.read) await messenger.messages.update(m.id, { read: true });
@@ -260,10 +343,11 @@ async function ciclo() {
     } catch (e) {
       noEncontrados.push(mid);
     }
+    await dormir(50);
   }
-  for (const mid of datos.abrir || []) {
+  for (const mid of (datos.abrir || []).slice(0, 2)) {
     try {
-      const msgs = await buscar(mid);
+      const msgs = await buscar(mid, pistas[mid]);
       if (msgs.length) await messenger.messageDisplay.open({ messageId: msgs[0].id, location: "tab" });
     } catch (e) { /* sin pestaña: se ignora */ }
     abiertos.push(mid);
@@ -279,8 +363,14 @@ async function ciclo() {
   }
 }
 
-ciclo();
-setInterval(ciclo, 5000);
+async function vueltas() {
+  while (true) {                  // nunca dos vueltas a la vez
+    try { await ciclo(); } catch (e) { /* la siguiente vuelta lo reintenta */ }
+    await dormir(PAUSA);
+  }
+}
+
+vueltas();
 """.replace("%PUERTO%", str(puerto)).replace("%OTROS%", ", ".join(str(p) for p in PUERTOS if p != puerto)) \
         .replace("%TOKEN%", token).replace("%VERSION%", VERSION)
 

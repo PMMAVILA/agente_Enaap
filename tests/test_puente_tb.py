@@ -67,15 +67,24 @@ def test_el_complemento_marca_leidos_con_un_thunderbird_simulado(tmp_path):
     p = Puente(tmp_path)
     assert p.iniciar()
     try:
-        p.marcar_leido("<uno@gmail.com>")
+        p.marcar_leido("<uno@gmail.com>", "Proyectos")
         p.marcar_leido("<falta@x>")
         js = zipfile.ZipFile(p.armar_complemento()).read("background.js").decode()
-        js = js.replace("setInterval(ciclo, 5000);", "")
+        assert "vueltas();" in js and "setInterval" not in js       # nunca dos vueltas encimadas
+        js = js.replace("\nvueltas();", "\nciclo();")
         simulado = """
 const actualizados = [];
 globalThis.messenger = {
+  accounts: { list: async () => [{ id: "a1", folders: [
+    { id: "f1", name: "Inbox", path: "/INBOX", type: "inbox", subFolders: [
+      { id: "f2", name: "Proyectos", path: "/INBOX/Proyectos", subFolders: [] }] },
+    { id: "f3", name: "Sent", path: "/Sent", type: "sent", subFolders: [] }] }] },
   messages: {
-    query: async (q) => ({ messages: q.headerMessageId === "uno@gmail.com" ? [{ id: 7, read: false }] : [] }),
+    query: async (q) => {
+      if (q.folderId === undefined) throw new Error("busqueda en todo Thunderbird: se congela");
+      if (q.folderId === "f3") throw new Error("no debia buscar en Enviados");
+      return { messages: q.headerMessageId === "uno@gmail.com" && q.folderId === "f2" ? [{ id: 7, read: false }] : [] };
+    },
     continueList: async () => ({ messages: [] }),
     update: async (id, props) => { actualizados.push([id, props.read]); },
   },
@@ -98,7 +107,7 @@ def test_dos_puentes_no_comparten_puerto(tmp_path):
     assert a.iniciar() and b.iniciar()
     try:
         assert a.puerto != b.puerto                     # cada uno responde con su propia clave
-        assert _get(b, b.token) == {"leer": [], "abrir": []}
+        assert _get(b, b.token) == {"leer": [], "abrir": [], "carpetas": {}}
     finally:
         a.detener()
         b.detener()
@@ -158,3 +167,34 @@ def test_escritura_segura_reintenta_y_no_choca_entre_hilos(tmp_path, monkeypatch
     for h in hilos:
         h.join()
     assert len(al.todos()) == 20                       # ninguna escritura se pierde ni falla
+
+
+def test_pocos_por_vuelta_y_actualiza_el_instalado(tmp_path):
+    import json as _json
+    import urllib.request
+    p = Puente(tmp_path)
+    assert p.iniciar()
+    try:
+        for i in range(30):
+            p.marcar_leido(f"<m{i}@x>", "INBOX")
+        d = _get(p, p.token)
+        assert len(d["leer"]) == 5 and d["carpetas"]["<m0@x>"] == "INBOX"
+        # no encontrados: pasan al final de la cola y no tapan a los demas
+        req = urllib.request.Request(f"http://127.0.0.1:{p.puerto}/hecho", method="POST",
+                                     data=_json.dumps({"token": p.token, "no_encontrados": d["leer"]}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=5).read()
+        assert _get(p, p.token)["leer"][0] == "<m5@x>"
+    finally:
+        p.detener()
+    perfil = tmp_path / "perfil"
+    viejo = perfil / "extensions" / "enaap@agente-enaap.xpi"
+    viejo.parent.mkdir(parents=True)
+    with zipfile.ZipFile(viejo, "w") as z:
+        z.writestr("manifest.json", _json.dumps({"version": "1.0"}))
+    otro = tmp_path / "otro"
+    otro.mkdir()
+    assert p.actualizar_instalados([perfil, otro]) == [perfil]
+    assert _json.loads(zipfile.ZipFile(viejo).read("manifest.json"))["version"] == "1.1"
+    assert not (otro / "extensions").exists()                  # donde no estaba, no se instala
+    assert p.actualizar_instalados([perfil]) == []

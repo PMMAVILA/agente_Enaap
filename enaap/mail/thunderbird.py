@@ -693,6 +693,15 @@ class LectorThunderbird:
         u = self._ubic.get(correo_id)
         return (u[1] if u and len(u) > 1 else "") or ""
 
+    def _carpeta(self, correo_id: str) -> str:
+        """Nombre de la carpeta de Thunderbird donde esta el correo (el archivo mbox): el complemento
+        busca solo ahi."""
+        u = self._ubic.get(correo_id)
+        try:
+            return Path(u[0]).name if u and u[0] else ""
+        except TypeError:
+            return ""
+
     def marcar_leido(self, correo_id: str) -> None:
         """Thunderbird no deja tocar sus buzones desde afuera: lo marca el complemento de Enaap
         (ver puente_tb). Si el complemento no esta instalado, queda en la cola sin efecto."""
@@ -700,7 +709,8 @@ class LectorThunderbird:
         mid = self._message_id(correo_id)
         p = puente_tb.puente()
         if p is not None and mid:
-            p.marcar_leido(mid.decode("utf-8", "ignore") if isinstance(mid, bytes) else str(mid))
+            p.marcar_leido(mid.decode("utf-8", "ignore") if isinstance(mid, bytes) else str(mid),
+                           self._carpeta(correo_id))
 
     def abrir(self, correo_id: str) -> None:
         """Abre el mensaje en Thunderbird: con el complemento de Enaap, en su pestaña de verdad;
@@ -709,7 +719,8 @@ class LectorThunderbird:
         p = puente_tb.puente()
         mid = self._message_id(correo_id)
         if p is not None and p.conectado and mid:
-            p.pedir_abrir(mid.decode("utf-8", "ignore") if isinstance(mid, bytes) else str(mid))
+            p.pedir_abrir(mid.decode("utf-8", "ignore") if isinstance(mid, bytes) else str(mid),
+                          self._carpeta(correo_id))
             return
         self._abrir_eml(correo_id)
 

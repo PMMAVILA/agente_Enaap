@@ -2486,7 +2486,12 @@ class Nucleo(QObject):
             return None
         try:
             from . import puente_tb
-            return puente_tb.iniciar(dir_datos())
+            p = puente_tb.iniciar(dir_datos())
+            try:                                   # complemento viejo ya instalado: se reemplaza solo
+                p.actualizar_instalados([Path(x) for x in self.perfiles_thunderbird()])
+            except Exception:
+                traceback.print_exc()
+            return p
         except Exception:
             traceback.print_exc()
             return None
