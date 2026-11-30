@@ -102,3 +102,30 @@ def test_dos_puentes_no_comparten_puerto(tmp_path):
     finally:
         a.detener()
         b.detener()
+
+
+def test_instalar_complemento_desde_el_nucleo(tmp_path, monkeypatch):
+    """El botón «Instalar en Thunderbird» de Configuración (antes fallaba: «name 'Path' is not defined»)."""
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QCoreApplication
+    _app = QCoreApplication.instance() or QCoreApplication([])  # noqa: F841
+    import enaap.config as cfgmod
+    import enaap.puente_tb as PT
+    from enaap.config import Config
+    from enaap.core import Nucleo
+    monkeypatch.setattr(cfgmod, "dir_datos", lambda: tmp_path)
+    import enaap.core as core
+    monkeypatch.setattr(core, "dir_datos", lambda: tmp_path)
+    monkeypatch.setattr(PT, "_PUENTE", None)
+    n = Nucleo(Config(usuario="sup", nombre="Paola", perfil="supervisor", carpeta_red=""))
+    perfil = tmp_path / "perfil_tb"
+    perfil.mkdir()
+    monkeypatch.setattr(n, "perfiles_thunderbird", lambda: [perfil])
+    try:
+        xpi, perfiles = n.instalar_complemento_tb()
+        assert xpi.exists() and perfiles == [perfil]
+        assert (perfil / "extensions" / "enaap@agente-enaap.xpi").exists()
+    finally:
+        if PT._PUENTE is not None:
+            PT._PUENTE.detener()
