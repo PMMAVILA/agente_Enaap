@@ -46,8 +46,21 @@ class _Delegado(QStyledItemDelegate):
             p.setFont(f)
             p.setPen(QColor("#16301F"))
             fm = QFontMetrics(f)
-            p.drawText(r.adjusted(10, 8, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, d["titulo"])
-            w = fm.horizontalAdvance(d["titulo"])
+            # flecha: abierta (v) o plegada (>)
+            cx, cy = r.left() + 16, r.center().y() + 4
+            pen = QPen(QColor("#4A7560"), 2)
+            pen.setCapStyle(Qt.RoundCap)
+            pen.setJoinStyle(Qt.RoundJoin)
+            p.setPen(pen)
+            fl = QPainterPath()
+            if d.get("plegada"):
+                fl.moveTo(cx - 2, cy - 5); fl.lineTo(cx + 3, cy); fl.lineTo(cx - 2, cy + 5)
+            else:
+                fl.moveTo(cx - 5, cy - 2); fl.lineTo(cx, cy + 3); fl.lineTo(cx + 5, cy - 2)
+            p.drawPath(fl)
+            p.setPen(QColor("#16301F"))
+            p.drawText(r.adjusted(30, 8, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, d["titulo"])
+            w = fm.horizontalAdvance(d["titulo"]) + 20
             chip = QRectF(r.left() + 18 + w, r.center().y() - 6, max(24, 12 + 7 * len(str(d.get("cuenta", "")))), 20)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor("#EDF3EE"))
@@ -57,11 +70,12 @@ class _Delegado(QStyledItemDelegate):
             p.setFont(f)
             p.setPen(QColor("#3D5F4C"))
             p.drawText(chip, Qt.AlignCenter, str(d.get("cuenta", "")))
-            if d.get("extra"):
+            extra = "toca para mostrar" if d.get("plegada") else d.get("extra")
+            if extra:
                 f.setWeight(QFont.Normal)
                 p.setFont(f)
                 p.setPen(QColor("#4A7560"))
-                p.drawText(r.adjusted(0, 8, -10, 0), Qt.AlignRight | Qt.AlignVCenter, d["extra"])
+                p.drawText(r.adjusted(0, 8, -10, 0), Qt.AlignRight | Qt.AlignVCenter, extra)
             p.restore()
             return
         if d.get("tipo") == "nota":
@@ -167,6 +181,7 @@ class ListaHoy(QListWidget):
     marcado = Signal(dict, bool, object)        # datos, hecho, punto (para el "+1")
     abrir = Signal(dict)
     menu = Signal(dict, object)                 # clic derecho: datos, posicion global
+    plegado = Signal(str, bool)                 # titulo de la seccion, plegada
 
     def __init__(self):
         super().__init__()
@@ -174,11 +189,13 @@ class ListaHoy(QListWidget):
         self.setMouseTracking(True)
         self.setSelectionMode(QAbstractItemView.NoSelection)
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setSpacing(1)
         self.setStyleSheet("QListWidget { border: 1px solid #E3ECE6; border-radius: 18px; padding: 8px; "
                            "background: #FFFFFF; } QListWidget::item { border: none; padding: 0; }"
                            "QListWidget::item:hover, QListWidget::item:selected { background: transparent; }")
         self._anim: dict[str, float] = {}
+        self.plegadas: set[str] = set()         # secciones contraidas (se recuerdan)
         self.itemDoubleClicked.connect(lambda it: self.abrir.emit(it.data(ROL) or {}))
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._menu)
@@ -194,11 +211,43 @@ class ListaHoy(QListWidget):
         self.setUpdatesEnabled(False)
         self.clear()
         for titulo, filas, extra in secciones:
+            plegada = titulo in self.plegadas
             self._agregar({"tipo": "seccion", "titulo": titulo, "cuenta": sum(1 for f in filas if f.get("tipo") != "nota"),
-                           "extra": extra})
+                           "extra": extra, "plegada": plegada})
             for f in filas:
-                self._agregar(f)
+                self._agregar(f).setHidden(plegada)
         self.setUpdatesEnabled(True)
+
+    def plegar(self, titulo: str, plegada: bool | None = None) -> None:
+        """Contrae o expande una seccion (sin plegada: la alterna)."""
+        plegada = (titulo not in self.plegadas) if plegada is None else plegada
+        (self.plegadas.add if plegada else self.plegadas.discard)(titulo)
+        dentro = False
+        for i in range(self.count()):
+            it = self.item(i)
+            d = it.data(ROL) or {}
+            if d.get("tipo") == "seccion":
+                dentro = d.get("titulo") == titulo
+                if dentro:
+                    d["plegada"] = plegada
+                    it.setData(ROL, d)
+            elif dentro:
+                it.setHidden(plegada)
+        self.plegado.emit(titulo, plegada)
+
+    def mouseReleaseEvent(self, e):
+        it = self.itemAt(e.position().toPoint())
+        d = it.data(ROL) if it else None
+        if e.button() == Qt.LeftButton and d and d.get("tipo") == "seccion":
+            self.plegar(d["titulo"])
+            return
+        super().mouseReleaseEvent(e)
+
+    def mouseMoveEvent(self, e):
+        it = self.itemAt(e.position().toPoint())
+        d = it.data(ROL) if it else None
+        self.viewport().setCursor(Qt.PointingHandCursor if d and d.get("tipo") == "seccion" else Qt.ArrowCursor)
+        super().mouseMoveEvent(e)
 
     def _agregar(self, d):
         it = QListWidgetItem()
@@ -206,6 +255,7 @@ class ListaHoy(QListWidget):
         if d.get("tipo") == "seccion":
             it.setFlags(Qt.NoItemFlags)
         self.addItem(it)
+        return it
 
     def progreso(self, d) -> float:
         clave = f"{d.get('tipo')}:{d.get('id')}"

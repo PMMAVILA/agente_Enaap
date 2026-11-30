@@ -548,6 +548,8 @@ class Panel(QWidget):
         self.lista_hoy.marcado.connect(self._marcado_hoy)
         self.lista_hoy.abrir.connect(self._abrir_item_hoy)
         self.lista_hoy.menu.connect(self._menu_item_hoy)
+        self.lista_hoy.plegadas = set(getattr(self.n.cfg, "hoy_secciones_plegadas", []) or [])
+        self.lista_hoy.plegado.connect(self._seccion_plegada)
         v.addWidget(self.lista_hoy, 1)
         # a la derecha, a toda la altura: «Lo siguiente»
         from .siguiente import PanelSiguiente
@@ -827,6 +829,10 @@ class Panel(QWidget):
         if guardar:
             self.n.cfg.hoy_resumen_oculto = ocultar
             self.n.cfg.guardar()
+
+    def _seccion_plegada(self, _titulo: str, _plegada: bool):
+        self.n.cfg.hoy_secciones_plegadas = sorted(self.lista_hoy.plegadas)
+        self.n.cfg.guardar()
 
     def contar_insignias(self) -> tuple[int, int]:
         """(pendientes de Hoy, conversaciones de correo por atender) para el menu. Se calcula siempre,
