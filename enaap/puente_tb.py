@@ -33,6 +33,20 @@ VERSION = "1.0"
 MAX_INTENTOS = 60                    # ~5 min con Thunderbird abierto: si no aparece el mensaje, se deja
 
 
+class _Servidor(ThreadingHTTPServer):
+    """Puerto en uso exclusivo: en Windows, SO_REUSEADDR deja «compartir» un puerto ocupado y las
+    consultas llegarian a otro programa (u otra copia del puente)."""
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def server_bind(self):
+        import socket
+        import sys
+        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 class Puente:
     def __init__(self, carpeta: Path):
         self.carpeta = Path(carpeta)
@@ -140,8 +154,7 @@ class Puente:
         orden = ([self.puerto] if self.puerto else []) + [p for p in PUERTOS if p != self.puerto]
         for p in orden:
             try:
-                self._srv = ThreadingHTTPServer(("127.0.0.1", p), _H)
-                self._srv.daemon_threads = True
+                self._srv = _Servidor(("127.0.0.1", p), _H)
             except OSError:
                 continue
             self.puerto = p

@@ -91,3 +91,14 @@ setTimeout(() => { console.log(JSON.stringify(actualizados)); }, 1500);
         assert "<uno@gmail.com>" not in p.leer and p.leer.get("<falta@x>") == 1
     finally:
         p.detener()
+
+
+def test_dos_puentes_no_comparten_puerto(tmp_path):
+    a, b = Puente(tmp_path / "a"), Puente(tmp_path / "b")
+    assert a.iniciar() and b.iniciar()
+    try:
+        assert a.puerto != b.puerto                     # cada uno responde con su propia clave
+        assert _get(b, b.token) == {"leer": [], "abrir": []}
+    finally:
+        a.detener()
+        b.detener()
