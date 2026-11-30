@@ -2798,13 +2798,14 @@ class Nucleo(QObject):
 
     def eventos_externos(self) -> list[dict]:
         """Eventos externos que NO estan ya en Enaap (ni como copia ni como espejo sincronizado)."""
-        from .espejo import clave, clave_tiempo, es_copia_atendida
+        from .espejo import clave, clave_tiempo, es_copia_atendida, uid_dia
         mios = self.agenda.mis_recordatorios()
         espejos = {r.externo.get("clave") for r in mios if r.externo}
+        uids = {u for u in (uid_dia(r) for r in mios if r.externo) if u}
         en_enaap = {clave_tiempo(r.titulo, r.inicio_dt) for r in mios if r.inicio_dt and r.estado != "reasignado"}
         out, vistos = [], set()
         for ev in self._externos_crudos():
-            if clave(ev) in espejos or es_copia_atendida(ev.get("titulo", "")):
+            if clave(ev) in espejos or es_copia_atendida(ev.get("titulo", "")) or uid_dia(ev) in uids:
                 continue
             ct = clave_tiempo(ev["titulo"], ev["inicio"])
             if ct in en_enaap or ct in vistos:      # copia de algo de Enaap, o el mismo evento en dos calendarios
@@ -2823,6 +2824,12 @@ class Nucleo(QObject):
             from . import espejo as E
             ahora = datetime.now()
             mios = self.agenda.mis_recordatorios()
+            sobran = E.duplicados(mios)              # espejos repetidos (versiones anteriores o dos calendarios)
+            for rec in sobran:
+                self.eliminar(rec)
+            if sobran:
+                ids = {r.id for r in sobran}
+                mios = [r for r in mios if r.id not in ids]
             espejos = [r for r in mios if r.externo]
             propios = {E.clave_tiempo(r.titulo, r.inicio_dt) for r in mios
                        if r.inicio_dt and r.estado != "reasignado"}
@@ -2832,7 +2839,7 @@ class Nucleo(QObject):
                                               ("thunderbird", self.eventos_thunderbird)) if lista}
             p = E.plan(self._externos_crudos(), espejos, propios, ahora, self.cfg.dias_sincronizar,
                        set(self._fuentes_ok) & con_eventos)
-            cambios = 0
+            cambios = len(sobran)
             for ev in p["crear"]:
                 self.espejar(ev)
                 cambios += 1

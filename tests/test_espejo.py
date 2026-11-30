@@ -117,3 +117,36 @@ def test_persistente_conserva_los_recientes(tmp_path, monkeypatch):
         p.add(f"{'z' if i < 3 else 'a'}{i:05d}")
     p2 = core._Persistente("x.json")
     assert "a05002" in p2 and "z00000" not in p2 and len(p2.datos) == 5000
+
+
+def test_mismo_evento_en_dos_calendarios_con_titulo_distinto(tmp_path, monkeypatch):
+    """Thunderbird suscrito a Google: mismo identificador iCal, aunque el titulo venga distinto."""
+    n = _nucleo(tmp_path, monkeypatch)
+    g = dict(_ev("Comité de seguimiento", 2, "google", "abc@google.com"), id="g1")
+    n.eventos_google = [g]
+    n._fuentes_ok = {"google"}
+    n._espejar_externos()
+    n.eventos_thunderbird = [dict(_ev("Comité de seguimiento (Sala 2)", 2, "thunderbird", "abc@google.com"))]
+    n._fuentes_ok = {"google", "thunderbird"}
+    for _ in range(3):
+        n._espejar_externos()
+    assert len([r for r in n.agenda.mis_recordatorios() if r.externo]) == 1
+    assert n.eventos_externos() == []
+
+
+def test_limpia_espejos_repetidos_de_versiones_anteriores(tmp_path, monkeypatch):
+    n = _nucleo(tmp_path, monkeypatch)
+    ev = _ev("Comité de seguimiento", 2)
+    n.eventos_thunderbird = [ev]
+    n._fuentes_ok = {"thunderbird"}
+    a = n.espejar(ev, publicar=False)
+    b = n.espejar(dict(ev, fuente="google", id="g1"), publicar=False)       # duplicado viejo
+    b.externo["clave"] = "google:otro:" + f"{ev['inicio']:%Y%m%d}"
+    n.agenda.guardar_local(b)
+    hecho = n.espejar(dict(_ev("Otra", 3, uid="u2")), publicar=False)
+    n.agenda.completar(hecho, True, publicar=False)
+    n._espejar_externos()
+    quedan = [r for r in n.agenda.mis_recordatorios() if r.externo]
+    assert len([r for r in quedan if r.titulo == "Comité de seguimiento"]) == 1
+    assert {a.id, b.id} & {r.id for r in quedan}
+    assert any(r.id == hecho.id for r in quedan)                              # el historial no se toca

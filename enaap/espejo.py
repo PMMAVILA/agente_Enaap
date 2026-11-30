@@ -45,6 +45,58 @@ def clave(ev: dict) -> str:
     return f"{fuente}:{base}:{ev['inicio']:%Y%m%d}"
 
 
+def uid_dia(ev_o_rec) -> tuple[str, str] | None:
+    """El mismo evento leido de dos calendarios (Thunderbird suscrito a Google, por ejemplo) trae el
+    mismo identificador iCal: identificador + dia lo reconoce aunque el titulo difiera."""
+    if isinstance(ev_o_rec, dict):
+        uid, ini = ev_o_rec.get("uid") or "", ev_o_rec.get("inicio")
+    else:
+        uid, ini = (ev_o_rec.externo or {}).get("uid") or "", ev_o_rec.inicio_dt
+    uid = uid.strip().lower()
+    if not uid or ini is None or uid.endswith("@agente-enaap"):
+        return None
+    return uid, f"{ini:%Y%m%d}"
+
+
+def duplicados(mios: list) -> list:
+    """Espejos sobrantes: el mismo evento espejado mas de una vez (por versiones anteriores, o leido de
+    dos calendarios). Se queda uno: lo ya atendido o creado a mano en Enaap gana; si no, el mas antiguo.
+    Solo se devuelven espejos pendientes: nunca se borra historial."""
+    def orden(r):
+        return (0 if not r.externo else 1, 0 if not r.pendiente else 1, r.creado or "", r.id)
+    grupos: dict = {}
+    padre: dict = {}
+
+    def raiz(x):
+        while padre.get(x, x) != x:
+            x = padre[x]
+        return x
+    for r in mios:
+        if not r.inicio_dt or r.estado == "reasignado":
+            continue
+        padre.setdefault(r.id, r.id)
+        for k in (("t",) + clave_tiempo(r.titulo, r.inicio_dt), ("u",) + (uid_dia(r) or ())):
+            if len(k) < 3:
+                continue
+            if k in grupos:
+                a, b = raiz(grupos[k]), raiz(r.id)
+                if a != b:
+                    padre[b] = a
+            else:
+                grupos[k] = r.id
+    por_raiz: dict = {}
+    for r in mios:
+        if r.id in padre:
+            por_raiz.setdefault(raiz(r.id), []).append(r)
+    sobran = []
+    for lista in por_raiz.values():
+        if len(lista) < 2:
+            continue
+        lista.sort(key=orden)
+        sobran += [r for r in lista[1:] if r.externo and r.pendiente]
+    return sobran
+
+
 def destinos_para(fuente: str, disponibles: list[str], copiar: bool) -> list[str]:
     """Adonde va el espejo: siempre este equipo (y la red); a los demas calendarios si se pide.
     Nunca de vuelta al calendario de origen."""
@@ -64,6 +116,7 @@ def plan(eventos: list[dict], espejos: list, propios_claves: set, ahora: datetim
     (para no espejar copias). fuentes_ok: fuentes que se leyeron bien en esta vuelta (solo se descarta
     lo que falta en una fuente leida)."""
     por_clave = {r.externo.get("clave"): r for r in espejos if r.externo.get("clave")}
+    uids = {u for u in (uid_dia(r) for r in espejos) if u}
     limite = ahora + timedelta(days=max(1, dias))
     crear, actualizar, vistos = [], [], set()
     ya_en_esta_vuelta = set()
@@ -75,6 +128,7 @@ def plan(eventos: list[dict], espejos: list, propios_claves: set, ahora: datetim
         vistos.add(k)
         rec = por_clave.get(k)
         if rec is not None:
+            ya_en_esta_vuelta.add(clave_tiempo(ev.get("titulo", ""), ev["inicio"]))
             if (rec.titulo != ev.get("titulo") or rec.inicio_dt != ev["inicio"] or rec.fin_dt != fin
                     or (rec.lugar or "") != (ev.get("lugar") or "")):
                 actualizar.append((rec, ev))
@@ -82,9 +136,12 @@ def plan(eventos: list[dict], espejos: list, propios_claves: set, ahora: datetim
         if fin < ahora - timedelta(minutes=30) or ev["inicio"] > limite or es_copia_atendida(ev.get("titulo", "")):
             continue
         ct = clave_tiempo(ev.get("titulo", ""), ev["inicio"])
-        if ct in propios_claves or ct in ya_en_esta_vuelta:       # es copia de algo de Enaap
+        ud = uid_dia(ev)
+        if ct in propios_claves or ct in ya_en_esta_vuelta or (ud and ud in uids):   # ya esta en Enaap
             continue
         ya_en_esta_vuelta.add(ct)
+        if ud:
+            uids.add(ud)
         crear.append(ev)
     desde, hasta = ventana_lectura or (ahora - timedelta(days=7), ahora + timedelta(days=60))
     descartar = []
