@@ -828,6 +828,26 @@ Recordármelo y Delegar sobre la fila aplican a **toda la conversación**; sobre
 solo a ese. *Más* tiene «Agrupar por conversación» (activar/desactivar), «Desplegar / Plegar todas»,
 y la exportación a Excel deja cada conversación junta con la columna «Conversación».
 
+## Marcar como leído en Thunderbird, Outlook y Gmail
+
+Al marcar un correo como **atendido** en Enaap (uno, varios o toda una conversación), también queda
+**leído** en su programa de correo:
+
+- **Outlook de escritorio:** directo. Como Outlook sincroniza con su servidor, se ve leído también en
+  Outlook web, Microsoft 365 y el celular.
+- **Thunderbird:** con el **complemento de Enaap** (Configuración → Correo → **Thunderbird: marcar como
+  leído → Instalar en Thunderbird**). Enaap lo deja en tu perfil y, la próxima vez que abras Thunderbird,
+  te pregunta si lo activas. También se instala a mano: Herramientas → Complementos y temas → ⚙ →
+  Instalar complemento desde archivo… (botón **Abrir carpeta del complemento**). Thunderbird 115 o posterior.
+- **Gmail (y cualquier cuenta IMAP):** si la lees en Thunderbird u Outlook, el leído llega al servidor y
+  se ve en Gmail web y en el celular.
+
+Cómo funciona: Thunderbird no deja que otro programa toque sus buzones, así que lo hace el complemento
+desde dentro, con su API oficial. Enaap guarda en una cola los correos a marcar (si Thunderbird está
+cerrado, se marcan al abrirlo) y el complemento los pide cada 5 s a Enaap por `127.0.0.1`, solo dentro
+de tu PC y con una clave propia de tu instalación. Con el complemento, **Abrir** muestra el correo en
+Thunderbird mismo (sin él, como archivo .eml). El estado («✔ Conectado») se ve en Configuración.
+
 ## Google Calendar (perfil Ejecutivo)
 
 Hay dos modos, y el usuario final no tiene que configurar nada en ninguno de ellos:

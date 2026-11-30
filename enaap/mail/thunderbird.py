@@ -689,12 +689,31 @@ class LectorThunderbird:
                     out.append(c)
         return sorted(out, key=lambda c: c.recibido, reverse=True)
 
+    def _message_id(self, correo_id: str) -> str:
+        u = self._ubic.get(correo_id)
+        return (u[1] if u and len(u) > 1 else "") or ""
+
     def marcar_leido(self, correo_id: str) -> None:
-        pass        # Thunderbird bloquea sus mbox; el estado se gestiona en la app
+        """Thunderbird no deja tocar sus buzones desde afuera: lo marca el complemento de Enaap
+        (ver puente_tb). Si el complemento no esta instalado, queda en la cola sin efecto."""
+        from .. import puente_tb
+        mid = self._message_id(correo_id)
+        p = puente_tb.puente()
+        if p is not None and mid:
+            p.marcar_leido(mid.decode("utf-8", "ignore") if isinstance(mid, bytes) else str(mid))
 
     def abrir(self, correo_id: str) -> None:
-        """Abre el mensaje en Thunderbird (como .eml); si no se encuentra Thunderbird,
-        con el programa predeterminado para archivos .eml."""
+        """Abre el mensaje en Thunderbird: con el complemento de Enaap, en su pestaña de verdad;
+        sin el, como .eml (o con el programa predeterminado para .eml)."""
+        from .. import puente_tb
+        p = puente_tb.puente()
+        mid = self._message_id(correo_id)
+        if p is not None and p.conectado and mid:
+            p.pedir_abrir(mid.decode("utf-8", "ignore") if isinstance(mid, bytes) else str(mid))
+            return
+        self._abrir_eml(correo_id)
+
+    def _abrir_eml(self, correo_id: str) -> None:
         ubic = self._ubic.get(correo_id)
         if not ubic or ubic[0] is None:
             raise FileNotFoundError("No encuentro ese correo; pulsa «Revisar ahora» e inténtalo de nuevo")

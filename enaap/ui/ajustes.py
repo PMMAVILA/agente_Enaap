@@ -189,6 +189,8 @@ class FormAjustes(QWidget):
         self.k_subcarpetas.setChecked(cfg.todas_carpetas_correo)
         f.addRow("", self.k_subcarpetas)
         poner("correo", self.g_correo)
+        if not asistente:
+            self._grupo_puente_tb(poner)
         # para mi / en copia / exonerados
         g_clas = QGroupBox("Qué es pendiente y qué es opcional")
         f = QFormLayout(g_clas)
@@ -1034,6 +1036,79 @@ class FormAjustes(QWidget):
         if f:
             self.e_cred.setText(f)
             self.b_google.setVisible(not self.asistente)
+
+    # ------------------------------------------------------------------ Thunderbird: marcar como leido
+    def _grupo_puente_tb(self, poner):
+        from PySide6.QtCore import QTimer
+        g = QGroupBox("Thunderbird: marcar como leído")
+        f = QFormLayout(g)
+        f.addRow(QLabel("Con el complemento de Enaap, lo que marcas como atendido queda leído en Thunderbird "
+                        "(en Gmail, Outlook.com u otra cuenta IMAP, también en el servidor: se ve leído en el "
+                        "webmail y en el celular). Además, «Abrir» muestra el correo en Thunderbird mismo. "
+                        "Outlook de escritorio no lo necesita: ya se marca leído solo.",
+                        wordWrap=True, objectName="sub"))
+        self.l_puente = QLabel()
+        self.l_puente.setWordWrap(True)
+        f.addRow("Estado:", self.l_puente)
+        b_inst = _boton("Instalar en Thunderbird")
+        b_inst.setProperty("secundario", False)
+        b_inst.clicked.connect(self._instalar_puente_tb)
+        b_carp = _boton("Abrir carpeta del complemento")
+        b_carp.clicked.connect(self._carpeta_puente_tb)
+        f.addRow("", _fila(b_inst, b_carp, "stretch"))
+        poner("correo", g)
+        self._t_puente = QTimer(self, interval=3000, timeout=self._estado_puente_tb)
+        self._t_puente.start()
+        self._estado_puente_tb()
+
+    def _estado_puente_tb(self):
+        from .. import puente_tb
+        p = puente_tb.puente()
+        if p is None:
+            self.l_puente.setText("Inactivo: se activa al usar una cuenta de Thunderbird en «Trabajar con».")
+        elif p.conectado:
+            self.l_puente.setText(f"<span style='color:#188A5C'><b>✔ Conectado</b></span> · Thunderbird está "
+                                  f"marcando como leído lo que atiendes ({len(p.leer)} en cola).")
+        else:
+            self.l_puente.setText("<span style='color:#C6821E'><b>Sin conectar</b></span> · instala el complemento "
+                                  "y abre Thunderbird" + (f" ({len(p.leer)} correo(s) esperando)" if p.leer else "") + ".")
+
+    def _instalar_puente_tb(self):
+        n = getattr(self, "nucleo", None)
+        if n is None:
+            return
+        try:
+            xpi, perfiles = n.instalar_complemento_tb()
+        except Exception as e:
+            QMessageBox.warning(self, "Complemento de Thunderbird", f"No pude armar el complemento: {e}")
+            return
+        if perfiles:
+            QMessageBox.information(
+                self, "Complemento de Thunderbird",
+                "Listo. La próxima vez que abras Thunderbird te preguntará si activas «Agente Enaap»: "
+                "pulsa <b>Activar</b>.<br><br>Si no aparece la pregunta, instálalo a mano: en Thunderbird, "
+                "<b>Herramientas → Complementos y temas → ⚙ → Instalar complemento desde archivo…</b> y elige:<br>"
+                f"<code>{xpi}</code>")
+        else:
+            QMessageBox.information(
+                self, "Complemento de Thunderbird",
+                "No encontré el perfil de Thunderbird para dejarlo listo. Instálalo a mano: en Thunderbird, "
+                "<b>Herramientas → Complementos y temas → ⚙ → Instalar complemento desde archivo…</b> y elige:<br>"
+                f"<code>{xpi}</code>")
+        self._estado_puente_tb()
+
+    def _carpeta_puente_tb(self):
+        n = getattr(self, "nucleo", None)
+        if n is None:
+            return
+        try:
+            xpi, _ = n.instalar_complemento_tb()
+        except Exception as e:
+            QMessageBox.warning(self, "Complemento de Thunderbird", str(e))
+            return
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(xpi.parent)))
 
     def _probar_sonido(self):
         from types import SimpleNamespace

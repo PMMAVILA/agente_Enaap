@@ -251,6 +251,7 @@ class Nucleo(QObject):
         self._aviso_racha = ""
         self.externos_avisados = _Persistente("eventos_externos_avisados.json")
         self._fuentes_ok: set = set()             # calendarios externos leidos bien (para sincronizar)
+        self.iniciar_puente_tb()
         self.agenda_google_cambio.connect(self._espejar_externos)
         self.eventos_thunderbird: list[dict] = []
         self.eventos_outlook: list[dict] = []
@@ -2435,7 +2436,7 @@ class Nucleo(QObject):
         self.atendidos.varios([c.id for c in cambian], atendido)
         self.registro.anotar(cambian, atendido)
         self._logro(len(cambian) if atendido else -len(cambian), "correos")
-        if atendido and self.lector is not None and len(cambian) <= 50:
+        if atendido and self.lector is not None and len(cambian) <= 500:
             for c in cambian:
                 self._en_fondo(self.lector.marcar_leido, c.id, pool=self.pool_correo)
         self._pendientes_cache = None
@@ -2451,6 +2452,36 @@ class Nucleo(QObject):
         if atendido and self.lector is not None:
             self._en_fondo(self.lector.marcar_leido, c.id, pool=self.pool_correo)
         self._cambio()
+
+    # ------------------------------------------------------------------ puente con Thunderbird
+    def usa_thunderbird(self) -> bool:
+        try:
+            from .mail import cuentas_elegidas
+            return self.cfg.puede("correo") and any(c.get("cliente") == "thunderbird"
+                                                    for c in cuentas_elegidas(self.cfg))
+        except Exception:
+            return False
+
+    def iniciar_puente_tb(self):
+        """Servidor local para el complemento de Thunderbird (marca como leido lo que atiendes)."""
+        if not self.usa_thunderbird():
+            return None
+        try:
+            from . import puente_tb
+            return puente_tb.iniciar(dir_datos())
+        except Exception:
+            traceback.print_exc()
+            return None
+
+    def instalar_complemento_tb(self) -> tuple[Path | None, list]:
+        """Arma el complemento y lo deja en los perfiles de Thunderbird. (xpi, perfiles)."""
+        p = self.iniciar_puente_tb()
+        if p is None:
+            from . import puente_tb
+            p = puente_tb.iniciar(dir_datos())
+        perfiles = [Path(x) for x in self.perfiles_thunderbird()]
+        hechos = p.instalar_en_perfiles(perfiles)
+        return p.armar_complemento(), hechos
 
     def abrir_correo(self, c: Correo) -> None:
         if self.lector is not None:

@@ -2046,6 +2046,7 @@ class Panel(QWidget):
     # ------------------------------------------------------------------ ajustes
     def _tab_ajustes(self):
         self.form = FormAjustes(self.n.cfg)          # trae su propia navegacion y desplazamiento
+        self.form.nucleo = self.n
         self.form.guardado.connect(self._ajustes_guardados)
         self.form.conectar_google.connect(self._conectar_google)
         return self.form
