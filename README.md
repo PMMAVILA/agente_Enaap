@@ -56,6 +56,10 @@ reuniones de Outlook/Google/Thunderbird (borde punteado) y casos (color del sem�
 «ahora» que avanza sola. Filtros **Todos · Míos** y **Todo · Reuniones · Tareas · Casos**, y flechas para
 cambiar de día. Doble clic abre el detalle con su bitácora.
 
+- Cada sesión mide su **duración real**. Para leer los títulos se usa el **zoom**: **−** / **+**
+  (o Ctrl + rueda del mouse, que acerca donde está el puntero), **Ajustar a los títulos** (acerca lo justo
+  para que se lean dentro de su sesión) y **Día completo** (todo el día en la ventana). Si no cabe, la línea
+  se desplaza de lado con los nombres fijos; Enaap recuerda tu zoom.
 - **Arrastrar de lado** cambia la hora en pasos de 15 min; aparece un aviso con **Deshacer** y el cambio
   llega a los destinos. Si es de otra persona, se escribe en su agenda en la red y le llega un aviso.
 - **Arrastrar a otra fila** reasigna la tarea (pide confirmación).

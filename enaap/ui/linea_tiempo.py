@@ -23,8 +23,8 @@ from .iconos import icono as icono_svg
 JADE, JADE_OSC = COLORS["accent"], COLORS["jade_dark"]
 TINTA, TINTA2, TINTA3 = COLORS["text"], COLORS["text_dim"], COLORS["text_muted"]
 COL_NOMBRES = 200
-PX_HORA = 132          # ancho minimo de una hora: 30 min ≈ 66 px. Si no cabe, la linea se desplaza de lado
-                       # (las pildoras ocupan SIEMPRE su duracion real)
+PX_HORA = 132          # ancho de una hora con zoom 100 % (30 min ≈ 66 px); las pildoras miden SIEMPRE su
+PX_MIN, PX_MAX = 40, 720   # duracion real: para leer los titulos se acerca o aleja (zoom), no se deforma
 CAB = 34
 CARRIL = 36
 PAD_FILA = 10
@@ -53,6 +53,7 @@ class LineaTiempo(QWidget):
         self.yo, self.puede_reasignar, self.soy_lider, self.modo = "", False, False, "personas"
         self._arr = None             # arrastre: {"b", "fila", "dx", "x", "y", "ini", "destino"}
         self._off = 0                # desplazamiento horizontal (para fijar la columna de nombres)
+        self.px_hora = float(PX_HORA)
         self._hover = None
         self._fase = 0.0
         self.t_pulso = QTimer(self, interval=80, timeout=self._pulso)   # casos sin tomar laten suave
@@ -73,8 +74,37 @@ class LineaTiempo(QWidget):
         late = any(b.tipo == "caso" and not (b.rec.caso or {}).get("tomado") and not b.hecho
                    for f in filas for b in f.bloques if b.rec is not None)
         (self.t_pulso.start() if late else self.t_pulso.stop())
-        self.setMinimumWidth(COL_NOMBRES + 16 + (self.h_fin - self.h_ini) * PX_HORA)
+        self.setMinimumWidth(self._ancho_zoom())
         self._distribuir()
+
+    def _ancho_zoom(self) -> int:
+        return int(COL_NOMBRES + 16 + (self.h_fin - self.h_ini) * self.px_hora)
+
+    def poner_px_hora(self, px: float) -> None:
+        self.px_hora = max(PX_MIN, min(PX_MAX, float(px)))
+        self.setMinimumWidth(self._ancho_zoom())
+        padre = self.parentWidget()
+        ancho_visible = padre.width() if padre is not None else 0
+        self.resize(max(self._ancho_zoom(), ancho_visible), self.height())   # para calcular ya las posiciones
+        self.update()
+
+    def px_para_titulos(self) -> float:
+        """Zoom con el que los titulos caben dentro de su sesion (por su duracion real)."""
+        from PySide6.QtGui import QFontMetrics
+        f = QFont()
+        f.setPixelSize(12)
+        f.setWeight(QFont.Bold)
+        fm = QFontMetrics(f)
+        necesario = []
+        for fila in self.filas:
+            for b in fila.bloques:
+                horas = max(1 / 12, (b.fin - b.ini).total_seconds() / 3600)
+                necesario.append((fm.horizontalAdvance(b.titulo) + 46) / horas)
+        if not necesario:
+            return PX_HORA
+        necesario.sort()
+        # el 90 %: un evento de 5 minutos con titulo largo no debe estirar todo el dia
+        return necesario[min(len(necesario) - 1, int(len(necesario) * 0.9))]
 
     def poner_desplazamiento(self, x: int) -> None:
         """La columna de nombres queda fija al desplazar la linea de lado."""
@@ -309,14 +339,7 @@ class LineaTiempo(QWidget):
                         f"{CA.texto_restante(vence - datetime.now())}"
         ancho = r.right() - x - 10
         fm = p.fontMetrics()
-        libre = (self._x(b.libre_hasta) if getattr(b, "libre_hasta", None) else self.width() - 16) - r.right() - 10
-        if fm.horizontalAdvance(texto) > ancho and libre > 50 and not levantado:
-            # no cabe en su duracion real: el titulo va a la derecha, en el espacio libre del carril
-            p.setOpacity(0.55 if b.hecho else 1.0)
-            p.setPen(QColor(TINTA2 if b.tipo != "evento" else TINTA3))
-            p.drawText(QRectF(r.right() + 8, r.y(), libre, r.height()), Qt.AlignLeft | Qt.AlignVCenter,
-                       fm.elidedText(texto, Qt.ElideRight, int(libre)))
-        elif ancho > 12:
+        if ancho > 12:
             p.drawText(QRectF(x, r.y(), ancho, r.height()), Qt.AlignLeft | Qt.AlignVCenter,
                        fm.elidedText(texto, Qt.ElideRight, int(ancho)))
         p.restore()
@@ -383,6 +406,17 @@ class LineaTiempo(QWidget):
         if a["ini"] != a["b"].ini or a["destino"] is not a["fila"]:
             self.movido.emit(a["b"], a["ini"], a["destino"])
 
+    zoom_pedido = Signal(float, float)                # (factor, x dentro de lo visible)
+
+    def wheelEvent(self, e):
+        if e.modifiers() & Qt.ControlModifier:        # Ctrl + rueda: acercar / alejar donde esta el mouse
+            paso = e.angleDelta().y()
+            if paso:
+                self.zoom_pedido.emit(1.15 if paso > 0 else 1 / 1.15, e.position().x() - self._off)
+            e.accept()
+            return
+        super().wheelEvent(e)
+
     def mouseDoubleClickEvent(self, e):
         b, _f = self._bloque_en(e.position())
         if b is not None:
@@ -443,6 +477,36 @@ class VistaLinea(QWidget):
         for w in (self.seg_modo, self.seg_quien, self.seg_filtro):
             fila.addWidget(w)
         v.addLayout(fila)
+        # zoom: las pildoras miden su duracion real; para leer titulos se acerca o aleja
+        fz = QHBoxLayout()
+        fz.setSpacing(6)
+        self.b_menos, self.b_mas = QPushButton("−"), QPushButton("+")
+        for b, tip in ((self.b_menos, "Alejar (Ctrl + rueda)"), (self.b_mas, "Acercar (Ctrl + rueda)")):
+            b.setProperty("secundario", True)
+            b.setFixedSize(38, 34)
+            b.setStyleSheet("QPushButton { padding: 0; font-size: 18px; font-weight: 800; }")
+            b.setToolTip(tip)
+            b.setCursor(Qt.PointingHandCursor)
+        self.l_zoom = QLabel("100 %")
+        self.l_zoom.setFixedWidth(52)
+        self.l_zoom.setAlignment(Qt.AlignCenter)
+        self.l_zoom.setStyleSheet(f"font-weight: 700; color: {TINTA2};")
+        self.b_titulos = QPushButton("Ajustar a los títulos")
+        self.b_titulos.setToolTip("Acerca lo justo para que los títulos se lean dentro de cada sesión")
+        self.b_dia = QPushButton("Día completo")
+        self.b_dia.setToolTip("Todo el día en el ancho de la ventana")
+        for b in (self.b_titulos, self.b_dia):
+            b.setProperty("secundario", True)
+            b.setCursor(Qt.PointingHandCursor)
+        self.b_menos.clicked.connect(lambda: self._zoom(1 / 1.25))
+        self.b_mas.clicked.connect(lambda: self._zoom(1.25))
+        self.b_titulos.clicked.connect(lambda: self._zoom_a(self.linea.px_para_titulos()))
+        self.b_dia.clicked.connect(self._dia_completo)
+        fz.addWidget(QLabel("Zoom:", objectName="sub"))
+        for w in (self.b_menos, self.l_zoom, self.b_mas, self.b_titulos, self.b_dia):
+            fz.addWidget(w)
+        fz.addStretch(1)
+        v.addLayout(fz)
         caja = QFrame(objectName="caja_linea")
         caja.setStyleSheet("QFrame#caja_linea { background: #FFFFFF; border: 1px solid #E3ECE6; border-radius: 20px; }")
         cv = QVBoxLayout(caja)
@@ -457,6 +521,11 @@ class VistaLinea(QWidget):
         self.sc.setWidget(self.linea)
         self.sc.horizontalScrollBar().valueChanged.connect(self.linea.poner_desplazamiento)
         self._centrado = None
+        self.linea.zoom_pedido.connect(self._zoom)
+        try:
+            self.linea.px_hora = float(getattr(nucleo.cfg, "zoom_linea", 0) or PX_HORA)
+        except (TypeError, ValueError):
+            pass
         cv.addWidget(self.sc)
         v.addWidget(caja, 1)
         self.l_leyenda = QLabel(objectName="sub")
@@ -570,9 +639,41 @@ class VistaLinea(QWidget):
             self.l_leyenda.setText("Jade oscuro: reunión · blanco: tarea · borde punteado: reunión de Outlook, Google o "
                                    "Thunderbird (no se mueve) · arrastra de lado para cambiar la hora"
                                    + (" o a otra persona para reasignar" if cfg.puede("reasignar") else ""))
+        self._mostrar_zoom()
         if self._centrado != self.dia:                  # al abrir o cambiar de dia: llevar a la hora actual
             self._centrado = self.dia
             QTimer.singleShot(0, self._centrar)
+
+    # ------------------------------------------------------------------ zoom
+    def _zoom(self, factor: float, ancla: float | None = None):
+        self._zoom_a(self.linea.px_hora * factor, ancla)
+
+    def _zoom_a(self, px: float, ancla: float | None = None):
+        """Cambia el ancho de una hora manteniendo quieta la hora que estas mirando (o la del mouse)."""
+        barra = self.sc.horizontalScrollBar()
+        visible = self.sc.viewport().width()
+        ancla = visible / 2 if ancla is None else ancla
+        t = self.linea._hora_en(barra.value() + ancla)
+        self.linea.poner_px_hora(max(px, self._px_dia_completo()))      # alejar mas que el dia entero no sirve
+        self._mostrar_zoom()
+        QTimer.singleShot(0, lambda: barra.setValue(int(max(0, self.linea._x(t) - ancla))))
+        try:
+            self.n.cfg.zoom_linea = round(self.linea.px_hora)
+            self.n.cfg.guardar()
+        except Exception:
+            pass
+
+    def _px_dia_completo(self) -> float:
+        horas = max(1, self.linea.h_fin - self.linea.h_ini)
+        return max(PX_MIN, (self.sc.viewport().width() - COL_NOMBRES - 16) / horas)
+
+    def _dia_completo(self):
+        self._zoom_a(self._px_dia_completo(), 0)
+
+    def _mostrar_zoom(self):
+        self.l_zoom.setText(f"{round(100 * self.linea.px_hora / PX_HORA)} %")
+        self.b_menos.setEnabled(self.linea.px_hora > self._px_dia_completo() + 0.5)
+        self.b_mas.setEnabled(self.linea.px_hora < PX_MAX - 0.5)
 
     def _centrar(self):
         barra = self.sc.horizontalScrollBar()
