@@ -154,6 +154,8 @@ class Panel(QWidget):
         self.setWindowTitle("Agente Enaap")
         self.setWindowIcon(icono)
         self.setStyleSheet(QSS)
+        from .modernos import poner_animaciones
+        poner_animaciones(getattr(nucleo.cfg, "animaciones", "siempre"))
         from PySide6.QtGui import QGuiApplication
         pant = QGuiApplication.primaryScreen()
         disp = pant.availableGeometry() if pant else None
@@ -330,8 +332,12 @@ class Panel(QWidget):
 
     def _ir_a(self, i: int):
         if i != self.tabs.currentIndex():
+            from .modernos import transicion
+            antes = self.tabs.grab() if self.tabs.isVisible() else None
+            hacia_la_derecha = i > self.tabs.currentIndex()
             self.tabs.setCurrentIndex(i)
-            entrar(self.tabs.currentWidget())
+            self.tabs.currentWidget().ensurePolished()
+            transicion(self.tabs, antes, dx=36 if hacia_la_derecha else -36)
 
     def ir_a(self, clave: str):
         """Abre una seccion por su clave (hoy, agenda, avance, correos, resumen, recs, equipo, ajustes)."""

@@ -344,6 +344,12 @@ class FormAjustes(QWidget):
             b_probar = _boton("Probar")
             b_probar.clicked.connect(self._probar_sonido)
             f.addRow("Sonidos:", _fila(self.k_sonidos, self.s_volumen, b_probar, "stretch"))
+            self.c_anim = QComboBox()
+            for k, t in (("siempre", "Siempre"), ("windows", "Según Windows («Mostrar animaciones»)"), ("nunca", "Nunca")):
+                self.c_anim.addItem(t, k)
+            self.c_anim.setCurrentIndex(max(0, self.c_anim.findData(getattr(cfg, "animaciones", "siempre"))))
+            self.c_anim.setToolTip("Transiciones entre pestañas, tarjetas que cuentan, gráficos que se dibujan…")
+            f.addRow("Animaciones:", self.c_anim)
             self.k_sonidos_ui = QCheckBox("También sonidos de la interfaz (clic al cambiar de sección, avisos)")
             self.k_sonidos_ui.setChecked(getattr(cfg, "sonidos_interfaz", True))
             f.addRow("", self.k_sonidos_ui)
@@ -1317,6 +1323,9 @@ class FormAjustes(QWidget):
             c.sonidos = self.k_sonidos.isChecked()
             c.sonido_volumen = self.s_volumen.value()
             c.sonidos_interfaz = self.k_sonidos_ui.isChecked()
+            c.animaciones = self.c_anim.currentData()
+            from .modernos import poner_animaciones
+            poner_animaciones(c.animaciones)
             c.sincronizar_agendas = self.k_sinc.isChecked()
             c.copiar_a_calendarios = self.k_copiar.isChecked()
             c.dias_sincronizar = self.s_dias_sinc.value()

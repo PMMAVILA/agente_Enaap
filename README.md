@@ -15,7 +15,7 @@ Cada sección abre con su título grande y una línea de contexto. Las tarjetas 
 hasta su valor, se elevan al pasar el mouse y la destacada (jade oscuro) trae un mini gráfico de 14 días.
 Los avisos con **Deshacer** suben centrados abajo. Con los sonidos activos, la interfaz suena bajito al
 cambiar de sección y al aparecer un aviso (se apaga aparte en Configuración → Avatar y disfraces).
-Todo se muestra sin animar si Windows tiene las animaciones desactivadas.
+Las animaciones se muestran **siempre** (muchos equipos de oficina o de escritorio remoto tienen apagadas las de Windows); en Configuración → Avatar y disfraces → **Animaciones** se elige *Siempre*, *Según Windows* o *Nunca*. El cambio de pestaña desliza y funde una imagen de cada vista, así que es fluido aunque la vista sea pesada.
 
 **Un solo estilo en todas las ventanas.** El estilo se aplica a toda la aplicación: panel, diálogos,
 cuadros de mensaje, menús, ventanas emergentes de casos, copiloto y globos del avatar. Cada ventana abre

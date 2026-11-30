@@ -25,8 +25,15 @@ JADE, JADE_OSC, TINTA, TINTA2 = COLORS["accent"], COLORS["jade_dark"], COLORS["t
 SUAVE = QEasingCurve.OutCubic
 
 
+PREFERENCIA = {"animaciones": "siempre"}          # siempre | windows | nunca (Configuracion → Avatar)
+
+
+def poner_animaciones(valor: str) -> None:
+    PREFERENCIA["animaciones"] = valor if valor in ("siempre", "windows", "nunca") else "siempre"
+
+
 @lru_cache(maxsize=1)
-def movimiento_reducido() -> bool:
+def _windows_sin_animaciones() -> bool:
     if sys.platform != "win32":
         return False
     try:
@@ -38,17 +45,58 @@ def movimiento_reducido() -> bool:
         return False
 
 
+def movimiento_reducido() -> bool:
+    """¿Mostrar todo sin animar? Por defecto se anima siempre (muchos equipos de oficina o de escritorio
+    remoto tienen apagadas las animaciones de Windows y la app se veia «a saltos»)."""
+    p = PREFERENCIA["animaciones"]
+    if p == "nunca":
+        return True
+    if p == "windows":
+        return _windows_sin_animaciones()
+    return False
+
+
+class _Transicion(QWidget):
+    """Capa que desliza y funde la imagen de la vista que sale y la de la que entra."""
+
+    def __init__(self, padre: QWidget, antes, despues, dx: int, dy: int = 0):
+        super().__init__(padre)
+        self.antes, self.despues, self.dx, self.dy, self.v = antes, despues, dx, dy, 0.0
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setGeometry(padre.rect())
+        self.show()
+        self.raise_()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        v = self.v
+        p.fillRect(self.rect(), QColor(COLORS["bg"]))          # tapa la vista real mientras anima
+        if self.antes is not None and v < 1:
+            p.setOpacity(1 - v)
+            p.drawPixmap(int(-self.dx * 0.35 * v), int(-self.dy * 0.35 * v), self.antes)
+        p.setOpacity(v)
+        p.drawPixmap(int(self.dx * (1 - v)), int(self.dy * (1 - v)), self.despues)
+
+
+def transicion(contenedor: QWidget, antes, ms: int = 280, dx: int = 36, dy: int = 0) -> None:
+    """Cambio de vista suave: `antes` es la imagen (grab) de la vista anterior (o None); la nueva ya esta
+    puesta. Se anima una imagen, asi que es fluido aunque la vista sea pesada."""
+    if movimiento_reducido() or not contenedor.isVisible() or contenedor.width() < 10:
+        return
+    despues = contenedor.grab()
+    capa = _Transicion(contenedor, antes, despues, dx, dy)
+    a = QVariantAnimation(capa, startValue=0.0, endValue=1.0, duration=ms, easingCurve=QEasingCurve.OutCubic)
+    a.valueChanged.connect(lambda v: (setattr(capa, "v", v), capa.update()))
+    a.finished.connect(capa.deleteLater)
+    a.start(QVariantAnimation.DeleteWhenStopped)
+
+
 def entrar(w: QWidget, desplazar: int = 10, ms: int = 220) -> None:
-    """Fundido + subida leve al mostrar una seccion."""
+    """Fundido + subida leve al mostrar una vista (sobre su imagen: fluido aunque sea pesada)."""
     if movimiento_reducido() or not w.isVisible():
         return
-    ef = QGraphicsOpacityEffect(w)
-    w.setGraphicsEffect(ef)
-    a = QVariantAnimation(w, startValue=0.0, endValue=1.0, duration=ms, easingCurve=SUAVE)
-    base = w.pos()
-    a.valueChanged.connect(lambda v: (ef.setOpacity(v), w.move(base.x(), base.y() + int(desplazar * (1 - v)))))
-    a.finished.connect(lambda: (w.setGraphicsEffect(None), w.move(base)))
-    a.start(QVariantAnimation.DeleteWhenStopped)
+    transicion(w, None, ms=ms, dx=0, dy=desplazar)
 
 
 def deslizar_entrada(w: QWidget, fin: QPoint, desde_x: int = 40, ms: int = 320) -> None:
@@ -677,6 +725,7 @@ def contar(etiqueta: QLabel, desde: int, hasta: int, sufijo: str = "", ms: int =
     if movimiento_reducido() or desde == hasta or not etiqueta.isVisible():
         etiqueta.setText(f"{hasta}{sufijo}")
         return
+    etiqueta.setText(f"{desde}{sufijo}")               # parte de su valor (no de «—»)
     a = QVariantAnimation(etiqueta, startValue=float(desde), endValue=float(hasta), duration=ms, easingCurve=SUAVE)
     a.valueChanged.connect(lambda v: etiqueta.setText(f"{int(round(v))}{sufijo}"))
     a.start(QVariantAnimation.DeleteWhenStopped)

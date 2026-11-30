@@ -210,6 +210,7 @@ class Config:
     sonidos: bool = False              # sonidos opcionales (pop, campanita, alerta, yay)
     sonido_volumen: int = 40           # 0-100
     sonidos_interfaz: bool = True      # clic al cambiar de sección y sonido suave en los avisos
+    animaciones: str = "siempre"       # siempre | windows (según «Mostrar animaciones» de Windows) | nunca
     disfraces_ganados: list = field(default_factory=list)   # premios desbloqueados (retos)
     retos_ganados: list = field(default_factory=list)       # semanas ganadas (AAAA-Snn)
     reacciones_correo: bool = True     # Enaap reacciona a correos urgentes y a la bandeja en cero
