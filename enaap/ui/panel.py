@@ -411,9 +411,9 @@ class Panel(QWidget):
         self.portada.setStyleSheet(
             "QFrame#portada { border-radius: 22px; background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
             " stop:0 #1E9A68, stop:1 #0D5A3C); } QLabel { background: transparent; color: #FFFFFF; }")
-        self.portada.setFixedHeight(164)
+        self.portada.setFixedHeight(126)
         hp = QHBoxLayout(self.portada)
-        hp.setContentsMargins(26, 18, 22, 18)
+        hp.setContentsMargins(24, 12, 20, 12)
         hp.setSpacing(20)
         col = QVBoxLayout()
         col.setSpacing(4)
@@ -426,32 +426,37 @@ class Panel(QWidget):
         self.l_racha.setStyleSheet("font-size: 12px; color: #D4F0E0; font-weight: 600;")
         col.addWidget(self.l_hero)
         col.addWidget(self.l_hero_msg)
-        col.addSpacing(6)
+        col.addSpacing(2)
         col.addWidget(self.racha_semana)
         col.addWidget(self.l_racha)
+        self.l_racha.hide()                 # la racha ya esta en su tarjeta: la portada queda baja y sin cruces
         col.addStretch(1)
-        hp.addLayout(col, 1)
-        self.anillo = Anillo(124, 12, pista="#38FFFFFF")
+        hp.addLayout(col)
+        hp.addStretch(1)
+        self.anillo = Anillo(98, 10, pista="#38FFFFFF")
         hp.addWidget(self.anillo, 0, Qt.AlignVCenter)
         self.l_enaap = QLabel()
         from PySide6.QtGui import QPixmap
         px = QPixmap(_asset("enaap_feliz.png"))
         if not px.isNull():
-            self.l_enaap.setPixmap(px.scaled(128, 140, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            self.l_enaap.setPixmap(px.scaled(100, 108, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         hp.addWidget(self.l_enaap, 0, Qt.AlignBottom)
         v.addWidget(self.portada)
 
         # mosaicos
-        fila = QHBoxLayout()
+        self.w_mosaicos = QWidget()
+        fila = QHBoxLayout(self.w_mosaicos)
+        fila.setContentsMargins(0, 0, 0, 0)
         fila.setSpacing(14)
         self.m_racha = Mosaico("llama", "#FDF1E4", "#C6821E", "Racha")
         self.m_hechos = Mosaico("check", "#E3F1E8", "#188A5C", "Resueltos hoy", oscuro=True)
         self.m_reunion = Mosaico("reunion", "#E6EEF7", "#3E7CB1", "Próxima reunión")
         self.mos_correos = Mosaico("correo", "#FBE7E5", "#C0433C", "Correos por atender")
         for m in (self.m_racha, self.m_hechos, self.m_reunion, self.mos_correos):
+            m.compactar()
             fila.addWidget(m)
         self.mos_correos.setVisible(self.n.cfg.puede("correo"))
-        v.addLayout(fila)
+        v.addWidget(self.w_mosaicos)
 
         # agregar rapido con lenguaje natural
         caja = QFrame(objectName="rapido")
@@ -517,12 +522,28 @@ class Panel(QWidget):
             m_vistas.addSeparator()
             m_vistas.addAction(icono_svg("tablero"), "📋 Casos del equipo", self._casos_equipo)
         b_kan.setMenu(m_vistas)
-        v.addWidget(_fila(self.seg_hoy, "stretch", b_kan, b_hist, b_plan))
-        if self.n.cfg.puede("correo"):
-            v.addWidget(_fila(self.c_proy, self.l_estado_hoy, "stretch", QLabel("Correos:", objectName="sub"),
-                              self.c_orden_hoy))
-        else:
-            v.addWidget(_fila(self.c_proy, "stretch"))
+        # resumen plegable: deja todo el alto a la lista
+        self.b_resumen = _boton_ic("Resumen", "panel")
+        self.b_resumen.setToolTip("Oculta o muestra el saludo y las tarjetas para dar más espacio a la lista")
+        self.b_resumen.clicked.connect(lambda: self._plegar_resumen(not getattr(self, "_resumen_oculto", False)))
+        self.c_orden_hoy.setToolTip("Orden de los correos")
+        self.c_orden_hoy.setMinimumWidth(170)
+        extra = [self.c_orden_hoy] if self.n.cfg.puede("correo") else []
+        # botones de solo icono (el nombre en el tooltip): las pestañas no se aprietan
+        for b, nombre in ((b_hist, "Historial de atendidos"), (b_plan, "Plan del día"), (self.b_resumen, None)):
+            b.setText("")
+            b.setFixedSize(40, 36)
+            b.setStyleSheet("QPushButton { padding: 0; }")
+            if nombre:
+                b.setToolTip(f"{nombre}: " + b.toolTip() if b.toolTip() else nombre)
+        from PySide6.QtWidgets import QSizePolicy as _SP
+        self.seg_hoy.setSizePolicy(_SP.Fixed, _SP.Fixed)
+        self.c_orden_hoy.setMinimumWidth(150)
+        v.addWidget(_fila(self.seg_hoy, "stretch", *extra, b_kan, b_hist, b_plan, self.b_resumen))
+        self._fila2_hoy = _fila(self.c_proy, self.l_estado_hoy, "stretch")      # solo si hay algo que mostrar
+        v.addWidget(self._fila2_hoy)
+        from PySide6.QtCore import QTimer as _QT
+        _QT.singleShot(0, self._ajustar_fila2_hoy)
         self.lista_hoy = ListaHoy()
         self.lista_hoy.marcado.connect(self._marcado_hoy)
         self.lista_hoy.abrir.connect(self._abrir_item_hoy)
@@ -533,6 +554,7 @@ class Panel(QWidget):
         self.siguiente = PanelSiguiente((self.n.cfg.nombre_visible or "").split(" ")[0])
         self.siguiente.accion.connect(self._accion_siguiente)
         exterior.addWidget(self.siguiente)
+        self._plegar_resumen(bool(getattr(self.n.cfg, "hoy_resumen_oculto", False)), guardar=False)
         return w
 
     # ------------------------------------------------------------------ «Lo siguiente»
@@ -789,6 +811,22 @@ class Panel(QWidget):
         self.c_proy.setCurrentIndex(i if i >= 0 else 0)
         self.c_proy.blockSignals(False)
         self.c_proy.setVisible(bool(proyectos))
+        self._ajustar_fila2_hoy()
+
+    def _ajustar_fila2_hoy(self):
+        if hasattr(self, "_fila2_hoy"):
+            self._fila2_hoy.setVisible(not self.c_proy.isHidden() or not self.l_estado_hoy.isHidden())
+
+    def _plegar_resumen(self, ocultar: bool, guardar: bool = True):
+        self._resumen_oculto = ocultar
+        self.portada.setVisible(not ocultar)
+        self.w_mosaicos.setVisible(not ocultar)
+        self.b_resumen.setIcon(icono_svg("mas" if ocultar else "ocultar", "#12704A", 16))
+        self.b_resumen.setToolTip("Mostrar el saludo y las tarjetas" if ocultar else
+                                  "Ocultar el saludo y las tarjetas (más espacio para la lista)")
+        if guardar:
+            self.n.cfg.hoy_resumen_oculto = ocultar
+            self.n.cfg.guardar()
 
     def contar_insignias(self) -> tuple[int, int]:
         """(pendientes de Hoy, conversaciones de correo por atender) para el menu. Se calcula siempre,
@@ -2139,6 +2177,7 @@ class Panel(QWidget):
         if hasattr(self, "l_estado_hoy"):
             self.l_estado_hoy.setText(txt)
             self.l_estado_hoy.setVisible(bool(est))
+            self._ajustar_fila2_hoy()
 
     def _pedir_refresco(self):
         self._sucio = True

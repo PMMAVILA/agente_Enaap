@@ -210,6 +210,7 @@ class Config:
     sonidos: bool = False              # sonidos opcionales (pop, campanita, alerta, yay)
     sonido_volumen: int = 40           # 0-100
     sonidos_interfaz: bool = True      # clic al cambiar de sección y sonido suave en los avisos
+    hoy_resumen_oculto: bool = False   # Hoy: saludo y tarjetas plegados para dar espacio a la lista
     zoom_linea: int = 132              # ancho de una hora en la linea de tiempo (px); 132 = 100 %
     animaciones: str = "siempre"       # siempre | windows (según «Mostrar animaciones» de Windows) | nunca
     disfraces_ganados: list = field(default_factory=list)   # premios desbloqueados (retos)

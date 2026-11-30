@@ -795,6 +795,15 @@ class Mosaico(QFrame):
             self.l_nota.setText(nota)
             self.l_nota.setVisible(bool(nota))
 
+    def compactar(self):
+        """Version baja (para Hoy): menos relleno y cifra algo menor."""
+        self.setMinimumHeight(82)
+        self.layout().setContentsMargins(16, 10, 14, 10)
+        self.layout().setSpacing(2)
+        tinta = "#FFFFFF" if self.oscuro else TINTA
+        self.l_val.setStyleSheet(f"color: {tinta}; font-size: 22px; font-weight: 800;")
+        self.grafico.setFixedSize(84, 28)
+
     def poner_serie(self, valores: list[float]):
         self.grafico.setVisible(len(valores) >= 2 and any(valores))
         self.grafico.poner(valores)
