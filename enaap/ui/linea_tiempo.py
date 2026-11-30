@@ -12,7 +12,7 @@ import math
 from datetime import date, datetime, time, timedelta
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QInputDialog, QLabel, QMessageBox, QPushButton, QScrollArea,
                                QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
@@ -23,7 +23,8 @@ from .iconos import icono as icono_svg
 JADE, JADE_OSC = COLORS["accent"], COLORS["jade_dark"]
 TINTA, TINTA2, TINTA3 = COLORS["text"], COLORS["text_dim"], COLORS["text_muted"]
 COL_NOMBRES = 200
-ANCHO_MIN = {"tarea": 150, "reunion": 150, "evento": 150, "caso": 170}   # px: que el titulo se lea
+PX_HORA = 132          # ancho minimo de una hora: 30 min ≈ 66 px. Si no cabe, la linea se desplaza de lado
+                       # (las pildoras ocupan SIEMPRE su duracion real)
 CAB = 34
 CARRIL = 36
 PAD_FILA = 10
@@ -51,6 +52,7 @@ class LineaTiempo(QWidget):
         self.sin_cobertura: list[int] = []
         self.yo, self.puede_reasignar, self.soy_lider, self.modo = "", False, False, "personas"
         self._arr = None             # arrastre: {"b", "fila", "dx", "x", "y", "ini", "destino"}
+        self._off = 0                # desplazamiento horizontal (para fijar la columna de nombres)
         self._hover = None
         self._fase = 0.0
         self.t_pulso = QTimer(self, interval=80, timeout=self._pulso)   # casos sin tomar laten suave
@@ -71,21 +73,24 @@ class LineaTiempo(QWidget):
         late = any(b.tipo == "caso" and not (b.rec.caso or {}).get("tomado") and not b.hecho
                    for f in filas for b in f.bloques if b.rec is not None)
         (self.t_pulso.start() if late else self.t_pulso.stop())
+        self.setMinimumWidth(COL_NOMBRES + 16 + (self.h_fin - self.h_ini) * PX_HORA)
         self._distribuir()
 
-    def _px_min(self) -> float:
-        ancho = max(200, self.width() - COL_NOMBRES - 16)
-        return ancho / max(1, (self.h_fin - self.h_ini) * 60)
+    def poner_desplazamiento(self, x: int) -> None:
+        """La columna de nombres queda fija al desplazar la linea de lado."""
+        self._off = x
+        self.update()
 
-    def _fin_visual(self, b: L.Bloque) -> datetime:
-        return max(b.fin, b.ini + timedelta(minutes=ANCHO_MIN.get(b.tipo, 140) / self._px_min()))
+    def x_ahora(self) -> float:
+        return self._x(datetime.now())
 
     def _distribuir(self):
-        """Carriles segun lo que cada pildora ocupa en pantalla (con su ancho minimo)."""
+        """Carriles por la duracion REAL: dos bloques van en filas distintas solo si se cruzan en el tiempo."""
         for f in self.filas:
             fines: list[datetime] = []
+            por_carril: dict[int, list] = {}
             for b in sorted(f.bloques, key=lambda x: (x.ini, x.fin)):
-                fin = self._fin_visual(b)
+                fin = b.fin
                 for k, ult in enumerate(fines):
                     if ult <= b.ini:
                         b.carril, fines[k] = k, fin
@@ -93,6 +98,10 @@ class LineaTiempo(QWidget):
                 else:
                     b.carril = len(fines)
                     fines.append(fin)
+                por_carril.setdefault(b.carril, []).append(b)
+            for lista in por_carril.values():              # hasta donde hay espacio libre a la derecha
+                for a, sig in zip(lista, lista[1:] + [None]):
+                    a.libre_hasta = sig.ini if sig is not None else None
         self.setFixedHeight(self._alto_total())
         self.update()
 
@@ -127,14 +136,15 @@ class LineaTiempo(QWidget):
 
     def _rect(self, b: L.Bloque, y_fila: float) -> QRectF:
         x1 = max(COL_NOMBRES + 2, self._x(b.ini))
-        x2 = min(self.width() - 16, self._x(self._fin_visual(b)))
-        return QRectF(x1, y_fila + PAD_FILA + b.carril * CARRIL, max(26.0, x2 - x1), CARRIL - 6)
+        x2 = min(self.width() - 16, self._x(b.fin))
+        return QRectF(x1, y_fila + PAD_FILA + b.carril * CARRIL, max(8.0, x2 - x1 - 2), CARRIL - 6)
 
     def _bloque_en(self, pos: QPointF):
+        en_nombres = pos.x() < self._off + COL_NOMBRES
         for f, y, h in self._filas_y():
             if y <= pos.y() < y + h:
                 for b in reversed(f.bloques):
-                    if self._rect(b, y).contains(pos):
+                    if not en_nombres and self._rect(b, y).contains(pos):
                         return b, f
                 return None, f
         return None, None
@@ -176,7 +186,6 @@ class LineaTiempo(QWidget):
                 p.drawRoundedRect(QRectF(4, y + 2, der - 4, h - 4), 14, 14)
             p.setPen(QPen(QColor("#EDF3EE"), 1))
             p.drawLine(QPointF(0, y + h), QPointF(der, y + h))
-            self._nombre(p, f, y, h)
             for b in f.bloques:
                 if self._arr and self._arr["b"] is b:
                     continue
@@ -197,6 +206,18 @@ class LineaTiempo(QWidget):
                 p.drawRoundedRect(r, 10, 10)
                 p.setPen(QColor("#FFFFFF"))
                 p.drawText(r, Qt.AlignCenter, txt)
+        # columna de nombres fija (no se va al desplazar la linea de lado)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawRect(QRectF(self._off, 0, COL_NOMBRES - 4, alto))
+        if self._off > 0:
+            p.setPen(QPen(QColor("#E3ECE6"), 1))
+            p.drawLine(QPointF(self._off + COL_NOMBRES - 4, CAB - 4), QPointF(self._off + COL_NOMBRES - 4, alto))
+        p.save()
+        p.translate(self._off, 0)
+        for f, y, h in self._filas_y():
+            self._nombre(p, f, y, h)
+        p.restore()
         # bloque arrastrado (fantasma) + hora
         if self._arr:
             a = self._arr
@@ -272,8 +293,8 @@ class LineaTiempo(QWidget):
         p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), rad, rad)
         # icono + texto
         ic = {"reunion": "reunion", "evento": "agenda", "tarea": "hoy", "caso": "tablero"}[b.tipo]
-        x = r.x() + 10
-        if r.width() > 46:
+        x = r.x() + (10 if r.width() > 40 else 6)
+        if r.width() > 34:
             pm = icono_svg("check" if b.hecho else ic, tinta, 14).pixmap(14, 14)
             p.drawPixmap(int(x), int(r.center().y() - 7), pm)
             x += 20
@@ -287,9 +308,17 @@ class LineaTiempo(QWidget):
                 texto = f"{b.rec.caso.get('tipo', '')} · {b.rec.caso.get('cliente', '') or b.titulo} · " \
                         f"{CA.texto_restante(vence - datetime.now())}"
         ancho = r.right() - x - 10
-        if ancho > 12:
+        fm = p.fontMetrics()
+        libre = (self._x(b.libre_hasta) if getattr(b, "libre_hasta", None) else self.width() - 16) - r.right() - 10
+        if fm.horizontalAdvance(texto) > ancho and libre > 50 and not levantado:
+            # no cabe en su duracion real: el titulo va a la derecha, en el espacio libre del carril
+            p.setOpacity(0.55 if b.hecho else 1.0)
+            p.setPen(QColor(TINTA2 if b.tipo != "evento" else TINTA3))
+            p.drawText(QRectF(r.right() + 8, r.y(), libre, r.height()), Qt.AlignLeft | Qt.AlignVCenter,
+                       fm.elidedText(texto, Qt.ElideRight, int(libre)))
+        elif ancho > 12:
             p.drawText(QRectF(x, r.y(), ancho, r.height()), Qt.AlignLeft | Qt.AlignVCenter,
-                       p.fontMetrics().elidedText(texto, Qt.ElideRight, int(ancho)))
+                       fm.elidedText(texto, Qt.ElideRight, int(ancho)))
         p.restore()
 
     # ------------------------------------------------------------------ mouse
@@ -426,6 +455,8 @@ class VistaLinea(QWidget):
         self.linea.movido.connect(self._movido)
         self.linea.abrir.connect(self._abrir)
         self.sc.setWidget(self.linea)
+        self.sc.horizontalScrollBar().valueChanged.connect(self.linea.poner_desplazamiento)
+        self._centrado = None
         cv.addWidget(self.sc)
         v.addWidget(caja, 1)
         self.l_leyenda = QLabel(objectName="sub")
@@ -539,6 +570,17 @@ class VistaLinea(QWidget):
             self.l_leyenda.setText("Jade oscuro: reunión · blanco: tarea · borde punteado: reunión de Outlook, Google o "
                                    "Thunderbird (no se mueve) · arrastra de lado para cambiar la hora"
                                    + (" o a otra persona para reasignar" if cfg.puede("reasignar") else ""))
+        if self._centrado != self.dia:                  # al abrir o cambiar de dia: llevar a la hora actual
+            self._centrado = self.dia
+            QTimer.singleShot(0, self._centrar)
+
+    def _centrar(self):
+        barra = self.sc.horizontalScrollBar()
+        if self.dia == date.today():
+            x = self.linea.x_ahora() - COL_NOMBRES - self.sc.viewport().width() * 0.3
+        else:
+            x = self.linea._x(datetime.combine(self.dia, time(8, 0))) - COL_NOMBRES - 20
+        barra.setValue(int(max(0, x)))
 
     # ------------------------------------------------------------------ acciones
     def _abrir(self, b: L.Bloque):
