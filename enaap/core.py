@@ -2733,9 +2733,8 @@ class Nucleo(QObject):
         except OSError:
             previo = ""
         if texto != previo:
-            tmp = ruta.with_suffix(".tmp")
-            tmp.write_text(texto, encoding="utf-8")
-            tmp.replace(ruta)
+            from .archivos import escribir_texto
+            escribir_texto(ruta, texto)
         return bool(eventos)
 
     def _preparar_calendario_tb(self) -> None:

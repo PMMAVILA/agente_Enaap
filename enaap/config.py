@@ -240,10 +240,8 @@ class Config:
         return cls()
 
     def guardar(self) -> None:
-        p = self.ruta()
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, p)
+        from .archivos import escribir_texto
+        escribir_texto(self.ruta(), json.dumps(asdict(self), ensure_ascii=False, indent=2))
 
     # --- permisos ----------------------------------------------------------
     @property

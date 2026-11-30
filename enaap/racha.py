@@ -62,10 +62,9 @@ class Historial:
     def guardar(self, forzar: bool = False) -> None:
         if not (self._sucio or forzar):
             return
-        tmp = self.ruta.with_suffix(".tmp")
+        from .archivos import escribir_texto
         try:
-            tmp.write_text(json.dumps(self.dias, ensure_ascii=False, indent=0), encoding="utf-8")
-            os.replace(tmp, self.ruta)
+            escribir_texto(self.ruta, json.dumps(self.dias, ensure_ascii=False, indent=0))
             self._sucio = False
             self._ultima_escritura = datetime.now()
         except OSError:

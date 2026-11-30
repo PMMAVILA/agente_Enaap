@@ -41,10 +41,9 @@ def _leer_json(p: Path, defecto):
 
 
 def _escribir_json(p: Path, data) -> None:
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, p)
+    """Escritura atomica y con reintentos (ver archivos.escribir_texto)."""
+    from .archivos import escribir_texto
+    escribir_texto(p, json.dumps(data, ensure_ascii=False, indent=1))
 
 
 class Bloqueo:
@@ -123,8 +122,13 @@ def _unir_bitacora(a: list, b: list) -> list:
 class AlmacenLocal:
     def __init__(self, ruta: Optional[Path] = None):
         self.ruta = Path(ruta) if ruta else (dir_datos() / "recordatorios.json")
+        self._lock = threading.RLock()                 # leer y escribir nunca se cruzan entre hilos
 
     def todos(self) -> list[Recordatorio]:
+        with self._lock:
+            return self._todos()
+
+    def _todos(self) -> list[Recordatorio]:
         # el archivo se relee solo si cambio (se consulta muchas veces por minuto)
         try:
             st = self.ruta.stat()
@@ -140,16 +144,19 @@ class AlmacenLocal:
                 for d in self._datos]
 
     def guardar_todos(self, items: list[Recordatorio]) -> None:
-        _escribir_json(self.ruta, [r.to_dict() for r in items])
-        self._firma = None
+        with self._lock:
+            _escribir_json(self.ruta, [r.to_dict() for r in items])
+            self._firma = None
 
     def upsert(self, rec: Recordatorio) -> None:
-        items = [r for r in self.todos() if r.id != rec.id]
-        items.append(rec)
-        self.guardar_todos(items)
+        with self._lock:
+            items = [r for r in self._todos() if r.id != rec.id]
+            items.append(rec)
+            self.guardar_todos(items)
 
     def eliminar(self, rec_id: str) -> None:
-        self.guardar_todos([r for r in self.todos() if r.id != rec_id])
+        with self._lock:
+            self.guardar_todos([r for r in self._todos() if r.id != rec_id])
 
 
 # ---------------------------------------------------------------------------

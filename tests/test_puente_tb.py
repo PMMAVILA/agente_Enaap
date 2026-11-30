@@ -129,3 +129,32 @@ def test_instalar_complemento_desde_el_nucleo(tmp_path, monkeypatch):
     finally:
         if PT._PUENTE is not None:
             PT._PUENTE.detener()
+
+
+def test_escritura_segura_reintenta_y_no_choca_entre_hilos(tmp_path, monkeypatch):
+    """WinError 5: dos hilos usaban el mismo temporal y un reemplazo bloqueado no se reintentaba."""
+    import os
+    import threading
+    from enaap import archivos
+    from enaap.models import Recordatorio
+    from enaap.storage import AlmacenLocal
+    destino = tmp_path / "x.json"
+    reales, fallos = os.replace, {"n": 2}
+
+    def replace_bloqueado(a, b):
+        if fallos["n"]:
+            fallos["n"] -= 1
+            raise PermissionError(5, "Acceso denegado")
+        return reales(a, b)
+    monkeypatch.setattr(archivos.os, "replace", replace_bloqueado)
+    archivos.escribir_texto(destino, "hola")
+    assert destino.read_text() == "hola" and not list(tmp_path.glob(".*.tmp"))
+    monkeypatch.setattr(archivos.os, "replace", reales)
+    al = AlmacenLocal(tmp_path / "recordatorios.json")
+    hilos = [threading.Thread(target=lambda i=i: al.upsert(Recordatorio(titulo=f"t{i}", id=f"id{i}")))
+             for i in range(20)]
+    for h in hilos:
+        h.start()
+    for h in hilos:
+        h.join()
+    assert len(al.todos()) == 20                       # ninguna escritura se pierde ni falla
