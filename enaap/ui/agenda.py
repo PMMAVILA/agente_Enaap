@@ -328,9 +328,14 @@ class MiAgenda(QWidget):
                 en = [NOMBRE_FUENTE[k] for k in ("google", "outlook", "thunderbird") if r.enlaces.get(k)]
                 if r.enlaces.get("red"):
                     en.insert(0, "Carpeta compartida")
+                ext = r.externo or {}
+                if ext and not ver.get(ext.get("fuente", ""), True):
+                    continue
                 out.append({"tipo": "reunion" if r.es_reunion else "recordatorio", "inicio": ini,
                             "fin": r.fin_dt, "titulo": r.titulo, "lugar": r.lugar, "rec": r,
-                            "prioridad": r.prioridad, "hecho": not r.pendiente, "sincronizado": en})
+                            "prioridad": r.prioridad, "hecho": not r.pendiente, "sincronizado": en,
+                            "fuente_ext": ext.get("fuente", ""),
+                            "calendario": ext.get("calendario") or NOMBRE_FUENTE.get(ext.get("fuente", ""), "")})
         for ev in self.n.eventos_externos():
             fuente = ev.get("fuente") or "google"
             if not ver.get(fuente, True):
@@ -399,13 +404,15 @@ class MiAgenda(QWidget):
                 hora = f"{e['inicio']:%H:%M}–{e['fin']:%H:%M}"
             else:
                 hora = f"{e['inicio']:%H:%M}"
-            icono = ICONO_FUENTE[e["tipo"]]
-            externo = e["tipo"] in NOMBRE_FUENTE
+            icono = ICONO_FUENTE.get(e.get("fuente_ext") or e["tipo"], ICONO_FUENTE[e["tipo"]])
+            externo = e["tipo"] in NOMBRE_FUENTE or bool(e.get("fuente_ext"))
             extra = []
             if e["lugar"]:
                 extra.append(f"📍 {e['lugar']}")
             if externo:
-                extra.append(e.get("calendario") or NOMBRE_FUENTE[e["tipo"]])
+                extra.append(e.get("calendario") or NOMBRE_FUENTE.get(e["tipo"], ""))
+                if e.get("hecho") and e.get("fuente_ext"):
+                    extra.append("✔ atendida")
             else:
                 extra.append(NOMBRE_PRIORIDAD[e["prioridad"]])
                 if e.get("sincronizado"):

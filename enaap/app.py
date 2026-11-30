@@ -266,7 +266,7 @@ class App:
                 f"<b>📅 En unos minutos:</b> <span style='color:#5C8B71'>{ini:%H:%M} · "
                 f"{html.escape(rec.detalle)}</span><br>{html.escape(rec.titulo)}"
                 + (f"<br><small>📍 {html.escape(rec.lugar)}</small>" if rec.lugar else ""),
-                0, [("agenda", "Ver agenda"), ("cerrar", "Ok")], urgente)
+                0, [("atendida", "✔ Atendida"), ("agenda", "Ver agenda"), ("cerrar", "Ok")], urgente)
             self.tray.showMessage("Agente Enaap", f"{ini:%H:%M} {rec.titulo}", self.icono, 8000)
             return
         cuando = rec.dt.strftime("%H:%M") if rec.dt else ""
@@ -811,6 +811,11 @@ class App:
             self.abrir_panel("📅")
             return
         if rec is not None and rec.origen == "externo":
+            if clave == "atendida":                  # sesion de Thunderbird / Outlook / Google: no volver a recordarla
+                ev = next((e for e in self.n.eventos_externos() if e["id"] == rec.id), None)
+                if ev is not None:
+                    self.n.atender_externo(ev)
+                self.overlay.decir("Listo, la di por atendida ✔", 3)
             return
         if clave == "google_conv":
             self.n.abrir_en_google(getattr(self, "_para_google", []))
