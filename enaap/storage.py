@@ -157,6 +157,25 @@ class AlmacenLocal:
     def eliminar(self, rec_id: str) -> None:
         with self._lock:
             self.guardar_todos([r for r in self._todos() if r.id != rec_id])
+            self._anotar_borrado(rec_id)
+
+    # lo borrado se recuerda: asi una copia vieja (carpeta de red) no lo hace reaparecer
+    @property
+    def _ruta_borrados(self) -> Path:
+        return self.ruta.with_name(self.ruta.stem + "_borrados.json")
+
+    def borrados(self) -> set[str]:
+        with self._lock:
+            return set(_leer_json(self._ruta_borrados, {}))
+
+    def _anotar_borrado(self, rec_id: str) -> None:
+        d = _leer_json(self._ruta_borrados, {})
+        if not isinstance(d, dict):
+            d = {}
+        d[rec_id] = datetime.now().isoformat(timespec="seconds")
+        if len(d) > 5000:                                   # los mas recientes
+            d = dict(sorted(d.items(), key=lambda kv: kv[1])[-5000:])
+        _escribir_json(self._ruta_borrados, d)
 
 
 # ---------------------------------------------------------------------------
@@ -487,6 +506,15 @@ class Agenda:
             remotos = self.red.agenda(self.cfg.usuario)
         except OSError:
             return []
+        borrados = self.local.borrados() if hasattr(self.local, "borrados") else set()
+        viejos = [r for r in remotos if r.id in borrados]
+        remotos = [r for r in remotos if r.id not in borrados]
+        if viejos:                             # se borraron aqui pero quedaron en la red: se quitan alla
+            ids = {r.id for r in viejos}
+            try:
+                self.red.modificar_agenda(self.cfg.usuario, lambda items: [r for r in items if r.id not in ids])
+            except (OSError, TimeoutError):
+                pass
         with self.lock:                        # 2) fusionar local, rapido
             locales = self.local.todos()
             ids_locales = {r.id for r in locales}

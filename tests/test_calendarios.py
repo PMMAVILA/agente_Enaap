@@ -141,3 +141,31 @@ def test_evento_va_al_calendario_suscrito(tmp_path, monkeypatch):
     assert "SUMMARY:Comité" in texto and (perfil / "user.js").exists()
     n.completar(r)                                     # al terminarla sale del calendario
     assert "Comité" not in n.ruta_calendario_tb().read_text(encoding="utf-8")
+
+
+def test_calendario_borrado_en_thunderbird_no_se_lee(tmp_path):
+    """Al borrar un calendario en Thunderbird sus eventos quedan en la base: Enaap no debe mostrarlos."""
+    perfil = _perfil_con_calendario(tmp_path)
+    con = sqlite3.connect(perfil / "calendar-data" / "local.sqlite")
+    hoy = datetime.now().replace(hour=11, minute=0, second=0, microsecond=0)
+    con.execute("INSERT INTO cal_events VALUES ('viejo','u9','Agenda antigua',0,?,?,'UTC','UTC',NULL,NULL)",
+                (_us(hoy), _us(hoy + timedelta(hours=1))))
+    con.commit()
+    con.close()
+    evs = leer_eventos([perfil], hoy - timedelta(days=1), hoy + timedelta(days=2))
+    assert all(e["titulo"] != "Agenda antigua" for e in evs)
+    assert any(e["titulo"] == "Reunión con TI" for e in evs)
+
+
+def test_lo_borrado_no_reaparece_desde_la_red(tmp_path):
+    from enaap.config import Config
+    from enaap.storage import AlmacenLocal, Agenda
+    cfg = Config(usuario="ana", nombre="Ana", perfil="ejecutivo", carpeta_red=str(tmp_path / "red"))
+    ag = Agenda(cfg, AlmacenLocal(tmp_path / "l.json"))
+    ini = datetime.now() + timedelta(days=1)
+    rec = ag.nuevo("Vieja", ["local", "red"], fecha=ini.isoformat(), inicio=ini.isoformat())
+    assert any(r.id == rec.id for r in ag.red.agenda("ana"))
+    ag.eliminar_local(rec)                          # se borro aqui, pero la red todavia la tiene
+    ag.sincronizar()
+    assert all(r.id != rec.id for r in ag.mis_recordatorios())
+    assert all(r.id != rec.id for r in ag.red.agenda("ana"))      # y se limpia tambien alla

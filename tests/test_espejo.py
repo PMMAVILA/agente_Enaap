@@ -150,3 +150,30 @@ def test_limpia_espejos_repetidos_de_versiones_anteriores(tmp_path, monkeypatch)
     assert len([r for r in quedan if r.titulo == "Comité de seguimiento"]) == 1
     assert {a.id, b.id} & {r.id for r in quedan}
     assert any(r.id == hecho.id for r in quedan)                              # el historial no se toca
+
+
+def test_convocatoria_importada_no_tapa_toda_la_serie_diaria(tmp_path, monkeypatch):
+    n = _nucleo(tmp_path, monkeypatch)
+    hoy = _ev("Daily", 2, "google", "serie@google.com")
+    manana = dict(_ev("Daily", 26, "google", "serie@google.com"), id="g2")
+    n.agenda.nuevo("Daily", ["local"], publicar=False, inicio=hoy["inicio"].isoformat(),
+                   fecha=hoy["inicio"].isoformat(), origen="convocatoria", ical_uid="serie@google.com")
+    n.eventos_google = [dict(hoy, id="g1"), manana]
+    n._fuentes_ok = {"google"}
+    n._espejar_externos()
+    espejos = [r for r in n.agenda.mis_recordatorios() if r.externo]
+    assert [r.inicio_dt for r in espejos] == [manana["inicio"]]     # el de hoy ya estaba; el de mañana sí aparece
+
+
+def test_copia_vieja_no_tapa_la_reunion_vigente(tmp_path, monkeypatch):
+    """Un espejo viejo de Thunderbird (ya borrado alla) con el mismo titulo y dia no debe ocultar la
+    reunion vigente de Google."""
+    n = _nucleo(tmp_path, monkeypatch)
+    viejo = _ev("Daily", 2, "thunderbird", "vieja")
+    n.espejar(viejo, publicar=False)
+    n.eventos_thunderbird = [_ev("Otra cosa", 30, uid="u7")]             # Thunderbird ya no la tiene
+    n.eventos_google = [dict(_ev("Daily", 3, "google", "nueva@google.com"), id="g1")]
+    n._fuentes_ok = {"google", "thunderbird"}
+    n._espejar_externos()
+    daily = [r for r in n.agenda.mis_recordatorios() if r.externo and r.titulo == "Daily"]
+    assert len(daily) == 1 and daily[0].externo["fuente"] == "google"

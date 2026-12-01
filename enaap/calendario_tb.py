@@ -129,6 +129,8 @@ def _leer_db(con, nombres, desde, hasta) -> list[dict]:
         info = nombres.get(cal, {})
         if info.get("deshabilitado") or s is None:
             continue
+        if nombres and cal not in nombres:       # calendario borrado en Thunderbird: sus datos quedan
+            continue                             # en la base, pero ya no existe para el usuario
         ini, fin = _local(s, stz), _local(e if e is not None else s, etz or stz)
         p = props.get((cal, uid, rid), {})
         if p.get("STATUS", "").upper() == "CANCELLED":

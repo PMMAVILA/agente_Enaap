@@ -58,12 +58,15 @@ def uid_dia(ev_o_rec) -> tuple[str, str] | None:
     return uid, f"{ini:%Y%m%d}"
 
 
-def duplicados(mios: list) -> list:
+def duplicados(mios: list, presentes: set | None = None) -> list:
     """Espejos sobrantes: el mismo evento espejado mas de una vez (por versiones anteriores, o leido de
     dos calendarios). Se queda uno: lo ya atendido o creado a mano en Enaap gana; si no, el mas antiguo.
     Solo se devuelven espejos pendientes: nunca se borra historial."""
-    def orden(r):
-        return (0 if not r.externo else 1, 0 if not r.pendiente else 1, r.creado or "", r.id)
+    presentes = presentes or set()
+
+    def orden(r):                    # gana: lo de Enaap, lo atendido, lo que sigue en su calendario, lo antiguo
+        vivo = 0 if (r.externo or {}).get("clave") in presentes else 1
+        return (0 if not r.externo else 1, 0 if not r.pendiente else 1, vivo, r.creado or "", r.id)
     grupos: dict = {}
     padre: dict = {}
 

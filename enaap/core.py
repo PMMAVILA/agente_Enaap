@@ -2790,13 +2790,16 @@ class Nucleo(QObject):
         """Eventos de Google, Outlook y Thunderbird que no son copia de un recordatorio de Enaap."""
         mios = self.agenda.mis_recordatorios()
         propios = {r.id for r in mios}
-        uids = {r.ical_uid for r in mios if r.ical_uid and not r.externo}
+        # una convocatoria importada del correo tapa SOLO su dia: una reunion diaria comparte el mismo
+        # identificador en todas sus fechas (antes desaparecia la serie entera)
+        uids = {(r.ical_uid.lower(), f"{r.inicio_dt:%Y%m%d}") for r in mios
+                if r.ical_uid and not r.externo and r.inicio_dt}
         de_outlook = {r.enlaces.get("outlook") for r in mios if r.enlaces.get("outlook")}
         out = []
         for ev in self.eventos_google + self.eventos_outlook + self.eventos_thunderbird:
-            uid = ev.get("uid", "")
-            if ev.get("enaap_id") in propios or (uid and uid in uids) or uid.split("@")[0] in propios \
-                    or ev.get("entry_id") in de_outlook:
+            uid = ev.get("uid", "") or ""
+            if ev.get("enaap_id") in propios or (uid and (uid.lower(), f"{ev['inicio']:%Y%m%d}") in uids) \
+                    or uid.split("@")[0] in propios or ev.get("entry_id") in de_outlook:
                 continue
             out.append(ev)
         return out
@@ -2829,22 +2832,29 @@ class Nucleo(QObject):
             from . import espejo as E
             ahora = datetime.now()
             mios = self.agenda.mis_recordatorios()
-            sobran = E.duplicados(mios)              # espejos repetidos (versiones anteriores o dos calendarios)
+            crudos = self._externos_crudos()
+            sobran = E.duplicados(mios, {E.clave(ev) for ev in crudos})   # repetidos: se deja uno
             for rec in sobran:
                 self.eliminar(rec)
-            if sobran:
-                ids = {r.id for r in sobran}
-                mios = [r for r in mios if r.id not in ids]
-            espejos = [r for r in mios if r.externo]
-            propios = {E.clave_tiempo(r.titulo, r.inicio_dt) for r in mios
-                       if r.inicio_dt and r.estado != "reasignado"}
             # solo se descarta lo que falta en una fuente que se leyo bien y trajo eventos (una lectura
             # vacia por un perfil movido o un permiso vencido no debe borrar nada)
             con_eventos = {f for f, lista in (("google", self.eventos_google), ("outlook", self.eventos_outlook),
                                               ("thunderbird", self.eventos_thunderbird)) if lista}
-            p = E.plan(self._externos_crudos(), espejos, propios, ahora, self.cfg.dias_sincronizar,
-                       set(self._fuentes_ok) & con_eventos)
+            ok = set(self._fuentes_ok) & con_eventos
             cambios = len(sobran)
+            fuera = {r.id for r in sobran}
+            for _ in range(2):           # 2da vuelta: lo descartado ya no tapa al evento vigente
+                vivos = [r for r in mios if r.id not in fuera]
+                espejos = [r for r in vivos if r.externo]
+                propios = {E.clave_tiempo(r.titulo, r.inicio_dt) for r in vivos
+                           if r.inicio_dt and r.estado != "reasignado"}
+                p = E.plan(crudos, espejos, propios, ahora, self.cfg.dias_sincronizar, ok)
+                if not p["descartar"]:
+                    break
+                for rec in p["descartar"]:          # lo borraron o cancelaron en su calendario
+                    self.eliminar(rec)
+                    fuera.add(rec.id)
+                    cambios += 1
             for ev in p["crear"]:
                 self.espejar(ev)
                 cambios += 1
@@ -2857,9 +2867,6 @@ class Nucleo(QObject):
                           self.cfg.usuario)
                 self.agenda.guardar_local(rec)
                 self._publicar(rec)
-                cambios += 1
-            for rec in p["descartar"]:                 # lo borraron o cancelaron en su calendario
-                self.eliminar(rec)
                 cambios += 1
             # las reuniones que ya terminaron quedan atendidas solas (sin sumar a la racha)
             for rec in espejos:
