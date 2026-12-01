@@ -128,6 +128,8 @@ def test_reunion_terminada_queda_atendida_sola(tmp_path, monkeypatch):
     n.eventos_thunderbird = [dict(_ev("Daily", -4), id=r.externo["id"])]
     n.eventos_thunderbird[0]["inicio"] = r.inicio_dt
     n.eventos_thunderbird[0]["fin"] = r.fin_dt
+    r.externo["clave"] = E.clave(n.eventos_thunderbird[0])   # «paso el tiempo» el mismo dia (a cualquier hora)
+    n.agenda.guardar_local(r)
     n._espejar_externos()
     r = next(x for x in n.agenda.mis_recordatorios() if x.externo)
     assert not r.pendiente

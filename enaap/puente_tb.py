@@ -37,7 +37,10 @@ POR_VUELTA = 5                       # pocos por vez: Thunderbird nunca se queda
 class _Servidor(ThreadingHTTPServer):
     """Puerto en uso exclusivo: en Windows, SO_REUSEADDR deja «compartir» un puerto ocupado y las
     consultas llegarian a otro programa (u otra copia del puente)."""
-    allow_reuse_address = False
+    # Windows: SO_REUSEADDR permitiria «compartir» un puerto ocupado -> no; se pide uso exclusivo.
+    # Linux/Mac: SO_REUSEADDR solo deja reusar un puerto recien cerrado (TIME_WAIT), nunca uno en uso.
+    import sys as _sys
+    allow_reuse_address = _sys.platform != "win32"
     daemon_threads = True
 
     def server_bind(self):
