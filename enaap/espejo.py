@@ -100,6 +100,70 @@ def duplicados(mios: list, presentes: set | None = None) -> list:
     return sobran
 
 
+def lapida(rec, por_usuario: bool) -> dict:
+    """Lo que se recuerda de un espejo borrado, para que ni su original ni sus copias lo reaparezcan."""
+    ext = rec.externo or {}
+    ud = uid_dia(rec)
+    return {"fuente": ext.get("fuente", ""), "clave": ext.get("clave", ""),
+            "uid_dia": list(ud) if ud else None,
+            "ct": list(clave_tiempo(rec.titulo, rec.inicio_dt)) if rec.inicio_dt else None,
+            "enlaces": [v for k, v in (rec.enlaces or {}).items() if k in ("google", "outlook") and isinstance(v, str)],
+            "usuario": bool(por_usuario)}
+
+
+class Bloqueo:
+    """Decide si un evento externo es resto de algo borrado.
+    * Lo que TU borraste en Enaap no vuelve (mismo evento, mismo dia).
+    * Lo que se descarto solo (lo borraron o movieron en su calendario) se ignora 2 h solo si lo trae
+      OTRO calendario con el mismo identificador: es la vista atrasada (Thunderbird suscrito a Google).
+      Una reunion recreada trae otro identificador y si aparece; nunca se bloquea por titulo.
+    * Las copias que Enaap dejo en otros calendarios se reconocen por su id, no por su titulo."""
+    VENTANA = timedelta(hours=2)
+
+    def __init__(self, lapidas: dict, ahora: datetime):
+        self.ids, self.enlaces = set(lapidas), set()
+        self.claves_usuario, self.uids = set(), set()       # lo que borraste tu: no vuelve
+        self.atrasadas: dict = {}                            # uid+dia -> fuentes que ya confirmaron el borrado
+        for lap in lapidas.values():
+            self.enlaces.update(lap.get("enlaces") or [])
+            if not lap.get("clave"):
+                continue
+            if lap.get("usuario"):
+                self.claves_usuario.add(lap["clave"])
+                if lap.get("uid_dia"):
+                    self.uids.add(tuple(lap["uid_dia"]))
+                continue
+            try:
+                t = datetime.fromisoformat(lap.get("t", ""))
+            except ValueError:
+                continue
+            if ahora - t > self.VENTANA or not lap.get("uid_dia"):
+                continue
+            self.atrasadas.setdefault(tuple(lap["uid_dia"]), set()).add(lap.get("fuente", ""))
+
+    def copia_borrada(self, ev: dict) -> bool:
+        """Copia que Enaap dejo en otro calendario de un recordatorio ya borrado."""
+        uid = ev.get("uid") or ""
+        # Google arma el iCalUID con el id del evento: asi se reconoce la copia vista desde Thunderbird
+        return (ev.get("enaap_id") in self.ids or uid.split("@")[0] in self.ids or uid.split("@")[0] in self.enlaces
+                or ev.get("id") in self.enlaces or ev.get("entry_id") in self.enlaces)
+
+    def __call__(self, ev: dict) -> bool:
+        if self.copia_borrada(ev):
+            return True
+        if clave(ev) in self.claves_usuario:
+            return True
+        ud = uid_dia(ev)
+        if not ud:
+            return False
+        if ud in self.uids:
+            return True
+        # borrado hace poco en su calendario: solo se ignora la vista ATRASADA de otro calendario; si el
+        # mismo calendario la vuelve a traer (la regresaste a ese dia), aparece al instante
+        fuentes = self.atrasadas.get(ud)
+        return bool(fuentes) and (ev.get("fuente") or "google") not in fuentes
+
+
 def destinos_para(fuente: str, disponibles: list[str], copiar: bool) -> list[str]:
     """Adonde va el espejo: siempre este equipo (y la red); a los demas calendarios si se pide.
     Nunca de vuelta al calendario de origen."""
@@ -112,7 +176,7 @@ def destinos_para(fuente: str, disponibles: list[str], copiar: bool) -> list[str
 
 
 def plan(eventos: list[dict], espejos: list, propios_claves: set, ahora: datetime, dias: int,
-         fuentes_ok: set, ventana_lectura: tuple[datetime, datetime] | None = None) -> dict:
+         fuentes_ok: set, ventana_lectura: tuple[datetime, datetime] | None = None, bloqueado=None) -> dict:
     """Que hacer: {"crear": [ev], "actualizar": [(rec, ev)], "descartar": [rec]}.
 
     espejos: recordatorios con `externo`. propios_claves: claves (titulo, hora) de lo demas de Enaap
@@ -137,6 +201,8 @@ def plan(eventos: list[dict], espejos: list, propios_claves: set, ahora: datetim
                 actualizar.append((rec, ev))
             continue
         if fin < ahora - timedelta(minutes=30) or ev["inicio"] > limite or es_copia_atendida(ev.get("titulo", "")):
+            continue
+        if bloqueado is not None and bloqueado(ev):            # resto de algo ya borrado
             continue
         ct = clave_tiempo(ev.get("titulo", ""), ev["inicio"])
         ud = uid_dia(ev)

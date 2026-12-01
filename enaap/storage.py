@@ -154,10 +154,10 @@ class AlmacenLocal:
             items.append(rec)
             self.guardar_todos(items)
 
-    def eliminar(self, rec_id: str) -> None:
+    def eliminar(self, rec_id: str, info: Optional[dict] = None) -> None:
         with self._lock:
             self.guardar_todos([r for r in self._todos() if r.id != rec_id])
-            self._anotar_borrado(rec_id)
+            self._anotar_borrado(rec_id, info)
 
     # lo borrado se recuerda: asi una copia vieja (carpeta de red) no lo hace reaparecer
     @property
@@ -165,16 +165,28 @@ class AlmacenLocal:
         return self.ruta.with_name(self.ruta.stem + "_borrados.json")
 
     def borrados(self) -> set[str]:
-        with self._lock:
-            return set(_leer_json(self._ruta_borrados, {}))
+        return set(self.lapidas())
 
-    def _anotar_borrado(self, rec_id: str) -> None:
-        d = _leer_json(self._ruta_borrados, {})
-        if not isinstance(d, dict):
-            d = {}
-        d[rec_id] = datetime.now().isoformat(timespec="seconds")
+    def lapidas(self) -> dict[str, dict]:
+        """{id: {"t": cuando, ...datos del espejo borrado}} (cacheado: se consulta en cada vuelta)."""
+        with self._lock:
+            try:
+                st = self._ruta_borrados.stat()
+                firma = (st.st_size, st.st_mtime_ns)
+            except OSError:
+                return {}
+            if getattr(self, "_firma_lap", None) != firma:
+                d = _leer_json(self._ruta_borrados, {})
+                self._lap = {k: (v if isinstance(v, dict) else {"t": v}) for k, v in (d or {}).items()} \
+                    if isinstance(d, dict) else {}
+                self._firma_lap = firma
+            return dict(self._lap)
+
+    def _anotar_borrado(self, rec_id: str, info: Optional[dict] = None) -> None:
+        d = dict(self.lapidas())
+        d[rec_id] = dict(info or {}, t=datetime.now().isoformat(timespec="seconds"))
         if len(d) > 5000:                                   # los mas recientes
-            d = dict(sorted(d.items(), key=lambda kv: kv[1])[-5000:])
+            d = dict(sorted(d.items(), key=lambda kv: kv[1].get("t", ""))[-5000:])
         _escribir_json(self._ruta_borrados, d)
 
 
@@ -471,9 +483,12 @@ class Agenda:
         rec.marcar_hecho(hecho, self.cfg.usuario)
         self.guardar(rec) if publicar else self.guardar_local(rec)
 
-    def eliminar_local(self, rec: Recordatorio) -> None:
+    def eliminar_local(self, rec: Recordatorio, info: Optional[dict] = None) -> None:
         with self.lock:
-            self.local.eliminar(rec.id)
+            try:
+                self.local.eliminar(rec.id, info)
+            except TypeError:                       # almacenes simples (pruebas) sin lapidas
+                self.local.eliminar(rec.id)
 
     def eliminar_remoto(self, rec: Recordatorio) -> list[str]:
         errores = []

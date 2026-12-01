@@ -1913,8 +1913,16 @@ class Panel(QWidget):
 
     def _eliminar_rec(self):
         r = self._rec_sel()
-        if r and QMessageBox.question(self, "Eliminar", f"¿Eliminar «{r.titulo}» de todos los lugares enlazados?") \
-                == QMessageBox.Yes:
+        if not r:
+            return
+        if r.externo:                            # reunion sincronizada: el original es de su calendario
+            from ..espejo import NOMBRE
+            cal = NOMBRE.get(r.externo.get("fuente"), "su calendario")
+            texto = (f"¿Quitar «{r.titulo}» de Enaap?\n\nNo volverá a aparecer en Enaap, pero la reunión "
+                     f"sigue en {cal}. Si quieres cancelarla para todos, hazlo en {cal}.")
+        else:
+            texto = f"¿Eliminar «{r.titulo}» de todos los lugares enlazados?"
+        if QMessageBox.question(self, "Eliminar", texto) == QMessageBox.Yes:
             self.n.eliminar(r)
 
     def refrescar_recs(self):

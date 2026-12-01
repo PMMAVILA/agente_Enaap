@@ -76,9 +76,33 @@ def test_lectura_vacia_no_borra(tmp_path, monkeypatch):
     n.eventos_thunderbird = [_ev("Comité", 2)]
     n._fuentes_ok = {"thunderbird"}
     n._espejar_externos()
-    n.eventos_thunderbird = []                     # perfil movido, permiso vencido…
+    # perfil movido: la lectura «sale bien» pero vacia y sin calendario encontrado -> no se borra nada
+    import threading
+
+    class _Ya:
+        def __init__(self, target=None, **k):
+            self.t = target
+
+        def start(self):
+            self.t()
+    monkeypatch.setattr(threading, "Thread", _Ya)
+    monkeypatch.setattr(n, "perfiles_thunderbird", lambda: [])
+    n.cfg.agenda_thunderbird = True
+    n.refrescar_agenda_thunderbird()
+    assert n.eventos_thunderbird == [] and "thunderbird" not in n._fuentes_ok
     n._espejar_externos()
     assert len([x for x in n.agenda.mis_recordatorios() if x.externo]) == 1
+
+
+def test_lectura_buena_y_vacia_si_borra(tmp_path, monkeypatch):
+    """Borraste la ultima reunion de Google: la lectura salio bien y vino vacia -> el espejo se va."""
+    n = _nucleo(tmp_path, monkeypatch)
+    n.eventos_google = [dict(_ev("Comité", 2, "google", "c@google.com"), id="g1")]
+    n._fuentes_ok = {"google"}
+    n._espejar_externos()
+    n.eventos_google = []
+    n._espejar_externos()
+    assert [x for x in n.agenda.mis_recordatorios() if x.externo] == []
 
 
 def test_marcar_atendido_un_evento_externo(tmp_path, monkeypatch):
@@ -177,3 +201,40 @@ def test_copia_vieja_no_tapa_la_reunion_vigente(tmp_path, monkeypatch):
     n._espejar_externos()
     daily = [r for r in n.agenda.mis_recordatorios() if r.externo and r.titulo == "Daily"]
     assert len(daily) == 1 and daily[0].externo["fuente"] == "google"
+
+
+def test_borrada_por_ti_no_vuelve_y_la_que_regresa_de_dia_si(tmp_path, monkeypatch):
+    n = _nucleo(tmp_path, monkeypatch)
+    a = dict(_ev("Cliente", 2, "google", "a@google.com"), id="ga")
+    b = dict(_ev("Proveedor", 3, "google", "b@google.com"), id="gb")
+    n.eventos_google = [a, b]
+    n._fuentes_ok = {"google"}
+    n._espejar_externos()
+    ra = next(r for r in n.agenda.mis_recordatorios() if r.titulo == "Cliente")
+    n.eliminar(ra)                                            # la quitaste de Enaap a mano
+    for _ in range(2):
+        n._espejar_externos()
+    assert not [r for r in n.agenda.mis_recordatorios() if r.titulo == "Cliente"]
+    assert not [e for e in n.eventos_externos() if e["titulo"] == "Cliente"]
+    # «Proveedor» se mueve a mañana y luego vuelve a hoy: aparece al instante
+    manana = dict(b, inicio=b["inicio"] + timedelta(days=1), fin=b["fin"] + timedelta(days=1))
+    n.eventos_google = [a, manana]
+    n._espejar_externos()
+    n.eventos_google = [a, b]
+    n._espejar_externos()
+    prov = [r for r in n.agenda.mis_recordatorios() if r.titulo == "Proveedor"]
+    assert len(prov) == 1 and prov[0].inicio_dt == b["inicio"]
+
+
+def test_vista_atrasada_de_thunderbird_no_revive_lo_borrado(tmp_path, monkeypatch):
+    n = _nucleo(tmp_path, monkeypatch)
+    g = dict(_ev("Comité", 2, "google", "c@google.com"), id="gc")
+    t = _ev("Comité", 2, "thunderbird", "c@google.com")
+    otro = dict(_ev("Otro", 5, "google", "o@google.com"), id="go")
+    n.eventos_google, n.eventos_thunderbird = [g, otro], [t]
+    n._fuentes_ok = {"google", "thunderbird"}
+    n._espejar_externos()
+    n.eventos_google = [otro]                    # borrada en Google; Thunderbird aun no se entera
+    n._espejar_externos()
+    n._espejar_externos()
+    assert not [r for r in n.agenda.mis_recordatorios() if r.titulo == "Comité" and r.pendiente]

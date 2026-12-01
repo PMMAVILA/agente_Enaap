@@ -1417,8 +1417,16 @@ class Nucleo(QObject):
         self.decir.emit(f"↻ Programé el siguiente: {rec.titulo} — {sig:%d/%m %H:%M}", 5)
         return nuevo
 
-    def eliminar(self, rec: Recordatorio) -> None:
-        self.agenda.eliminar_local(rec)
+    def eliminar(self, rec: Recordatorio, por_usuario: bool = True) -> None:
+        """Borra un recordatorio y sus copias. Si es una reunion sincronizada, se recuerda (lapida) para
+        que su original o una copia que tarda en irse no la vuelvan a traer."""
+        info = None
+        if rec.externo:
+            from .espejo import lapida
+            info = lapida(rec, por_usuario)
+        elif any(isinstance(rec.enlaces.get(k), str) for k in ("google", "outlook")):
+            info = {"enlaces": [v for k, v in rec.enlaces.items() if k in ("google", "outlook") and isinstance(v, str)]}
+        self.agenda.eliminar_local(rec, info)
         self._en_fondo(lambda: (lambda e: e and self.error.emit("; ".join(e)))(
             self.agenda.eliminar_remoto(rec)))
         self._cambio()
@@ -2605,9 +2613,11 @@ class Nucleo(QObject):
                 self.eventos_google_error = ""
                 self._fuentes_ok.add("google")
             except PermissionError as e:            # permiso vencido o revocado: avisar una vez
+                self._fuentes_ok.discard("google")
                 self.eventos_google_error = "permiso vencido: vuelve a conectar"
                 self.decir.emit(str(e), 15)
             except Exception as e:
+                self._fuentes_ok.discard("google")
                 self.eventos_google_error = str(e)
             self.agenda_google_cambio.emit()
         threading.Thread(target=tarea, name="enaap-agenda", daemon=True).start()
@@ -2628,6 +2638,7 @@ class Nucleo(QObject):
                 self.eventos_outlook = cal.eventos(hoy - timedelta(days=7), hoy + timedelta(days=60))
                 self._fuentes_ok.add("outlook")
             except Exception:
+                self._fuentes_ok.discard("outlook")
                 traceback.print_exc()
             self.agenda_google_cambio.emit()
         self._en_fondo(tarea, pool=self.pool_correo)       # COM de Outlook en su hilo
@@ -2693,11 +2704,16 @@ class Nucleo(QObject):
             from .calendario_tb import leer_eventos
             try:
                 hoy = datetime.now()
-                self.eventos_thunderbird = leer_eventos(self.perfiles_thunderbird(),
-                                                        hoy - timedelta(days=7), hoy + timedelta(days=60))
+                perfiles = self.perfiles_thunderbird()
+                self.eventos_thunderbird = leer_eventos(perfiles, hoy - timedelta(days=7), hoy + timedelta(days=60))
                 self.eventos_thunderbird_error = ""
-                self._fuentes_ok.add("thunderbird")
+                # una lectura vacia solo vale si se encontro el calendario (perfil movido = no borrar nada)
+                if perfiles:
+                    self._fuentes_ok.add("thunderbird")
+                else:
+                    self._fuentes_ok.discard("thunderbird")
             except Exception as e:
+                self._fuentes_ok.discard("thunderbird")
                 traceback.print_exc()
                 self.eventos_thunderbird_error = str(e)
             self.agenda_google_cambio.emit()
@@ -2786,6 +2802,12 @@ class Nucleo(QObject):
         return f"{rec.id}@agente-enaap"
 
     # ------------------------------------------------------------------ avisos de eventos externos
+    def _lapidas(self) -> dict:
+        try:
+            return self.agenda.local.lapidas()
+        except AttributeError:
+            return {}
+
     def _externos_crudos(self) -> list[dict]:
         """Eventos de Google, Outlook y Thunderbird que no son copia de un recordatorio de Enaap."""
         mios = self.agenda.mis_recordatorios()
@@ -2795,11 +2817,17 @@ class Nucleo(QObject):
         uids = {(r.ical_uid.lower(), f"{r.inicio_dt:%Y%m%d}") for r in mios
                 if r.ical_uid and not r.externo and r.inicio_dt}
         de_outlook = {r.enlaces.get("outlook") for r in mios if r.enlaces.get("outlook")}
+        de_google = {r.enlaces.get("google") for r in mios if isinstance(r.enlaces.get("google"), str)}
+        from .espejo import Bloqueo
+        borrado = Bloqueo(self._lapidas(), datetime.now())
         out = []
         for ev in self.eventos_google + self.eventos_outlook + self.eventos_thunderbird:
             uid = ev.get("uid", "") or ""
+            if borrado.copia_borrada(ev):                # copia de algo ya borrado que tarda en irse
+                continue
             if ev.get("enaap_id") in propios or (uid and (uid.lower(), f"{ev['inicio']:%Y%m%d}") in uids) \
-                    or uid.split("@")[0] in propios or ev.get("entry_id") in de_outlook:
+                    or uid.split("@")[0] in propios or ev.get("entry_id") in de_outlook \
+                    or uid.split("@")[0] in de_google:          # copia de Enaap en Google vista desde Thunderbird
                 continue
             out.append(ev)
         return out
@@ -2812,8 +2840,10 @@ class Nucleo(QObject):
         uids = {u for u in (uid_dia(r) for r in mios if r.externo) if u}
         en_enaap = {clave_tiempo(r.titulo, r.inicio_dt) for r in mios if r.inicio_dt and r.estado != "reasignado"}
         out, vistos = [], set()
+        from .espejo import Bloqueo
+        bloq = Bloqueo(self._lapidas(), datetime.now())
         for ev in self._externos_crudos():
-            if clave(ev) in espejos or es_copia_atendida(ev.get("titulo", "")) or uid_dia(ev) in uids:
+            if clave(ev) in espejos or es_copia_atendida(ev.get("titulo", "")) or uid_dia(ev) in uids or bloq(ev):
                 continue
             ct = clave_tiempo(ev["titulo"], ev["inicio"])
             if ct in en_enaap or ct in vistos:      # copia de algo de Enaap, o el mismo evento en dos calendarios
@@ -2835,12 +2865,10 @@ class Nucleo(QObject):
             crudos = self._externos_crudos()
             sobran = E.duplicados(mios, {E.clave(ev) for ev in crudos})   # repetidos: se deja uno
             for rec in sobran:
-                self.eliminar(rec)
-            # solo se descarta lo que falta en una fuente que se leyo bien y trajo eventos (una lectura
-            # vacia por un perfil movido o un permiso vencido no debe borrar nada)
-            con_eventos = {f for f, lista in (("google", self.eventos_google), ("outlook", self.eventos_outlook),
-                                              ("thunderbird", self.eventos_thunderbird)) if lista}
-            ok = set(self._fuentes_ok) & con_eventos
+                self.eliminar(rec, por_usuario=False)
+            # solo se descarta lo que falta en una fuente cuya ULTIMA lectura salio bien (un error, un
+            # permiso vencido o un perfil movido sacan la fuente de _fuentes_ok: no se borra nada)
+            ok = set(self._fuentes_ok)
             cambios = len(sobran)
             fuera = {r.id for r in sobran}
             for _ in range(2):           # 2da vuelta: lo descartado ya no tapa al evento vigente
@@ -2848,11 +2876,12 @@ class Nucleo(QObject):
                 espejos = [r for r in vivos if r.externo]
                 propios = {E.clave_tiempo(r.titulo, r.inicio_dt) for r in vivos
                            if r.inicio_dt and r.estado != "reasignado"}
-                p = E.plan(crudos, espejos, propios, ahora, self.cfg.dias_sincronizar, ok)
+                bloq = E.Bloqueo(self._lapidas(), ahora)
+                p = E.plan(crudos, espejos, propios, ahora, self.cfg.dias_sincronizar, ok, bloqueado=bloq)
                 if not p["descartar"]:
                     break
                 for rec in p["descartar"]:          # lo borraron o cancelaron en su calendario
-                    self.eliminar(rec)
+                    self.eliminar(rec, por_usuario=False)
                     fuera.add(rec.id)
                     cambios += 1
             for ev in p["crear"]:
