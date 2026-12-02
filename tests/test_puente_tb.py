@@ -7,7 +7,7 @@ import zipfile
 
 import pytest
 
-from enaap.puente_tb import MAX_INTENTOS, Puente
+from enaap.puente_tb import MAX_INTENTOS, VERSION, Puente
 
 
 def _get(p, token):
@@ -195,6 +195,79 @@ def test_pocos_por_vuelta_y_actualiza_el_instalado(tmp_path):
     otro = tmp_path / "otro"
     otro.mkdir()
     assert p.actualizar_instalados([perfil, otro]) == [perfil]
-    assert _json.loads(zipfile.ZipFile(viejo).read("manifest.json"))["version"] == "1.1"
+    assert _json.loads(zipfile.ZipFile(viejo).read("manifest.json"))["version"] == VERSION
     assert not (otro / "extensions").exists()                  # donde no estaba, no se instala
     assert p.actualizar_instalados([perfil]) == []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="sin Node para ejecutar el complemento")
+@pytest.mark.parametrize("modo", ["analizar", "limpiar"])
+def test_repetidos_de_la_bandeja(tmp_path, modo):
+    """Solo cuenta como repetido el MISMO correo (Message-ID y fecha) que esta en otra carpeta; analizar no
+    toca nada; limpiar mueve a la Papelera (nunca borra) y jamas toca una cuenta de Gmail."""
+    import json as _json
+    p = Puente(tmp_path)
+    assert p.iniciar()
+    try:
+        if modo == "limpiar":
+            p.repetidos = {"estado": "listo", "resultado": {}}
+        p.pedir_repetidos(modo)
+        js = zipfile.ZipFile(p.armar_complemento()).read("background.js").decode()
+        js = js.replace("\nvueltas();", "\nciclo();")
+        simulado = """
+const borrados = [];
+const consultas = [];
+const D = (s) => new Date(s);
+const MSG = {
+  f_in:  [{ id: 1, headerMessageId: "a@x", date: D("2026-08-01T10:00:00Z"), subject: "Factura agosto", read: true },
+          { id: 2, headerMessageId: "b@x", date: D("2026-08-02T10:00:00Z"), subject: "Solo en bandeja", read: true },
+          { id: 3, headerMessageId: "c@x", date: D("2026-08-03T10:00:00Z"), subject: "Mismo id, otra fecha", read: true }],
+  f_pro: [{ id: 11, headerMessageId: "a@x", date: D("2026-08-01T10:00:00Z"), subject: "Factura agosto" },
+          { id: 13, headerMessageId: "c@x", date: D("2026-07-01T10:00:00Z"), subject: "Otro" }],
+  f_tra: [{ id: 21, headerMessageId: "b@x", date: D("2026-08-02T10:00:00Z") }],
+  g_in:  [{ id: 31, headerMessageId: "g@x", date: D("2026-08-05T10:00:00Z"), subject: "Gmail" }],
+  g_lab: [{ id: 41, headerMessageId: "g@x", date: D("2026-08-05T10:00:00Z") }],
+};
+globalThis.messenger = {
+  accounts: { list: async () => [
+    { id: "a1", name: "Trabajo", folders: [
+      { id: "f_in", name: "Inbox", path: "/INBOX", type: "inbox", subFolders: [
+        { id: "f_pro", name: "Proyectos", path: "/INBOX/Proyectos", subFolders: [] }] },
+      { id: "f_tra", name: "Papelera", path: "/Trash", type: "trash", subFolders: [] }] },
+    { id: "a2", name: "Gmail", folders: [
+      { id: "g_in", name: "Inbox", path: "/INBOX", type: "inbox", subFolders: [] },
+      { id: "g_root", name: "[Gmail]", path: "/[Gmail]", subFolders: [
+        { id: "g_lab", name: "Clientes", path: "/Clientes", subFolders: [] }] }] }] },
+  messages: {
+    list: async (f) => { consultas.push(f); return { messages: MSG[f] || [] }; },
+    continueList: async () => ({ messages: [] }),
+    query: async () => ({ messages: [] }),
+    update: async () => {},
+    delete: async (ids, skipTrash) => { if (skipTrash) throw new Error("nunca sin Papelera"); borrados.push(...ids); },
+  },
+  messageDisplay: { open: async () => {} },
+};
+""" + js + """
+setTimeout(() => { console.log(JSON.stringify(borrados)); }, 2500);
+"""
+        f = tmp_path / "prueba.mjs"
+        f.write_text(simulado)
+        out = subprocess.run(["node", str(f)], capture_output=True, text=True, timeout=30)
+        borrados = _json.loads(out.stdout.strip().splitlines()[-1])
+        est = p.estado_repetidos()
+        assert est["estado"] == ("listo" if modo == "analizar" else "hecho"), (est, out.stderr)
+        res = est["resultado"]
+        trabajo = next(c for c in res["cuentas"] if c["nombre"] == "Trabajo")
+        gmail = next(c for c in res["cuentas"] if c["nombre"] == "Gmail")
+        assert trabajo["repetidos"] == 1 and trabajo["por_carpeta"] == {"Proyectos": 1} and trabajo["bandeja"] == 3
+        assert gmail["gmail"] and gmail["repetidos"] == 1
+        assert res["muestra"][0]["asunto"] == "Factura agosto"
+        assert borrados == ([] if modo == "analizar" else [1])     # solo la copia de la Bandeja de Trabajo
+    finally:
+        p.detener()
+
+
+def test_limpiar_exige_revisar_antes(tmp_path):
+    p = Puente(tmp_path)
+    with pytest.raises(ValueError):
+        p.pedir_repetidos("limpiar")

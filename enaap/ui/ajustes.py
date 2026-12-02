@@ -1081,10 +1081,19 @@ class FormAjustes(QWidget):
         b_carp = _boton("Abrir carpeta del complemento")
         b_carp.clicked.connect(self._carpeta_puente_tb)
         f.addRow("", _fila(b_inst, b_carp, "stretch"))
+        b_rep = _boton("Revisar correos repetidos en la Bandeja…")
+        b_rep.setToolTip("Si Thunderbird se cerró a la fuerza y reaparecieron en la Bandeja de entrada correos que "
+                         "tus reglas ya habían movido a carpetas: los encuentra y, si confirmas, los pasa a la Papelera")
+        b_rep.clicked.connect(self._repetidos_tb)
+        f.addRow("", _fila(b_rep, "stretch"))
         poner("correo", g)
         self._t_puente = QTimer(self, interval=3000, timeout=self._estado_puente_tb)
         self._t_puente.start()
         self._estado_puente_tb()
+
+    def _repetidos_tb(self):
+        from .repetidos_tb import DialogoRepetidos
+        DialogoRepetidos(self).exec()
 
     def _estado_puente_tb(self):
         from .. import puente_tb

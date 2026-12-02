@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 
 ID_COMPLEMENTO = "enaap@agente-enaap"
 PUERTOS = range(47615, 47630)
-VERSION = "1.1"
+VERSION = "1.2"
 MAX_INTENTOS = 8                     # si no aparece en su carpeta tras unas vueltas, se deja
 POR_VUELTA = 5                       # pocos por vez: Thunderbird nunca se queda pensando
 
@@ -66,6 +66,9 @@ class Puente:
         self.ultimo_contacto = 0.0
         self.version_complemento = ""
         self._srv = None
+        # repetidos en la Bandeja de entrada: {"id", "modo": analizar|limpiar, "estado", "progreso", "resultado"}
+        self.repetidos: dict = {"estado": "inactivo"}
+        self._id_tarea = 0
 
     # ------------------------------------------------------------------ cola
     def _leer(self, nombre, defecto):
@@ -102,6 +105,26 @@ class Puente:
             if carpeta:
                 self.carpetas[message_id] = carpeta
             self._guardar_cola()
+
+    # ------------------------------------------------------------------ repetidos (Bandeja de entrada)
+    def pedir_repetidos(self, modo: str = "analizar") -> int:
+        """Pide al complemento revisar (analizar) o mover a la Papelera (limpiar) los correos de la Bandeja
+        de entrada que ya estan en otra carpeta. Limpiar solo se acepta despues de un analisis."""
+        with self._lock:
+            if modo == "limpiar" and self.repetidos.get("estado") != "listo":
+                raise ValueError("Primero hay que revisar los repetidos")
+            self._id_tarea += 1
+            self.repetidos = {"id": self._id_tarea, "modo": modo, "estado": "pedido", "progreso": "",
+                              "resultado": self.repetidos.get("resultado") if modo == "limpiar" else None}
+            return self._id_tarea
+
+    def estado_repetidos(self) -> dict:
+        with self._lock:
+            return dict(self.repetidos)
+
+    def cancelar_repetidos(self) -> None:
+        with self._lock:
+            self.repetidos = {"estado": "inactivo"}
 
     @property
     def conectado(self) -> bool:
@@ -141,6 +164,10 @@ class Puente:
                     abrir = list(puente.abrir)[:2]
                     datos = {"leer": leer, "abrir": abrir,
                              "carpetas": {m: puente.carpetas[m] for m in leer + abrir if m in puente.carpetas}}
+                    if puente.repetidos.get("estado") == "pedido":
+                        datos["tarea"] = {"tipo": "repetidos", "id": puente.repetidos["id"],
+                                          "modo": puente.repetidos["modo"]}
+                        puente.repetidos["estado"] = "en_curso"
                 self._ok(datos)
 
             def do_POST(self):
@@ -149,9 +176,20 @@ class Puente:
                     d = json.loads(self.rfile.read(min(largo, 2_000_000)) or b"{}")
                 except ValueError:
                     return self._ok({"error": "json"}, 400)
-                if urlparse(self.path).path != "/hecho" or not self._clave(d.get("token")):
+                ruta = urlparse(self.path).path
+                if ruta not in ("/hecho", "/repetidos") or not self._clave(d.get("token")):
                     return self._ok({"error": "no"}, 403)
                 puente.ultimo_contacto = time.time()
+                if ruta == "/repetidos":                      # avance o resultado de la revision
+                    with puente._lock:
+                        if d.get("id") == puente.repetidos.get("id"):
+                            for k in ("estado", "progreso", "resultado", "error"):
+                                if k in d:
+                                    puente.repetidos[k] = d[k]
+                            cancelar = puente.repetidos.get("estado") == "inactivo"
+                        else:
+                            cancelar = True                   # tarea vieja o cancelada: el complemento para
+                    return self._ok({"ok": True, "cancelar": cancelar})
                 with puente._lock:
                     for mid in d.get("leer") or []:
                         puente.leer.pop(mid, None)
@@ -201,12 +239,13 @@ class Puente:
         manifest = {
             "manifest_version": 2,
             "name": "Agente Enaap",
-            "description": "Marca como leídos en Thunderbird los correos que atiendes en Agente Enaap.",
+            "description": "Marca como leídos en Thunderbird los correos que atiendes en Agente Enaap y limpia "
+                           "los repetidos de la Bandeja de entrada (solo cuando tú lo pides).",
             "version": VERSION,
             "author": "Agente Enaap",
             "applications": {"gecko": {"id": ID_COMPLEMENTO, "strict_min_version": "115.0"}},
             "background": {"scripts": ["background.js"]},
-            "permissions": ["messagesRead", "messagesUpdate", "accountsRead", "http://127.0.0.1/*"],
+            "permissions": ["messagesRead", "messagesUpdate", "messagesDelete", "accountsRead", "http://127.0.0.1/*"],
         }
         with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
@@ -333,6 +372,10 @@ async function ciclo() {
     }
     if (!datos) return;
   }
+  if (datos.tarea && datos.tarea.tipo === "repetidos") {
+    try { await tareaRepetidos(datos.tarea); }
+    catch (e) { await avisar(datos.tarea, { estado: "error", error: String(e) }); }
+  }
   const pistas = datos.carpetas || {};
   const leidos = [], noEncontrados = [], abiertos = [];
   for (const mid of (datos.leer || []).slice(0, 5)) {
@@ -364,6 +407,103 @@ async function ciclo() {
       });
     } catch (e) { /* se reenvia en el siguiente ciclo */ }
   }
+}
+
+// ---------------------------------------------------------------- repetidos en la Bandeja de entrada
+// Un correo de la Bandeja de entrada es «repetido» si el MISMO correo (mismo Message-ID y misma fecha)
+// esta en otra carpeta de la misma cuenta. Analizar no toca nada; limpiar mueve a la Papelera solo esas
+// copias de la Bandeja (se pueden recuperar). Las cuentas de Gmail solo se analizan: ahi borrar desde la
+// Bandeja elimina el correo de todas sus etiquetas.
+const NO_DESTINO = ["trash", "junk", "drafts", "templates", "outbox", "sent"];
+
+function esGmail(carpetas) {
+  return carpetas.some((f) => /\\[(gmail|google mail)\\]/i.test(f.path || "") || /\\[(gmail|google mail)\\]/i.test(f.name || ""));
+}
+
+function tipoDe(f) {
+  const usos = f.specialUse || [];
+  return f.type || usos[0] || "";
+}
+
+async function avisar(tarea, datos) {
+  try {
+    const r = await fetch(`${BASE}/repetidos`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.assign({ token: TOKEN, id: tarea.id }, datos)),
+    });
+    const j = await r.json();
+    return !j.cancelar;
+  } catch (e) { return true; }
+}
+
+async function mensajesDe(f) {
+  let pagina = await messenger.messages.list(f.id !== undefined ? f.id : f);
+  const out = [];
+  while (true) {
+    for (const m of pagina.messages) out.push(m);
+    if (!pagina.id) break;
+    await dormir(15);                                     // deja respirar a la ventana de Thunderbird
+    pagina = await messenger.messages.continueList(pagina.id);
+  }
+  return out;
+}
+
+function clave(m) {
+  const d = m.date instanceof Date ? m.date.getTime() : new Date(m.date).getTime();
+  return `${m.headerMessageId || ""}|${Math.floor(d / 60000)}`;   // misma fecha al minuto
+}
+
+async function tareaRepetidos(tarea) {
+  const resumen = { cuentas: [], total: 0, muestra: [], movidos: 0 };
+  const ids = [];
+  for (const a of await messenger.accounts.list()) {
+    let fs = a.folders;
+    if (!fs && a.rootFolder) fs = a.rootFolder.subFolders || [];
+    const todas = aplanar(fs, []);
+    const bandejas = todas.filter((f) => tipoDe(f) === "inbox");
+    if (!bandejas.length) continue;
+    const gmail = esGmail(todas);
+    const otras = todas.filter((f) => !bandejas.includes(f) && !NO_DESTINO.includes(tipoDe(f))
+      && !/^(all mail|todos|importantes?|important|destacados|starred)$/i.test(f.name || ""));
+    const enCarpeta = new Map();                          // clave -> nombre de la carpeta
+    let n = 0;
+    for (const f of otras) {
+      if (!(await avisar(tarea, { estado: "en_curso", progreso: `${a.name}: leyendo «${f.name}»` }))) return;
+      for (const m of await mensajesDe(f)) {
+        if (m.headerMessageId && !enCarpeta.has(clave(m))) enCarpeta.set(clave(m), f.name);
+      }
+      if (++n % 3 === 0) await dormir(30);
+    }
+    const cuenta = { nombre: a.name, gmail, bandeja: 0, repetidos: 0, por_carpeta: {} };
+    for (const b of bandejas) {
+      if (!(await avisar(tarea, { estado: "en_curso", progreso: `${a.name}: revisando la Bandeja de entrada` }))) return;
+      for (const m of await mensajesDe(b)) {
+        cuenta.bandeja += 1;
+        const donde = m.headerMessageId ? enCarpeta.get(clave(m)) : undefined;
+        if (!donde) continue;
+        cuenta.repetidos += 1;
+        cuenta.por_carpeta[donde] = (cuenta.por_carpeta[donde] || 0) + 1;
+        if (resumen.muestra.length < 300) {
+          resumen.muestra.push({ asunto: m.subject || "(sin asunto)", de: m.author || "",
+            fecha: (m.date instanceof Date ? m.date : new Date(m.date)).toISOString(), carpeta: donde, cuenta: a.name });
+        }
+        if (!gmail) ids.push(m.id);
+      }
+    }
+    resumen.total += cuenta.repetidos;
+    resumen.cuentas.push(cuenta);
+  }
+  if (tarea.modo !== "limpiar") {
+    await avisar(tarea, { estado: "listo", progreso: "", resultado: resumen });
+    return;
+  }
+  for (let i = 0; i < ids.length; i += 50) {              // a la Papelera, de a 50
+    if (!(await avisar(tarea, { estado: "en_curso", progreso: `Moviendo a la Papelera: ${i} de ${ids.length}` }))) return;
+    await messenger.messages.delete(ids.slice(i, i + 50), false);
+    resumen.movidos += Math.min(50, ids.length - i);
+    await dormir(200);
+  }
+  await avisar(tarea, { estado: "hecho", progreso: "", resultado: resumen });
 }
 
 async function vueltas() {
