@@ -235,8 +235,9 @@ class Panel(QWidget):
 
         from . import tema
         self._cristal = tema.es_cristal()
-        if self._cristal:
-            # cristal: cabecera (marca, buscador al centro, acciones) y menu vertical flotante a la izquierda
+        self._dock = tema.usa_dock()
+        if self._dock:
+            # cristal / medianoche: cabecera (marca, buscador al centro, acciones) y menu vertical flotante a la izquierda
             from .cristal import Dock
             ha.removeWidget(self.b_buscar)
             self.b_buscar.setText("  Pregúntale a Enaap o busca…   Ctrl+K")
@@ -285,7 +286,7 @@ class Panel(QWidget):
         self.tabs.setDocumentMode(True)
         self.tabs.currentChanged.connect(self._pestana_cambio)
         dv.addWidget(self.tabs, 1)
-        if self._cristal:
+        if self._dock:
             cuerpo = QHBoxLayout()
             cuerpo.setContentsMargins(14, 6, 0, 0)
             cuerpo.setSpacing(0)
@@ -320,12 +321,67 @@ class Panel(QWidget):
 
     def paintEvent(self, e):
         if getattr(self, "_cristal", False):
+            if e.rect() == self.rect():
+                self._camino_esm = None                      # repintado completo: paneles al dia
             from PySide6.QtGui import QPainter
             from .tema import pintar_fondo
             p = QPainter(self)
             pintar_fondo(p, self.rect())
+            from .tema import actual
+            if actual() == "paisaje":
+                self._esmerilar(p)
             return
         super().paintEvent(e)
+
+    def _esmerilar(self, p):
+        """Vidrio esmerilado: detras de cada panel se pinta el fondo desenfocado (no se ven los marcos
+        ni las montañas nitidas a traves de las tarjetas)."""
+        from PySide6.QtCore import QPoint, QRectF
+        from PySide6.QtGui import QPainterPath
+        from PySide6.QtWidgets import (QAbstractScrollArea, QComboBox, QFrame, QGroupBox, QLabel, QLineEdit, QPushButton,
+                                       QStackedWidget, QTabWidget, QWidget)
+        import time
+        from .tema import fondo_esmerilado
+        esm = fondo_esmerilado(self.rect())
+        p.setRenderHint(p.RenderHint.Antialiasing)
+        previo = getattr(self, "_camino_esm", None)          # se recalcula a lo sumo cada 0,3 s
+        if previo and time.monotonic() - previo[0] < 0.3 and previo[1] == self.size():
+            p.save()
+            p.setClipPath(previo[2])
+            p.drawPixmap(0, 0, esm)
+            p.restore()
+            return
+        camino = QPainterPath()
+        camino.setFillRule(Qt.WindingFill)               # paneles anidados se suman (no se anulan)
+        tipos = (QFrame, QAbstractScrollArea, QGroupBox, QPushButton, QLineEdit, QComboBox)
+        area = 0.45 * self.width() * self.height()
+        for w in self.findChildren(QWidget):
+            if not isinstance(w, tipos) or isinstance(w, (QLabel, QStackedWidget, QTabWidget)) or not w.isVisible() \
+                    or w.width() < 34 or w.height() < 30:
+                continue
+            css = w.styleSheet().replace(" ", "")
+            if "background:transparent" in css or (w.width() * w.height() > area and not css):
+                continue                                  # contenedores de pagina: el paisaje se ve entre paneles
+            if isinstance(w, QFrame) and not isinstance(w, QAbstractScrollArea) and w.frameShape() == QFrame.NoFrame \
+                    and not w.styleSheet() and not w.objectName():
+                continue                                  # contenedores sin forma propia
+            if isinstance(w, QAbstractScrollArea) and w.frameShape() == QFrame.NoFrame:
+                continue
+            vis = w.visibleRegion().boundingRect()           # solo lo que se ve (no lo tapado por un scroll)
+            if vis.isEmpty() and w.graphicsEffect() is not None:
+                vis = w.rect()                               # con sombra Qt no informa la region visible
+            if vis.isEmpty():
+                continue
+            esq = w.mapTo(self, QPoint(0, 0))
+            entero = vis.size() == w.size()
+            r = QRectF(esq.x() + vis.x(), esq.y() + vis.y(), vis.width(), vis.height())
+            radio = min(22.0, r.height() / 2) if entero else 0.0
+            camino.addRoundedRect(r, radio, radio)
+        self._camino_esm = (time.monotonic(), self.size(), camino)
+        p.save()
+        p.setClipPath(camino)
+        p.drawPixmap(0, 0, esm)
+        p.restore()
 
     # ================================================================== secciones
     def _construir_tabs(self):
@@ -391,6 +447,10 @@ class Panel(QWidget):
             self._ir_a(i)
 
     def _pestana_cambio(self, i: int):
+        self._camino_esm = None                       # otra pagina: otros paneles de vidrio
+        if getattr(self, "_cristal", False):
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(60, self.update)
         if 0 <= i < len(getattr(self, "_claves", [])):
             self.lateral.elegir(i, emitir=False)
             clave = self._claves[i]

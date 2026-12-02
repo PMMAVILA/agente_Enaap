@@ -240,6 +240,17 @@ class BarraSuperior(QFrame):
             "QPushButton#navtop:hover { background: #EDF3EE; color: #0D5A3C; }"
             "QPushButton#navtop[activo=\"true\"] { color: #FFFFFF; background: transparent; }"
             "QPushButton#navtop[activo=\"true\"]:hover { background: transparent; }")
+        from .tema import actual as _tema
+        self._paisaje = _tema() == "paisaje"
+        if self._paisaje:                # vidrio sobre paisaje: cada seccion es su propia pildora de vidrio
+            self.setStyleSheet(
+                "QFrame#superior { background: transparent; }"
+                "QFrame#pildora { background: transparent; border: none; }"
+                "QPushButton#navtop { background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.26);"
+                " border-radius: 17px; padding: 0 14px; color: rgb(255,255,255); font-size: 13px; font-weight: 600;"
+                " min-height: 34px; max-height: 34px; }"
+                "QPushButton#navtop:hover { background: rgba(255,255,255,0.26); }"
+                "QPushButton#navtop[activo=\"true\"] { background: transparent; border-color: rgba(255,255,255,0.10); }")
         h = QHBoxLayout(self)
         h.setContentsMargins(22, 14, 22, 6)
         h.setSpacing(14)
@@ -256,10 +267,11 @@ class BarraSuperior(QFrame):
         self.zona.setStyleSheet("background: transparent;")
         self.zona_lay = QHBoxLayout(self.zona)
         self.zona_lay.setContentsMargins(0, 0, 0, 0)
-        self.zona_lay.setSpacing(2)
+        self.zona_lay.setSpacing(8 if self._paisaje else 2)
         hp.addWidget(self.zona)
         self.indicador = QFrame(self.zona)
-        self.indicador.setStyleSheet("background: #0D5A3C; border-radius: 17px;")
+        self.indicador.setStyleSheet("background: rgba(20,16,12,0.62); border-radius: 17px;" if self._paisaje
+                                     else "background: #0D5A3C; border-radius: 17px;")
         self.indicador.lower()
         h.addWidget(self.pildora)
         h.addStretch(1)
@@ -327,7 +339,7 @@ class BarraSuperior(QFrame):
         for k, b in enumerate(self.botones):
             activo = k == i
             b.setProperty("activo", activo)
-            b.setIcon(icono_nav_color(self.iconos[k], "#FFFFFF" if activo else "#3D5F4C"))
+            b.setIcon(icono_nav_color(self.iconos[k], "#FFFFFF" if activo or self._paisaje else "#3D5F4C"))
             # en modo compacto solo la seccion activa muestra su nombre
             b.setText(f" {self.textos[k]}" if (activo or not self.compacto) else "")
             b.setMinimumWidth(b.sizeHint().width() if b.text() else 34)

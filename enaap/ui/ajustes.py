@@ -351,7 +351,17 @@ class FormAjustes(QWidget):
             self.c_tema.setCurrentIndex(max(0, self.c_tema.findData(getattr(cfg, "tema", "claro"))))
             self.c_tema.setToolTip("Cristal oscuro: paneles translúcidos sobre un fondo desenfocado, menú lateral de "
                                    "íconos, medidor de la meta y tarjetas del equipo. Enaap se reinicia para aplicarlo.")
-            f.addRow("Tema:", self.c_tema)
+            self._fondo = getattr(cfg, "fondo_imagen", "") or ""
+            self.b_fondo = _boton("Elegir foto de fondo…")
+            self.b_fondo.setToolTip("Para «Vidrio sobre paisaje»: una foto tuya detrás de los paneles de vidrio")
+            self.b_fondo.clicked.connect(self._elegir_fondo)
+            self.b_fondo_quitar = _boton("Usar el paisaje de Enaap")
+            self.b_fondo_quitar.clicked.connect(lambda: self._poner_fondo(""))
+            self.l_fondo = QLabel(objectName="sub")
+            f.addRow("Tema:", _fila(self.c_tema, "stretch"))
+            f.addRow("Fondo:", _fila(self.b_fondo, self.b_fondo_quitar, self.l_fondo, "stretch"))
+            self.c_tema.currentIndexChanged.connect(self._mostrar_fondo)
+            self._mostrar_fondo()
             self.c_anim = QComboBox()
             for k, t in (("siempre", "Siempre"), ("windows", "Según Windows («Mostrar animaciones»)"), ("nunca", "Nunca")):
                 self.c_anim.addItem(t, k)
@@ -818,6 +828,7 @@ class FormAjustes(QWidget):
                 self._sucio = True
                 self.l_cambios.setText("● Tienes cambios sin guardar")
                 self.l_cambios.setStyleSheet("color: #C6821E; font-weight: 700;")
+        self._marcar_cambio = marcar
         for g in [g for gs in self._secciones.values() for g in gs]:
             for w in g.findChildren(QWidget):
                 if isinstance(w, QLineEdit):
@@ -1124,6 +1135,26 @@ class FormAjustes(QWidget):
         from PySide6.QtGui import QDesktopServices
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(xpi.parent)))
 
+    def _mostrar_fondo(self, *_):
+        es = self.c_tema.currentData() == "paisaje"
+        for w in (self.b_fondo, self.b_fondo_quitar, self.l_fondo):
+            w.setVisible(es)
+        from pathlib import Path
+        self.l_fondo.setText(Path(self._fondo).name if self._fondo else "Paisaje al atardecer de Enaap")
+        self.b_fondo_quitar.setVisible(es and bool(self._fondo))
+
+    def _poner_fondo(self, ruta: str):
+        self._fondo = ruta
+        self._mostrar_fondo()
+        if hasattr(self, "_marcar_cambio"):
+            self._marcar_cambio()
+
+    def _elegir_fondo(self):
+        from PySide6.QtWidgets import QFileDialog
+        ruta, _ = QFileDialog.getOpenFileName(self, "Foto de fondo", "", "Imágenes (*.jpg *.jpeg *.png *.bmp *.webp)")
+        if ruta:
+            self._poner_fondo(ruta)
+
     def _probar_sonido(self):
         from types import SimpleNamespace
         from .. import sonidos
@@ -1333,6 +1364,7 @@ class FormAjustes(QWidget):
             c.sonidos_interfaz = self.k_sonidos_ui.isChecked()
             c.animaciones = self.c_anim.currentData()
             c.tema = self.c_tema.currentData()
+            c.fondo_imagen = self._fondo
             from .modernos import poner_animaciones
             poner_animaciones(c.animaciones)
             c.sincronizar_agendas = self.k_sinc.isChecked()

@@ -239,7 +239,7 @@ class LineaTiempo(QWidget):
         # columna de nombres fija (no se va al desplazar la linea de lado)
         p.setPen(Qt.NoPen)
         from .tema import es_cristal
-        p.setBrush(QColor(21, 33, 28) if es_cristal() else QColor("#FFFFFF"))
+        p.setBrush(QColor("#14201B") if es_cristal() else QColor("#FFFFFF"))
         p.drawRect(QRectF(self._off, 0, COL_NOMBRES - 4, alto))
         if self._off > 0:
             p.setPen(QPen(QColor("#E3ECE6"), 1))
