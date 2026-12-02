@@ -109,7 +109,13 @@ VARIANTES = {
         "#17140F": "#070B1C", "#0A120F": "#050816", "#14201B": "#0B1229", "#13201A": "#0B1229",
         "#0E1814": "#0A1129", "rgba(8,16,13,": "rgba(6,10,28,",
         "#ECF3EF": "#EEF2FF", "#A7BEB1": "#A9B4D6", "#8FA89A": "#8C97BE", "#C3D6CB": "#C5CDEB",
-        "#7F988B": "#7C88B0", "#6E8579": "#66729A",
+        "#7F988B": "#7C88B0", "#6E8579": "#66729A", "#9DB0A5": "#A3AED2",
+        # verdes de tarjetas destacadas, «Lo siguiente», degradados y textos sobre verde
+        "#BFE3CF": "#C2CEF5", "#7FE0B0": "#8FB0FF", "#D4F0E0": "#D3DCFA", "#2FA876": "#3B6CF6",
+        "#7FBF9E": "#8FA6E8", "#14704B": "#2449C9", "#0B4D33": "#16308F", "#13704B": "#2449C9",
+        "#A9D4BC": "#AFC0EE", "#9BE3BF": "#A8BEFF", "#1E9A68": "#2F5BEA", "#2F9C95": "#3A72D8",
+        "#122019": "#0A1129", "#0C1512": "#070B1C", "rgb(13,90,60)": "rgb(36,73,201)",
+        "rgb(214,245,228)": "rgb(220,229,255)", "#38FFFFFF": "#38FFFFFF",
     },
     "paisaje": {         # vidrio esmerilado claro sobre una foto: mas opaco y neutros calidos
         "rgba(255,255,255,0.065)": "rgba(255,255,255,0.16)", "rgba(255,255,255,0.045)": "rgba(255,255,255,0.10)",
@@ -373,7 +379,7 @@ QPushButton:pressed { background: #17865A; }
 QPushButton[secundario="true"] { background: rgba(255,255,255,0.07); color: #ECF3EF;
     border: 1px solid rgba(255,255,255,0.12); }
 QPushButton[secundario="true"]:hover { background: rgba(255,255,255,0.13); border-color: rgba(111,221,168,0.6); }
-QPushButton:disabled { background: rgba(255,255,255,0.05); color: #6E8579; }
+QPushButton:disabled { background: rgba(255,255,255,0.08); color: #9DB0A5; }
 QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QDateTimeEdit, QSpinBox, QTimeEdit, QDateEdit {
     background: rgba(0,0,0,0.28); color: #ECF3EF; border: 1px solid rgba(255,255,255,0.10); }
 QComboBox QAbstractItemView, QMenu { background: #18261F; color: #ECF3EF; border: 1px solid rgba(255,255,255,0.12); }

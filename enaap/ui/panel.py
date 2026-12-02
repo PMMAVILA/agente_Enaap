@@ -263,6 +263,7 @@ class Panel(QWidget):
         else:
             self.lateral = BarraSuperior(cab, acciones)      # se llama «lateral» por compatibilidad
             raiz.addWidget(self.lateral)
+            cabecera = self.lateral
         self.lateral.elegido.connect(self._ir_a)
         self.lateral.al_elegir = lambda _i: self._sonar_ui("tic")
 
@@ -295,6 +296,14 @@ class Panel(QWidget):
             raiz.addLayout(cuerpo, 1)
         else:
             raiz.addWidget(der, 1)
+
+        # sin la barra blanca de Windows: minimizar / maximizar / cerrar en la cabecera, con el estilo del tema
+        from . import marco
+        self.marco = None
+        if getattr(self.n.cfg, "ventana_integrada", True):
+            self.marco = marco.MarcoIntegrado(self, raiz, [cabecera, cab])
+            ha.addWidget(self.marco.botones)
+        marco.APLICADA = self.marco is not None
 
         self.aviso = Aviso(self)
         self.aviso.al_mostrar = lambda: self._sonar_ui("suave")

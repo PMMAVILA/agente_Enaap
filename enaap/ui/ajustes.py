@@ -344,6 +344,12 @@ class FormAjustes(QWidget):
             f.addRow("Tema:", _fila(self.c_tema_app, "stretch"))
             self.fila_fondo = _fila(self.b_fondo, self.b_fondo_quitar, self.l_fondo, "stretch")
             f.addRow("Fondo:", self.fila_fondo)
+            self.k_integrada = QCheckBox("Ventana integrada: sin la barra blanca de Windows (minimizar, maximizar y "
+                                         "cerrar van en la cabecera de Enaap)")
+            self.k_integrada.setChecked(getattr(cfg, "ventana_integrada", True))
+            self.k_integrada.setToolTip("Si en tu PC la ventana se comporta raro al moverla o cambiarle el tamaño, "
+                                        "desmárcalo para volver a la barra clásica de Windows.")
+            f.addRow("Ventana:", self.k_integrada)
             self._f_tema = f
             self.c_tema_app.currentIndexChanged.connect(self._mostrar_fondo)
             self._mostrar_fondo()
@@ -1102,8 +1108,15 @@ class FormAjustes(QWidget):
         self._estado_puente_tb()
 
     def _repetidos_tb(self):
+        """Ventana aparte y NO modal: mientras Thunderbird revisa, Enaap se sigue usando normalmente."""
         from .repetidos_tb import DialogoRepetidos
-        DialogoRepetidos(self).exec()
+        d = getattr(self, "_dlg_repetidos", None)
+        if d is None or not d.isVisible():
+            d = DialogoRepetidos(None)
+            self._dlg_repetidos = d
+        d.show()
+        d.raise_()
+        d.activateWindow()
 
     def _estado_puente_tb(self):
         from .. import puente_tb
@@ -1398,6 +1411,7 @@ class FormAjustes(QWidget):
             c.sonidos_interfaz = self.k_sonidos_ui.isChecked()
             c.animaciones = self.c_anim.currentData()
             c.tema = self.c_tema_app.currentData()
+            c.ventana_integrada = self.k_integrada.isChecked()
             c.fondo_imagen = self._fondo
             from .modernos import poner_animaciones
             poner_animaciones(c.animaciones)

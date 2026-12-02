@@ -7,8 +7,8 @@ Se instala una sola vez sobre la QApplication.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, QVariantAnimation
-from PySide6.QtWidgets import QCalendarWidget, QDialog, QInputDialog, QMessageBox, QPushButton, QTableView
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, Qt, QVariantAnimation
+from PySide6.QtWidgets import QCalendarWidget, QDialog, QInputDialog, QMessageBox, QPushButton, QTableView, QWidget
 
 
 class _Aparecer(QObject):
@@ -20,6 +20,11 @@ class _Aparecer(QObject):
             elif isinstance(obj, QTableView) and not obj.property("_enaap_grilla"):
                 obj.setShowGrid(False)                 # filas separadas por una linea suave (ver QSS)
             return False
+        if t == QEvent.Show and isinstance(obj, QWidget) and obj.isWindow() \
+                and not obj.property("_enaap_tenida") and not (obj.windowFlags() & Qt.FramelessWindowHint):
+            obj.setProperty("_enaap_tenida", True)   # barra de Windows del color del tema (no blanca)
+            from .marco import tenir_barra
+            tenir_barra(obj)
         if t == QEvent.Show and isinstance(obj, QDialog) and obj.isWindow() \
                 and not obj.property("_enaap_visto"):
             obj.setProperty("_enaap_visto", True)

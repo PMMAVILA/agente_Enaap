@@ -1441,9 +1441,12 @@ class App:
         from .ui import tema as _tema
         if cfg.tema not in _tema.TEMAS:                          # version anterior: guardaba un disfraz aqui
             cfg.tema = "claro"
-        if cfg.tema != _tema.actual():                           # el tema se aplica al iniciar
+        from .ui import marco as _marco
+        cambio_ventana = bool(getattr(cfg, "ventana_integrada", True)) != _marco.APLICADA
+        if cfg.tema != _tema.actual() or cambio_ventana:          # tema y marco se aplican al iniciar
             nombre = _tema.TEMAS.get(cfg.tema, cfg.tema)
-            if QMessageBox.question(None, "Tema", f"Para usar el tema «{nombre}», Enaap se reinicia (tarda unos "
+            que = f"el tema «{nombre}»" if cfg.tema != _tema.actual() else "el nuevo estilo de ventana"
+            if QMessageBox.question(None, "Apariencia", f"Para usar {que}, Enaap se reinicia (tarda unos "
                                     "segundos y no pierdes nada).\n\n¿Reiniciar ahora?") == QMessageBox.Yes:
                 QTimer.singleShot(300, self.reiniciar)
                 return

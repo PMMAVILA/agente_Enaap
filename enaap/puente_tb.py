@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 
 ID_COMPLEMENTO = "enaap@agente-enaap"
 PUERTOS = range(47615, 47630)
-VERSION = "1.4"
+VERSION = "1.5"
 MAX_INTENTOS = 8                     # si no aparece en su carpeta tras unas vueltas, se deja
 POR_VUELTA = 5                       # pocos por vez: Thunderbird nunca se queda pensando
 
@@ -66,9 +66,11 @@ class Puente:
         self.ultimo_contacto = 0.0
         self.version_complemento = ""
         self._srv = None
-        # repetidos en la Bandeja de entrada: {"id", "modo": analizar|limpiar, "estado", "progreso", "resultado"}
-        self.repetidos: dict = {"estado": "inactivo"}
-        self._id_tarea = 0
+        # correos repetidos: {"id", "modo": analizar|limpiar, "estado", "progreso", "resultado", "csv", "incluir"}
+        # Se guarda en disco: si Enaap se reinicia a mitad, la tarea sigue y su resultado no se pierde.
+        self.repetidos: dict = self._leer("tb_repetidos.json", {}) or {"estado": "inactivo"}
+        self._id_tarea = int(self.repetidos.get("id") or 0)
+        self._ult_rep = time.time()
 
     # ------------------------------------------------------------------ cola
     def _leer(self, nombre, defecto):
@@ -107,7 +109,40 @@ class Puente:
             self._guardar_cola()
 
     # ------------------------------------------------------------------ repetidos (Bandeja de entrada)
-    def pedir_repetidos(self, modo: str = "analizar") -> int:
+    ESPERA_MAX = 300        # s sin noticias del complemento a mitad de una tarea: Thunderbird se cerro o colgo
+
+    def _guardar_repetidos(self) -> None:
+        try:
+            from .archivos import escribir_texto
+            escribir_texto(self.carpeta / "tb_repetidos.json", json.dumps(self.repetidos, ensure_ascii=False))
+        except OSError:
+            pass
+
+    def _csv_repetidos(self) -> None:
+        """Apenas llega un resultado, su lista completa queda en un CSV (aunque la ventana este cerrada)."""
+        res = self.repetidos.get("resultado") or {}
+        filas = res.get("lista") or []
+        if not filas:
+            return
+        import csv
+        from datetime import datetime
+        nombre = ("repetidos_movidos" if self.repetidos.get("estado") == "hecho" else "repetidos_revision")
+        ruta = self.carpeta / f"{nombre}_{datetime.now():%Y%m%d_%H%M%S}.csv"
+        try:
+            with open(ruta, "w", newline="", encoding="utf-8-sig") as fh:
+                w = csv.writer(fh, delimiter=";")
+                w.writerow(["Cuenta", "Tipo", "Asunto", "De", "Fecha", "Repetido en", "Copia que se conserva en",
+                            "Message-ID"])
+                for x in filas:
+                    w.writerow([x.get("cuenta", ""), {"dentro": "dentro de la carpeta",
+                                                      "en_bandeja": "en la Bandeja"}.get(x.get("tipo"), ""),
+                                x.get("asunto", ""), x.get("de", ""), x.get("fecha", ""), x.get("en", ""),
+                                x.get("carpeta", ""), x.get("mid", "")])
+            self.repetidos["csv"] = str(ruta)
+        except OSError:
+            pass
+
+    def pedir_repetidos(self, modo: str = "analizar", incluir: dict | None = None) -> int:
         """Pide al complemento revisar (analizar) o mover a «Repetidos (Enaap)» (limpiar) los correos de la Bandeja
         de entrada que ya estan en otra carpeta. Limpiar solo se acepta despues de un analisis."""
         with self._lock:
@@ -115,16 +150,25 @@ class Puente:
                 raise ValueError("Primero hay que revisar los repetidos")
             self._id_tarea += 1
             self.repetidos = {"id": self._id_tarea, "modo": modo, "estado": "pedido", "progreso": "",
-                              "resultado": self.repetidos.get("resultado") if modo == "limpiar" else None}
+                              "resultado": self.repetidos.get("resultado") if modo == "limpiar" else None,
+                              "incluir": dict(incluir or {"dentro": True, "bandeja": True}), "pedido": time.time()}
+            self._ult_rep = time.time()
+            self._guardar_repetidos()
             return self._id_tarea
 
     def estado_repetidos(self) -> dict:
         with self._lock:
+            if self.repetidos.get("estado") == "en_curso" and time.time() - self._ult_rep > self.ESPERA_MAX:
+                self.repetidos.update(estado="error", error="Thunderbird dejó de responder a mitad de la tarea "
+                                      "(¿se cerró o se reinició?). No se perdió nada: los correos que alcanzaron a "
+                                      "moverse están en «Repetidos (Enaap)». Vuelve a pulsar «Revisar».")
+                self._guardar_repetidos()
             return dict(self.repetidos)
 
     def cancelar_repetidos(self) -> None:
         with self._lock:
             self.repetidos = {"estado": "inactivo"}
+            self._guardar_repetidos()
 
     @property
     def conectado(self) -> bool:
@@ -164,10 +208,18 @@ class Puente:
                     abrir = list(puente.abrir)[:2]
                     datos = {"leer": leer, "abrir": abrir,
                              "carpetas": {m: puente.carpetas[m] for m in leer + abrir if m in puente.carpetas}}
+                    if puente.repetidos.get("estado") == "en_curso" and time.time() - puente._ult_rep > 20:
+                        # el complemento vuelve a preguntar sin haber terminado: Thunderbird se reinicio
+                        puente.repetidos.update(estado="error", error="Thunderbird se reinició a mitad de la tarea. "
+                                                "No se perdió nada: vuelve a pulsar «Revisar».")
+                        puente._guardar_repetidos()
                     if puente.repetidos.get("estado") == "pedido":
                         datos["tarea"] = {"tipo": "repetidos", "id": puente.repetidos["id"],
-                                          "modo": puente.repetidos["modo"]}
+                                          "modo": puente.repetidos["modo"],
+                                          "incluir": puente.repetidos.get("incluir") or {}}
                         puente.repetidos["estado"] = "en_curso"
+                        puente._ult_rep = time.time()
+                        puente._guardar_repetidos()
                 self._ok(datos)
 
             def do_POST(self):
@@ -183,11 +235,17 @@ class Puente:
                 puente.ultimo_contacto = time.time()
                 if ruta == "/repetidos":                      # avance o resultado de la revision
                     with puente._lock:
-                        if d.get("id") == puente.repetidos.get("id"):
+                        if d.get("id") == puente.repetidos.get("id") and puente.repetidos.get("estado") in (
+                                "en_curso", "pedido"):
+                            puente._ult_rep = time.time()
                             for k in ("estado", "progreso", "resultado", "error"):
                                 if k in d:
                                     puente.repetidos[k] = d[k]
-                            cancelar = puente.repetidos.get("estado") == "inactivo"
+                            if puente.repetidos.get("estado") in ("listo", "hecho"):
+                                puente._csv_repetidos()
+                            if puente.repetidos.get("estado") != "en_curso" or "resultado" in d:
+                                puente._guardar_repetidos()
+                            cancelar = False
                         else:
                             cancelar = True                   # tarea vieja o cancelada: el complemento para
                     return self._ok({"ok": True, "cancelar": cancelar})
@@ -430,27 +488,18 @@ async function ciclo() {
   }
 }
 
-// ---------------------------------------------------------------- repetidos en la Bandeja de entrada
-// Un correo de la Bandeja de entrada es «repetido» si el MISMO correo (mismo Message-ID y misma fecha)
-// esta en otra carpeta de la misma cuenta. Analizar no toca nada; limpiar MUEVE esas copias de la Bandeja a
-// la carpeta «Repetidos (Enaap)» de la misma cuenta. Nunca se borra nada (ni se usa la Papelera): la persona
-// revisa esa carpeta y decide. En Gmail mover solo cambia la etiqueta (el correo sigue en «Todos»).
-const NO_DESTINO = ["trash", "junk", "drafts", "templates", "outbox", "sent"];
-const REVISION = "Repetidos (Enaap)";            // NUNCA se borra nada: los repetidos se mueven aqui
-
-async function carpetaRevision(bandeja) {
-  for (const f of bandeja.subFolders || []) if (f.name === REVISION) return f;
-  try { return await messenger.folders.create(bandeja, REVISION); }
-  catch (e) { return await messenger.folders.create(bandeja.id, REVISION); }
-}
-
-async function mover(ids, destino) {
-  try { await messenger.messages.move(ids, destino); }
-  catch (e) {
-    if (destino.id === undefined) throw e;
-    await messenger.messages.move(ids, destino.id);
-  }
-}
+// ---------------------------------------------------------------- correos repetidos
+// Repetido = el MISMO correo (mismo Message-ID, misma fecha al minuto, mismo asunto y remitente y casi el mismo
+// tamaño) que aparece dos veces: dentro de una misma carpeta, o en la Bandeja y ademas en una carpeta.
+// Analizar NO toca nada. Limpiar MUEVE los ejemplares sobrantes a «Repetidos (Enaap)» de la misma cuenta:
+// NUNCA se borra nada ni se usa la Papelera. De cada correo se conserva un ejemplar en su lugar: el completo y,
+// entre completos, el leido / con estrella / con etiquetas (lo ya atendido).
+// No se cuentan: carpetas de busqueda guardada ni la Bandeja unificada (muestran correos de otras carpetas),
+// Enviados, Borradores, Plantillas, Papelera, Spam, Bandeja de salida, «Todos» / «Importantes» de Gmail. En Gmail
+// estar en la Bandeja y en una etiqueta es normal: ahi solo se buscan repetidos dentro de una misma carpeta.
+const NO_DESTINO = ["trash", "junk", "drafts", "templates", "outbox", "sent", "virtual"];
+const REVISION = "Repetidos (Enaap)";
+const GMAIL_ESPECIALES = /^(all mail|todos|todos los correos|importantes?|important|destacados|starred|chats|spam)$/i;
 
 function esGmail(carpetas) {
   return carpetas.some((f) => /\\[(gmail|google mail)\\]/i.test(f.path || "") || /\\[(gmail|google mail)\\]/i.test(f.name || ""));
@@ -461,110 +510,163 @@ function tipoDe(f) {
   return f.type || usos[0] || "";
 }
 
-async function avisar(tarea, datos) {
-  try {
-    const r = await fetch(`${BASE}/repetidos`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(Object.assign({ token: TOKEN, id: tarea.id }, datos)),
-    });
-    if (!r.ok) throw new Error(`Enaap no aceptó el resultado (código ${r.status})`);
-    const j = await r.json();
-    return !j.cancelar;
-  } catch (e) {
-    if (String(e).includes("no aceptó")) throw e;       // que se vea como error, no que quede «colgado»
-    return true;
-  }
+function esVirtual(f) {
+  return f.isVirtual === true || tipoDe(f) === "virtual" || (f.specialUse || []).includes("virtual");
 }
 
-async function mensajesDe(f) {
+function mismaCarpeta(m, f) {                          // en una busqueda guardada, m.folder es la carpeta REAL
+  if (!m.folder) return true;
+  if (m.folder.id !== undefined && f.id !== undefined) return m.folder.id === f.id;
+  return (m.folder.path || "") === (f.path || "") && (m.folder.accountId || "") === (f.accountId || "");
+}
+
+let FALLOS = 0;
+async function avisar(tarea, datos) {
+  for (let intento = 0; intento < 3; intento++) {
+    try {
+      const r = await fetch(`${BASE}/repetidos`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.assign({ token: TOKEN, id: tarea.id }, datos)),
+      });
+      if (!r.ok) throw new Error(`Enaap no aceptó el aviso (código ${r.status})`);
+      const j = await r.json();
+      FALLOS = 0;
+      return !j.cancelar;
+    } catch (e) {
+      if (String(e).includes("no aceptó")) throw e;
+      await dormir(1000);                               // Enaap ocupado un instante: se reintenta
+    }
+  }
+  return false;                                         // Enaap cerrado: se detiene (nada queda a medias)
+}
+
+async function mensajesDe(f, tarea, etiqueta) {
   let pagina = await messenger.messages.list(f.id !== undefined ? f.id : f);
   const out = [];
+  let ultimo = 0;
   while (true) {
-    for (const m of pagina.messages) out.push(m);
+    for (const m of pagina.messages) if (mismaCarpeta(m, f)) out.push(m);
+    if (out.length - ultimo >= 500) {                   // carpetas grandes: se ve que avanza
+      ultimo = out.length;
+      if (!(await avisar(tarea, { estado: "en_curso", progreso: `${etiqueta}: ${out.length} correos leídos…` }))) {
+        return null;
+      }
+    }
     if (!pagina.id) break;
-    await dormir(15);                                     // deja respirar a la ventana de Thunderbird
+    await dormir(15);
     pagina = await messenger.messages.continueList(pagina.id);
   }
   return out;
 }
 
-function clave(m) {
+function minuto(m) {
   const d = m.date instanceof Date ? m.date.getTime() : new Date(m.date).getTime();
-  return `${m.headerMessageId || ""}|${Math.floor(d / 60000)}`;   // misma fecha al minuto
+  return Math.floor(d / 60000);
+}
+function clave(m) { return `${m.headerMessageId || ""}|${minuto(m)}`; }
+function plano(t) { return String(t || "").trim().toLowerCase().replace(/\\s+/g, " "); }
+function fechaIso(m) { return (m.date instanceof Date ? m.date : new Date(m.date)).toISOString(); }
+
+function mismoCorreo(a, b) {                            // ademas de la clave: asunto, remitente y tamaño parecido
+  if (plano(a.subject) !== plano(b.subject) || plano(a.author) !== plano(b.author)) return false;
+  const x = a.size || 0, y = b.size || 0;
+  if (!x || !y) return x === y;
+  return Math.min(x, y) >= 0.95 * Math.max(x, y);
 }
 
-function plano(t) { return String(t || "").trim().toLowerCase().replace(/\\s+/g, " "); }
+function valor(m) {                                     // cual ejemplar se conserva (mayor = mejor)
+  return (m.read ? 4 : 0) + (m.flagged ? 2 : 0) + ((m.tags || []).length ? 1 : 0);
+}
 
-// El MISMO correo: ademas de Message-ID y fecha, mismo asunto y mismo remitente, y la copia de la carpeta
-// esta completa (no es mas chica que la de la Bandeja: una copia cortada por un cierre forzado no cuenta).
-function gemelo(m, c) {
-  if (plano(m.subject) !== plano(c.subject) || plano(m.author) !== plano(c.author)) return false;
-  if (m.size && c.size !== undefined && c.size < m.size * 0.95) return false;
-  return true;
+// de un grupo con la misma clave: [conservar, repetidos]. Un ejemplar cortado (mucho mas chico) no cuenta.
+function separar(lista) {
+  const max = Math.max(...lista.map((m) => m.size || 0));
+  const completos = lista.filter((m) => !max || (m.size || 0) >= 0.95 * max);
+  completos.sort((x, y) => valor(y) - valor(x) || x.id - y.id);
+  const queda = completos[0];
+  return [queda, lista.filter((m) => m !== queda && mismoCorreo(m, queda))];
+}
+
+async function carpetaRevision(cuenta, bandeja) {
+  for (const f of bandeja.subFolders || []) if (f.name === REVISION) return f;
+  const raiz = cuenta.rootFolder;
+  for (const f of (raiz && raiz.subFolders) || cuenta.folders || []) if (f.name === REVISION) return f;
+  const intentos = [() => messenger.folders.create(bandeja, REVISION), () => messenger.folders.create(bandeja.id, REVISION)];
+  if (raiz) intentos.push(() => messenger.folders.create(raiz, REVISION), () => messenger.folders.create(raiz.id, REVISION));
+  intentos.push(() => messenger.folders.create(cuenta.id, REVISION));
+  let error = null;
+  for (const crear of intentos) {
+    try { const f = await crear(); if (f) return f; } catch (e) { error = e; }
+  }
+  throw new Error(`No pude crear la carpeta «${REVISION}» en ${cuenta.name}: ${error}`);
+}
+
+async function mover(ids, destino) {
+  try { await messenger.messages.move(ids, destino); return ids.length; }
+  catch (e) {
+    try { await messenger.messages.move(ids, destino.id); return ids.length; } catch (e2) { /* uno por uno */ }
+  }
+  let hechos = 0;                                       // alguno ya no existe (lo movio una regla): se salta
+  for (const id of ids) {
+    try { await messenger.messages.move([id], destino.id !== undefined ? destino.id : destino); hechos++; }
+    catch (e) { /* se queda donde esta */ }
+  }
+  return hechos;
 }
 
 async function tareaRepetidos(tarea) {
-  const resumen = { cuentas: [], total: 0, muestra: [], movidos: 0, lista: [], carpeta: REVISION };
-  const porBandeja = new Map();                         // Bandeja de la cuenta -> ids de sus repetidos
-  const fechaIso = (m) => (m.date instanceof Date ? m.date : new Date(m.date)).toISOString();
+  const incluir = Object.assign({ dentro: true, bandeja: true }, tarea.incluir || {});
+  const resumen = { cuentas: [], total: 0, muestra: [], movidos: 0, no_movidos: 0, lista: [], carpeta: REVISION };
+  const porCuenta = [];                                 // [cuenta, bandeja, [{id, fila}]]
   for (const a of await messenger.accounts.list()) {
     let fs = a.folders;
     if (!fs && a.rootFolder) fs = a.rootFolder.subFolders || [];
     const todas = aplanar(fs, []);
-    const bandejas = todas.filter((f) => tipoDe(f) === "inbox");
+    const bandejas = todas.filter((f) => tipoDe(f) === "inbox" && !esVirtual(f));
     if (!bandejas.length) continue;
     const gmail = esGmail(todas);
-    const otras = todas.filter((f) => !bandejas.includes(f) && !NO_DESTINO.includes(tipoDe(f))
-      && f.name !== REVISION
-      && !/^(all mail|todos|importantes?|important|destacados|starred)$/i.test(f.name || ""));
-    const cuenta = { nombre: a.name, gmail, bandeja: 0, repetidos: 0, en_bandeja: 0, dentro: 0, por_carpeta: {},
-                     revisados: 0 };
-    const ids = [];
-    porBandeja.set(bandejas[0], ids);
-    const anotar = (m, carpeta, queda, tipo) => {      // m es un repetido: su gemelo completo se queda
+    const otras = todas.filter((f) => !bandejas.includes(f) && !NO_DESTINO.includes(tipoDe(f)) && !esVirtual(f)
+      && f.name !== REVISION && !(gmail && GMAIL_ESPECIALES.test(f.name || "")));
+    const cuenta = { nombre: a.name, gmail, bandeja: 0, revisados: 0, repetidos: 0, en_bandeja: 0, dentro: 0,
+                     por_carpeta: {} };
+    const elegidos = [];
+    porCuenta.push([a, bandejas[0], elegidos]);
+    const anotar = (m, tipo, en, queda) => {
       cuenta.repetidos += 1;
       cuenta[tipo] += 1;
-      cuenta.por_carpeta[carpeta] = (cuenta.por_carpeta[carpeta] || 0) + 1;
+      cuenta.por_carpeta[en] = (cuenta.por_carpeta[en] || 0) + 1;
       const fila = { asunto: m.subject || "(sin asunto)", de: m.author || "", mid: m.headerMessageId,
-                     fecha: fechaIso(m), carpeta: queda, en: carpeta, cuenta: a.name };
+                     fecha: fechaIso(m), en, carpeta: queda, cuenta: a.name, tipo };
       if (resumen.muestra.length < 300) resumen.muestra.push(fila);
       resumen.lista.push(fila);
-      ids.push(m.id);
+      if ((tipo === "dentro" && incluir.dentro) || (tipo === "en_bandeja" && incluir.bandeja)) elegidos.push({ id: m.id, fila });
     };
-    // 1) dentro de cada carpeta (tambien la Bandeja): el mismo correo dos o mas veces -> se queda UNO,
-    //    el ejemplar completo (el mas grande); los demas son repetidos
-    const enCarpeta = new Map();                          // clave -> ejemplares que se quedan en otras carpetas
-    const yaEnBandeja = new Set();
+    const enCarpeta = new Map();                        // clave -> ejemplares que se conservan en otras carpetas
     let n = 0;
     for (const f of [...otras, ...bandejas]) {
       const esBandeja = bandejas.includes(f);
-      if (!(await avisar(tarea, { estado: "en_curso", progreso: `${a.name}: revisando «${f.name}»` }))) return;
+      const etiqueta = `${a.name} · «${f.name}»`;
+      if (!(await avisar(tarea, { estado: "en_curso", progreso: `${etiqueta}: revisando…` }))) return;
+      const mensajes = await mensajesDe(f, tarea, etiqueta);
+      if (mensajes === null) return;
       const grupos = new Map();
-      for (const m of await mensajesDe(f)) {
+      for (const m of mensajes) {
         cuenta.revisados += 1;
         if (esBandeja) cuenta.bandeja += 1;
-        if (!m.headerMessageId) continue;                 // sin identificador: nunca se toca
+        if (!m.headerMessageId) continue;               // sin identificador: nunca se toca
         const k = clave(m);
         if (!grupos.has(k)) grupos.set(k, []);
         grupos.get(k).push(m);
       }
       for (const [k, lista] of grupos) {
-        // se queda el ejemplar completo (el mas grande) y, entre iguales, el que ya estaba LEIDO (lo atendido)
-        lista.sort((x, y) => (y.size || 0) - (x.size || 0) || (y.read ? 1 : 0) - (x.read ? 1 : 0) || x.id - y.id);
-        const queda = lista[0];
-        for (const m of lista.slice(1)) {
-          if (gemelo(m, queda)) {
-            anotar(m, f.name, f.name, "dentro");
-            if (esBandeja) yaEnBandeja.add(m.id);
-          }
-        }
+        const [queda, sobran] = separar(lista);
+        for (const m of sobran) anotar(m, "dentro", f.name, f.name);
         if (!esBandeja) {
           if (!enCarpeta.has(k)) enCarpeta.set(k, []);
-          enCarpeta.get(k).push({ carpeta: f.name, subject: queda.subject, author: queda.author, size: queda.size });
-        } else {
-          // 2) Bandeja contra carpetas: si el correo ya esta (completo) en una carpeta, sobra en la Bandeja
-          const copia = (enCarpeta.get(k) || []).find((c) => gemelo(queda, c));
-          if (copia && !yaEnBandeja.has(queda.id)) anotar(queda, f.name, copia.carpeta, "en_bandeja");
+          enCarpeta.get(k).push(Object.assign({ carpeta: f.name }, queda));
+        } else if (!gmail) {
+          const copia = (enCarpeta.get(k) || []).find((c) => mismoCorreo(queda, c));
+          if (copia) anotar(queda, "en_bandeja", f.name, copia.carpeta);
         }
       }
       if (++n % 3 === 0) await dormir(30);
@@ -576,15 +678,19 @@ async function tareaRepetidos(tarea) {
     await avisar(tarea, { estado: "listo", progreso: "", resultado: resumen });
     return;
   }
-  const total = [...porBandeja.values()].reduce((n, l) => n + l.length, 0);
-  for (const [b, ids] of porBandeja) {                  // a «Repetidos (Enaap)» de esa misma cuenta, de a 50
-    if (!ids.length) continue;
-    const destino = await carpetaRevision(b);
-    for (let i = 0; i < ids.length; i += 50) {
+  const total = porCuenta.reduce((t, x) => t + x[2].length, 0);
+  resumen.lista = [];                                   // en la limpieza: la lista de lo que SI se movio
+  for (const [a, bandeja, elegidos] of porCuenta) {
+    if (!elegidos.length) continue;
+    const destino = await carpetaRevision(a, bandeja);
+    for (let i = 0; i < elegidos.length; i += 50) {
       if (!(await avisar(tarea, { estado: "en_curso",
         progreso: `Moviendo a «${REVISION}»: ${resumen.movidos} de ${total}` }))) return;
-      await mover(ids.slice(i, i + 50), destino);
-      resumen.movidos += Math.min(50, ids.length - i);
+      const tramo = elegidos.slice(i, i + 50);
+      const hechos = await mover(tramo.map((x) => x.id), destino);
+      resumen.movidos += hechos;
+      resumen.no_movidos += tramo.length - hechos;
+      if (hechos === tramo.length) resumen.lista.push(...tramo.map((x) => x.fila));
       await dormir(200);
     }
   }

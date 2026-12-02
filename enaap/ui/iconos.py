@@ -39,7 +39,16 @@ _LLAMA = ('<path d="M12 2c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.3 1.2-3.7 2.3-4.8C
           'fill="#F2994A" stroke="#C6821E" stroke-width="1.2" stroke-linejoin="round"/>')
 
 
+def _color_tema(color: str) -> str:
+    """En los temas de vidrio, el color del icono sigue la misma traduccion que el texto (y el acento del tema)."""
+    from . import tema
+    if not tema.es_cristal() or not color.startswith("#"):
+        return color
+    return tema.variante(tema.TEXTO.get(color.upper(), color))
+
+
 def _svg(nombre: str, color: str, grosor: float) -> bytes:
+    color = _color_tema(color)
     if nombre == "llama":
         cuerpo = _LLAMA
         return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{cuerpo}</svg>'.encode()
