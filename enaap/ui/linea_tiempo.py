@@ -238,7 +238,8 @@ class LineaTiempo(QWidget):
                 p.drawText(r, Qt.AlignCenter, txt)
         # columna de nombres fija (no se va al desplazar la linea de lado)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#FFFFFF"))
+        from .tema import es_cristal
+        p.setBrush(QColor(21, 33, 28) if es_cristal() else QColor("#FFFFFF"))
         p.drawRect(QRectF(self._off, 0, COL_NOMBRES - 4, alto))
         if self._off > 0:
             p.setPen(QPen(QColor("#E3ECE6"), 1))
@@ -309,7 +310,8 @@ class LineaTiempo(QWidget):
             if b.rec is not None and not (b.rec.caso or {}).get("tomado") and not b.hecho:
                 borde_px = 1.6 + 1.2 * (0.5 + 0.5 * math.sin(self._fase))
         else:
-            fondo, borde, tinta = "#FFFFFF", "#CFDDD4", TINTA
+            from .tema import es_cristal
+            fondo, borde, tinta = ("#24FFFFFF" if es_cristal() else "#FFFFFF"), "#CFDDD4", TINTA
         if b.en_curso:
             fondo, borde, borde_px = "#E3F1E8", JADE, 2.0
         p.save()

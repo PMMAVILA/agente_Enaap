@@ -233,10 +233,37 @@ class Panel(QWidget):
         self.b_nuevo.setMenu(menu_nuevo)
         ha.addWidget(self.b_nuevo)
 
-        self.lateral = BarraSuperior(cab, acciones)          # se llama «lateral» por compatibilidad
+        from . import tema
+        self._cristal = tema.es_cristal()
+        if self._cristal:
+            # cristal: cabecera (marca, buscador al centro, acciones) y menu vertical flotante a la izquierda
+            from .cristal import Dock
+            ha.removeWidget(self.b_buscar)
+            self.b_buscar.setText("  Pregúntale a Enaap o busca…   Ctrl+K")
+            self.b_buscar.setMinimumWidth(360)
+            self.b_buscar.setStyleSheet(
+                "QPushButton { background: rgba(255,255,255,0.07); color: #A7BEB1; border: 1px solid"
+                " rgba(255,255,255,0.11); border-radius: 19px; padding: 0 16px; text-align: left; font-weight: 500; }"
+                " QPushButton:hover { background: rgba(255,255,255,0.11); border-color: rgba(111,221,168,0.5);"
+                " color: #ECF3EF; }")
+            cabecera = QWidget()
+            hcab = QHBoxLayout(cabecera)
+            hcab.setContentsMargins(22, 14, 22, 6)
+            hcab.addWidget(cab)
+            hcab.addStretch(1)
+            hcab.addWidget(self.b_buscar)
+            hcab.addStretch(1)
+            hcab.addWidget(acciones)
+            raiz.addWidget(cabecera)
+            self.lateral = Dock()
+            fijo = " QPushButton { min-height: 38px; max-height: 38px; }"     # la regla global no los achica
+            for b in (self.b_buscar, self.b_ajustes, self.b_nuevo):
+                b.setStyleSheet(b.styleSheet() + fijo)
+        else:
+            self.lateral = BarraSuperior(cab, acciones)      # se llama «lateral» por compatibilidad
+            raiz.addWidget(self.lateral)
         self.lateral.elegido.connect(self._ir_a)
         self.lateral.al_elegir = lambda _i: self._sonar_ui("tic")
-        raiz.addWidget(self.lateral)
 
         # --- contenido: titulo grande + subtitulo, y la seccion
         der = QWidget()
@@ -258,7 +285,15 @@ class Panel(QWidget):
         self.tabs.setDocumentMode(True)
         self.tabs.currentChanged.connect(self._pestana_cambio)
         dv.addWidget(self.tabs, 1)
-        raiz.addWidget(der, 1)
+        if self._cristal:
+            cuerpo = QHBoxLayout()
+            cuerpo.setContentsMargins(14, 6, 0, 0)
+            cuerpo.setSpacing(0)
+            cuerpo.addWidget(self.lateral)
+            cuerpo.addWidget(der, 1)
+            raiz.addLayout(cuerpo, 1)
+        else:
+            raiz.addWidget(der, 1)
 
         self.aviso = Aviso(self)
         self.aviso.al_mostrar = lambda: self._sonar_ui("suave")
@@ -282,6 +317,15 @@ class Panel(QWidget):
         n.resumen_listo.connect(lambda _: self.refrescar_resumen())
         n.equipo_cambio.connect(self.refrescar_equipo)
         n.google_conectado.connect(self._google_resultado)
+
+    def paintEvent(self, e):
+        if getattr(self, "_cristal", False):
+            from PySide6.QtGui import QPainter
+            from .tema import pintar_fondo
+            p = QPainter(self)
+            pintar_fondo(p, self.rect())
+            return
+        super().paintEvent(e)
 
     # ================================================================== secciones
     def _construir_tabs(self):
@@ -376,7 +420,8 @@ class Panel(QWidget):
         borde = "#2FA876" if ok else "#C6821E"
         self.b_usuario.setStyleSheet(f"QPushButton {{ background: #E3F1E8; color: #0D5A3C; border: 2px solid {borde};"
                                      " border-radius: 19px; font-weight: 800; font-size: 12px; padding: 0; }"
-                                     " QPushButton:hover { background: #D4EBDD; }")
+                                     " QPushButton:hover { background: #D4EBDD; }"
+                                     " QPushButton { min-height: 38px; max-height: 38px; }")
 
     def _poner_correos(self, correos) -> None:
         crit = sum(1 for c in correos if getattr(c, "prioridad", "") == "critica")
@@ -410,7 +455,12 @@ class Panel(QWidget):
         self.portada = QFrame(objectName="portada")
         self.portada.setStyleSheet(
             "QFrame#portada { border-radius: 22px; background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
-            " stop:0 #1E9A68, stop:1 #0D5A3C); } QLabel { background: transparent; color: #FFFFFF; }")
+            " stop:0 #1E9A68, stop:1 #0D5A3C); } QLabel { background: transparent; color: #FFFFFF; }"
+            if not self._cristal else
+            "QFrame#portada { border-radius: 24px; border: 1px solid rgba(255,255,255,0.12);"
+            " background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(47,181,124,0.34),"
+            " stop:0.6 rgba(30,110,90,0.18), stop:1 rgba(255,255,255,0.05)); }"
+            " QLabel { background: transparent; color: #FFFFFF; }")
         self.portada.setFixedHeight(126)
         hp = QHBoxLayout(self.portada)
         hp.setContentsMargins(24, 12, 20, 12)
@@ -433,7 +483,11 @@ class Panel(QWidget):
         col.addStretch(1)
         hp.addLayout(col)
         hp.addStretch(1)
-        self.anillo = Anillo(98, 10, pista="#38FFFFFF")
+        if self._cristal:
+            from .cristal import Medidor
+            self.anillo = Medidor(150, 104)
+        else:
+            self.anillo = Anillo(98, 10, pista="#38FFFFFF")
         hp.addWidget(self.anillo, 0, Qt.AlignVCenter)
         self.l_enaap = QLabel()
         from PySide6.QtGui import QPixmap

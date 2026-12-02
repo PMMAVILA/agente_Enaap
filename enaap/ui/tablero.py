@@ -127,7 +127,38 @@ class TableroEquipo(QWidget):
         self.t.setSelectionMode(QAbstractItemView.SingleSelection)
         self.t.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.t.doubleClicked.connect(lambda *_: self._ver_agenda())
-        v.addWidget(self.t, 1)
+        # dos vistas: tarjetas (una por persona, con su avance en anillo) o la tabla detallada
+        from PySide6.QtWidgets import QScrollArea, QStackedWidget
+        from . import tema
+        from .cristal import VistaTarjetas
+        vistas = QHBoxLayout()
+        vistas.setSpacing(6)
+        self.b_tarjetas = QPushButton("Tarjetas")
+        self.b_tabla = QPushButton("Tabla")
+        for b in (self.b_tarjetas, self.b_tabla):
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setProperty("secundario", True)
+            vistas.addWidget(b)
+        vistas.addStretch(1)
+        v.addLayout(vistas)
+        self.tarjetas = VistaTarjetas()
+        self.tarjetas.avisar.connect(lambda f: (self._elegir(f), self._aviso()))
+        self.tarjetas.agenda.connect(lambda f: (self._elegir(f), self._ver_agenda()))
+        caja = QScrollArea()
+        caja.setWidgetResizable(True)
+        caja.setFrameShape(QScrollArea.NoFrame)
+        caja.setWidget(self.tarjetas)
+        self.pila = QStackedWidget()
+        self.pila.addWidget(caja)
+        self.pila.addWidget(self.t)
+        self.b_tarjetas.clicked.connect(lambda: self._vista(0))
+        self.b_tabla.clicked.connect(lambda: self._vista(1))
+        self._vista(0 if tema.es_cristal() else 1)
+        if not tema.es_cristal():                 # las tarjetas son parte del tema cristal
+            self.b_tarjetas.hide()
+            self.b_tabla.hide()
+        v.addWidget(self.pila, 1)
 
         fila = QHBoxLayout()
         b_agenda = _boton("Ver su agenda", "agenda")
@@ -229,6 +260,7 @@ class TableroEquipo(QWidget):
                 if f.soy_yo:
                     it.setBackground(QColor("#F4F8F5"))
                 self.t.setItem(i, j, it)
+        self.tarjetas.poner(self._filas)
         self.m_personas.poner(str(len(equipo)))
         self.m_pend.poner(str(sum(len(f.pendientes) for f in equipo)))
         self.m_venc.poner(str(sum(f.vencidos for f in equipo)))
@@ -285,6 +317,22 @@ class TableroEquipo(QWidget):
             self.l_est.setText(f"Actualizado {self.n.equipo_actualizado:%H:%M}")
         else:
             self.l_est.setText("Cargando…")
+
+    def _vista(self, i: int) -> None:
+        self.pila.setCurrentIndex(i)
+        self.b_tarjetas.setChecked(i == 0)
+        self.b_tabla.setChecked(i == 1)
+        for b, activo in ((self.b_tarjetas, i == 0), (self.b_tabla, i == 1)):
+            b.setProperty("secundario", not activo)
+            b.style().unpolish(b)
+            b.style().polish(b)
+
+    def _elegir(self, f) -> None:
+        for r in range(self.t.rowCount()):
+            it = self.t.item(r, 0)
+            if it and it.data(ROL) is not None and it.data(ROL).usuario == f.usuario:
+                self.t.selectRow(r)
+                return
 
     def _sel(self) -> T.Fila | None:
         it = self.t.item(self.t.currentRow(), 0) if self.t.currentRow() >= 0 else None

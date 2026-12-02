@@ -1,0 +1,58 @@
+"""Tema «Cristal oscuro»: la traduccion de colores es segun el uso (fondo, texto, borde) y el claro no cambia."""
+import os
+import subprocess
+import sys
+
+from enaap.ui import tema
+
+
+def test_claro_no_toca_nada(monkeypatch):
+    monkeypatch.setattr(tema, "_ACTUAL", "claro")
+    css = "QPushButton { background: #FFFFFF; color: #16301F; border: 1px solid #E3ECE6; }"
+    assert tema.traducir(css) == css
+
+
+def test_cristal_traduce_segun_el_uso(monkeypatch):
+    monkeypatch.setattr(tema, "_ACTUAL", "cristal")
+    css = tema.traducir("QFrame { background: #FFFFFF; color: #FFFFFF; border: 1px solid #E3ECE6; "
+                        "border-radius: 19px; } QLabel { color: #16301F; }")
+    assert "background: rgba(255,255,255,0.065)" in css          # el fondo blanco se vuelve vidrio
+    assert "color: #FFFFFF" in css                               # el texto blanco sigue blanco
+    assert "border: 1px solid rgba(255,255,255,0.11)" in css and "border-radius: 19px" in css
+    assert "color: #ECF3EF" in css                               # el texto oscuro se aclara
+    html = tema.traducir("<b style='color:#16301F'>Hola</b><span style=\"color:#4A7560\">x</span>")
+    assert "#ECF3EF" in html and "#A7BEB1" in html
+
+
+def test_ventana_principal_en_cristal_arranca():
+    codigo = r'''
+import os, tempfile; os.environ["QT_QPA_PLATFORM"] = "offscreen"
+from pathlib import Path
+tmp = Path(tempfile.mkdtemp())
+import enaap.config as C
+C.dir_datos = lambda: tmp
+(tmp / "config.json").write_text('{"tema": "cristal"}')
+from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QIcon
+app = QApplication([])
+from enaap.ui import estilo, tema
+estilo.aplicar_global(app)
+assert tema.es_cristal()
+from enaap.config import Config
+from enaap.core import Nucleo
+from enaap.storage import AlmacenLocal
+n = Nucleo(Config(usuario="u", nombre="Ana", perfil="supervisor", carpeta_red=""))
+n.agenda.local = AlmacenLocal(tmp / "l.json")
+from enaap.ui.panel import Panel
+from enaap.ui.cristal import Dock, Medidor
+p = Panel(n, QIcon())
+p.resize(1280, 780); p.show(); p.refrescar(); app.processEvents()
+assert isinstance(p.lateral, Dock) and isinstance(p.anillo, Medidor)
+assert p.lateral.botones[0].height() == 42
+for k in list(p._claves):
+    p.ir_a(k); app.processEvents()
+print("ok")
+'''
+    res = subprocess.run([sys.executable, "-c", codigo], capture_output=True, text=True, timeout=120,
+                         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert res.returncode == 0 and "ok" in res.stdout, res.stderr[-1500:]

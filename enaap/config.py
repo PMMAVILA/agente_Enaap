@@ -210,6 +210,7 @@ class Config:
     sonidos: bool = False              # sonidos opcionales (pop, campanita, alerta, yay)
     sonido_volumen: int = 40           # 0-100
     sonidos_interfaz: bool = True      # clic al cambiar de sección y sonido suave en los avisos
+    tema: str = "claro"                # claro | cristal (oscuro translucido); se aplica al iniciar
     hoy_secciones_plegadas: list = field(default_factory=list)   # Hoy: secciones contraidas
     hoy_resumen_oculto: bool = False   # Hoy: saludo y tarjetas plegados para dar espacio a la lista
     zoom_linea: int = 132              # ancho de una hora en la linea de tiempo (px); 132 = 100 %

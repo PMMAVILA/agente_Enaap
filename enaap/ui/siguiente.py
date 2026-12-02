@@ -66,7 +66,14 @@ class PanelSiguiente(QFrame):
 
     def __init__(self, nombre: str = ""):
         super().__init__(objectName="sig")
-        self.setStyleSheet(QSS_SIG)
+        from .tema import es_cristal
+        self.setStyleSheet(QSS_SIG if not es_cristal() else QSS_SIG.replace(
+            "background: qlineargradient(x1:0, y1:0, x2:0.6, y2:1, stop:0 #14704B, stop:1 #0B4D33);",
+            "background: qlineargradient(x1:0, y1:0, x2:0.6, y2:1, stop:0 rgba(47,181,124,0.30),"
+            " stop:1 rgba(255,255,255,0.05)); border: 1px solid rgba(255,255,255,0.12);")
+            # el boton principal sigue blanco sobre el vidrio (rgb(): no pasa por la traduccion de colores)
+            + "QPushButton#sig_pri { background: rgb(255,255,255); color: rgb(13,90,60); }"
+            " QPushButton#sig_pri:hover { background: rgb(214,245,228); }")
         self.setFixedWidth(330)
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
         self.v = QVBoxLayout(self)

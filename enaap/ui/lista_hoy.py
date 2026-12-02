@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, Q
 from PySide6.QtWidgets import QAbstractItemView, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate
 
 from .modernos import movimiento_reducido
+from .tema import es_cristal
 
 ROL = Qt.UserRole + 20
 PRIO = {"critica": ("Crítica", "#C0433C", "#FBE7E5", "#9E2F29"), "alta": ("Alta", "#C6821E", "#FBF0DA", "#7A5010"),
@@ -88,9 +89,12 @@ class _Delegado(QStyledItemDelegate):
 
         prog = self.lista.progreso(d)                       # 0 = pendiente, 1 = hecho (animado)
         hover = bool(opt.state & QStyle.State_MouseOver)
-        fondo = QColor("#EAF6EF") if prog > 0 else (QColor("#F4F8F5") if hover else QColor("#FFFFFF"))
-        if prog > 0 and prog < 1:
-            fondo = QColor.fromRgbF(1 - (1 - 0.918) * prog, 1 - (1 - 0.965) * prog, 1 - (1 - 0.937) * prog)
+        if es_cristal():                                     # vidrio: la fila se tiñe de jade al completarse
+            fondo = QColor(47, 181, 124, int(46 * prog)) if prog > 0 else QColor(255, 255, 255, 30 if hover else 14)
+        else:
+            fondo = QColor("#EAF6EF") if prog > 0 else (QColor("#F4F8F5") if hover else QColor("#FFFFFF"))
+            if prog > 0 and prog < 1:
+                fondo = QColor.fromRgbF(1 - (1 - 0.918) * prog, 1 - (1 - 0.965) * prog, 1 - (1 - 0.937) * prog)
         p.setPen(Qt.NoPen)
         p.setBrush(fondo)
         p.drawRoundedRect(r, 14, 14)
@@ -112,7 +116,7 @@ class _Delegado(QStyledItemDelegate):
             p.setBrush(Qt.NoBrush)
             p.drawPath(path)
         else:
-            p.setBrush(QColor("#FFFFFF"))
+            p.setBrush(QColor(0, 0, 0, 50) if es_cristal() else QColor("#FFFFFF"))
             p.setPen(QPen(QColor(anillo), 2.5))
             p.drawEllipse(caja.adjusted(1, 1, -1, -1))
         # chip de prioridad (no en completados)
@@ -146,7 +150,9 @@ class _Delegado(QStyledItemDelegate):
         titulo = fm.elidedText(d.get("titulo", ""), Qt.ElideRight, int(der - izq))
         ty = r.top() + (13 if d.get("detalle") else r.height() / 2 - 9)
         color_t = QColor("#16301F")
-        if prog > 0:
+        if prog > 0 and es_cristal():
+            color_t = QColor.fromRgbF(0.925 - 0.32 * prog, 0.953 - 0.24 * prog, 0.937 - 0.28 * prog)
+        elif prog > 0:
             color_t = QColor.fromRgbF(0.086 + (0.37 - 0.086) * prog, 0.188 + (0.525 - 0.188) * prog,
                                       0.122 + (0.44 - 0.122) * prog)
         p.setPen(color_t)

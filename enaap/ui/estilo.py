@@ -204,6 +204,8 @@ def encabezado(titulo: str, sub: str = "") -> str:
 def aplicar_global(qapp) -> None:
     """El mismo estilo para TODAS las ventanas: panel, dialogos, cuadros de mensaje, menus y popups.
     Ademas, cada dialogo aparece con un fundido corto (sin animar si Windows las tiene apagadas)."""
-    qapp.setStyleSheet(QSS)
+    from . import tema
+    tema.instalar(tema.leer_preferencia())
+    qapp.setStyleSheet(tema.traducir(QSS + tema.QSS_CRISTAL) if tema.es_cristal() else QSS)
     from .ventanas import instalar
     instalar(qapp)

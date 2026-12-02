@@ -1438,6 +1438,13 @@ class App:
             QTimer.singleShot(300, self.reiniciar)
             return
         self.overlay.cambiar_tam(cfg.tam_avatar)
+        from .ui import tema as _tema
+        if getattr(cfg, "tema", "claro") != _tema.actual():      # el tema se aplica al iniciar
+            nombre = _tema.TEMAS.get(cfg.tema, cfg.tema)
+            if QMessageBox.question(None, "Tema", f"Para usar el tema «{nombre}», Enaap se reinicia (tarda unos "
+                                    "segundos y no pierdes nada).\n\n¿Reiniciar ahora?") == QMessageBox.Yes:
+                QTimer.singleShot(300, self.reiniciar)
+                return
         self.n.t_correo.stop()
         if cfg.puede("correo"):
             self.n.t_correo.start(max(1, cfg.minutos_revision_correo) * 60_000)

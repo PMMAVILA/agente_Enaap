@@ -344,6 +344,14 @@ class FormAjustes(QWidget):
             b_probar = _boton("Probar")
             b_probar.clicked.connect(self._probar_sonido)
             f.addRow("Sonidos:", _fila(self.k_sonidos, self.s_volumen, b_probar, "stretch"))
+            from .tema import TEMAS
+            self.c_tema = QComboBox()
+            for k, t in TEMAS.items():
+                self.c_tema.addItem(t, k)
+            self.c_tema.setCurrentIndex(max(0, self.c_tema.findData(getattr(cfg, "tema", "claro"))))
+            self.c_tema.setToolTip("Cristal oscuro: paneles translúcidos sobre un fondo desenfocado, menú lateral de "
+                                   "íconos, medidor de la meta y tarjetas del equipo. Enaap se reinicia para aplicarlo.")
+            f.addRow("Tema:", self.c_tema)
             self.c_anim = QComboBox()
             for k, t in (("siempre", "Siempre"), ("windows", "Según Windows («Mostrar animaciones»)"), ("nunca", "Nunca")):
                 self.c_anim.addItem(t, k)
@@ -1324,6 +1332,7 @@ class FormAjustes(QWidget):
             c.sonido_volumen = self.s_volumen.value()
             c.sonidos_interfaz = self.k_sonidos_ui.isChecked()
             c.animaciones = self.c_anim.currentData()
+            c.tema = self.c_tema.currentData()
             from .modernos import poner_animaciones
             poner_animaciones(c.animaciones)
             c.sincronizar_agendas = self.k_sinc.isChecked()
