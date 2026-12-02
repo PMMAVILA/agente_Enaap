@@ -19,11 +19,9 @@ def _armar(tmp_path, numero=None, extra=None):
     """Paquete de actualizacion del codigo actual (con un modulo marcador)."""
     sys.path.insert(0, str(RAIZ / "herramientas"))
     import compilacion
-    original = (RAIZ / "enaap" / "_compilacion.py").read_text(encoding="utf-8")
-    try:
-        m = compilacion.armar_actualizacion(tmp_path / "act", "Primera novedad\nSegunda novedad")
-    finally:
-        (RAIZ / "enaap" / "_compilacion.py").write_text(original, encoding="utf-8")
+    antes = (RAIZ / "enaap" / "_compilacion.py").read_bytes()
+    m = compilacion.armar_actualizacion(tmp_path / "act", "Primera novedad\nSegunda novedad")
+    assert (RAIZ / "enaap" / "_compilacion.py").read_bytes() == antes   # no toca el proyecto (pruebas en paralelo)
     zpath = tmp_path / "act" / "enaap_actualizacion.zip"
     if numero is not None or extra:
         with zipfile.ZipFile(zpath, "a") as z:
@@ -43,6 +41,8 @@ def test_paquete_solo_codigo(tmp_path):
     assert not any("assets/" in n or "__pycache__" in n or n.endswith(".pyc") for n in nombres)
     assert m["sha256"] == hashlib.sha256(zpath.read_bytes()).hexdigest()
     assert m["notas"] == ["Primera novedad", "Segunda novedad"] and m["numero"] > 0 and m["base"]
+    dentro = zipfile.ZipFile(zpath).read("enaap/_compilacion.py").decode()
+    assert f"NUMERO = {m['numero']}" in dentro and m["base"] in dentro
     assert zpath.stat().st_size < 3_000_000                       # unos cientos de KB, no el portable
 
 
@@ -312,3 +312,11 @@ def test_enaap_arranca_completo(tmp_path, caso):
     if caso == "con_actualizacion":
         e = json.loads((datos / "actualizacion" / "estado.json").read_text())
         assert e["activo"]["numero"] == 999 and e["arranques_sin_ok"] == 0   # arranco con ella y lo confirmo
+
+
+def test_el_repositorio_guarda_los_datos_de_desarrollo():
+    """enaap/_compilacion.py se escribe SOLO en la compilacion; en el repositorio queda en 0."""
+    from enaap import _compilacion as C
+    import importlib
+    importlib.reload(C)
+    assert (C.NUMERO, C.COMMIT, C.BASE) == (0, "", "")

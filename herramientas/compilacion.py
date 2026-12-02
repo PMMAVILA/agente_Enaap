@@ -57,23 +57,28 @@ def datos() -> dict:
             "fecha": time.strftime("%Y-%m-%d %H:%M", time.gmtime(numero))}
 
 
+def texto_modulo(d: dict) -> str:
+    return ('"""Datos de la compilacion (los escribe la compilacion; en desarrollo quedan en 0)."""\n'
+            f"NUMERO = {d['numero']}\nCOMMIT = {d['commit']!r}\nBASE = {d['base']!r}\n")
+
+
 def escribir_modulo(d: dict) -> None:
-    (RAIZ / "enaap" / "_compilacion.py").write_text(
-        '"""Datos de la compilacion (los escribe la compilacion; en desarrollo quedan en 0)."""\n'
-        f"NUMERO = {d['numero']}\nCOMMIT = {d['commit']!r}\nBASE = {d['base']!r}\n", encoding="utf-8")
+    """Solo la compilacion del portable: deja los datos en el codigo que se empaqueta."""
+    (RAIZ / "enaap" / "_compilacion.py").write_text(texto_modulo(d), encoding="utf-8")
 
 
 def armar_actualizacion(salida: Path, notas: str = "") -> dict:
+    """No modifica ningun archivo del proyecto: los datos de compilacion van directo dentro del ZIP."""
     d = datos()
-    escribir_modulo(d)
     salida.mkdir(parents=True, exist_ok=True)
     zpath = salida / "enaap_actualizacion.zip"
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted((RAIZ / "enaap").rglob("*.py")):
             rel = f.relative_to(RAIZ).as_posix()
-            if "/__pycache__/" in rel or rel.startswith("enaap/assets/"):
+            if "/__pycache__/" in rel or rel.startswith("enaap/assets/") or rel == "enaap/_compilacion.py":
                 continue
             z.write(f, rel)
+        z.writestr("enaap/_compilacion.py", texto_modulo(d))
     manifiesto = dict(d, archivo=zpath.name, sha256=hashlib.sha256(zpath.read_bytes()).hexdigest(),
                       tamano=zpath.stat().st_size,
                       notas=[x.strip() for x in (notas or _git("log", "-1", "--format=%s")).split("\n") if x.strip()][:8])
