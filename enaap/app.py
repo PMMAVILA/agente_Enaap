@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 from .feriados import es_habil
 import random
+import threading
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -84,6 +85,7 @@ class App:
         self.overlay.decir = self._decir_filtrado
         self.panel = Panel(self.n, self.icono)
         self.panel.ajustes_cambiados = self._ajustes_cambiados
+        self._iniciar_actualizaciones()
         self._ultimo_estado = None
         self._cola_foco: list = []
         self._seg_pendiente: list = []
@@ -691,6 +693,14 @@ class App:
                       f"Concentrarme {self.cfg.foco_minutos} min")
 
     def _accion_globo(self, clave):
+        if clave == "act_reiniciar":
+            self.reiniciar()
+            return
+        if clave == "act_portable":
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl("https://github.com/BDMDY/agente_Enaap/releases/tag/portable-latest"))
+            return
         if clave == "cierre_manana":
             n = self.n.pasar_a_manana()
             self.overlay.decir(f"Listo: pasé {n} pendiente(s) a mañana desde las {self.cfg.jornada_inicio}. ¡Descansa! 🌙", 5)
@@ -1460,6 +1470,57 @@ class App:
         self.cfg.posicion = [self.overlay.x(), self.overlay.y()]
         self.cfg.tam_avatar = self.overlay.tam
         self.cfg.guardar()
+
+    # ------------------------------------------------------------------ actualizaciones
+    def _iniciar_actualizaciones(self):
+        from PySide6.QtCore import QObject, Signal
+
+        class _Aviso(QObject):
+            listo = Signal(object, str)
+        self._aviso_act = _Aviso()
+        self._aviso_act.listo.connect(self._actualizacion_lista)
+        from . import actualizar
+        QTimer.singleShot(15_000, actualizar.marcar_arranque_ok)        # arranco bien con la actualizacion
+        QTimer.singleShot(60_000, self.buscar_actualizacion)
+        self._t_act = QTimer(self, interval=3 * 3600 * 1000, timeout=self.buscar_actualizacion)
+        self._t_act.start()
+
+    def buscar_actualizacion(self, manual: bool = False):
+        """En segundo plano: busca, y si hay una compatible la descarga e instala para el proximo arranque."""
+        if not manual and not getattr(self.cfg, "buscar_actualizaciones", True):
+            return
+        if getattr(self, "_buscando_act", False):
+            return
+        self._buscando_act = True
+        cfg = self.cfg
+
+        def tarea():
+            from . import actualizar
+            try:
+                n, que = actualizar.buscar(cfg)
+                if n is not None and que == "nueva":
+                    actualizar.descargar(cfg, n)
+                self._aviso_act.listo.emit(n, que)
+            except Exception as e:
+                self._aviso_act.listo.emit(None, f"error: {e}")
+            finally:
+                self._buscando_act = False
+        threading.Thread(target=tarea, name="enaap-actualizar", daemon=True).start()
+
+    def _actualizacion_lista(self, n, que: str):
+        import html as _html
+        if n is None:
+            return
+        notas = "".join(f"<br>• {_html.escape(x)}" for x in (n.notas or [])[:4])
+        if que == "nueva":
+            self.overlay.decir(f"<b>🎁 Actualización de Enaap lista</b>{notas}<br>Se aplica al reiniciar "
+                               "(unos segundos, no pierdes nada).", 0,
+                               [("act_reiniciar", "Reiniciar ahora"), ("cerrar", "Después")])
+        elif que == "requiere_portable" and getattr(self, "_aviso_portable", None) != n.numero:
+            self._aviso_portable = n.numero
+            self.overlay.decir("<b>Hay una versión nueva de Enaap</b> que necesita descargar el portable completo "
+                               "(cambió una pieza de base)." + notas, 0,
+                               [("act_portable", "Descargar"), ("cerrar", "Después")])
 
     def reiniciar(self):
         """Cierra y vuelve a abrir Enaap (p. ej. para restaurar una copia de seguridad)."""

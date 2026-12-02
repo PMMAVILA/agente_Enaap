@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import html
 import sys
 import threading
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGroupBox,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
                                QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
@@ -48,6 +49,7 @@ SECCIONES = [
     ("apariencia", "Apariencia", "Tema de la ventana y fondo", "resumen"),
     ("avatar", "Avatar y disfraces", "Tamaño, sonidos y módulos", "disfraz"),
     ("respaldo", "Copia de seguridad", "Respaldos y restauración", "refrescar"),
+    ("actualizaciones", "Actualizaciones", "Versión y mejoras nuevas", "avance"),
 ]
 
 QSS_AJUSTES = """
@@ -322,6 +324,44 @@ class FormAjustes(QWidget):
 
         # --- avatar ------------------------------------------------------------------
         if not asistente:
+            # --- actualizaciones ------------------------------------------------------------------------
+            g = QGroupBox("Actualizaciones")
+            f = QFormLayout(g)
+            from .. import actualizar
+            self.l_version = QLabel(actualizar.descripcion(), wordWrap=True)
+            f.addRow("Tienes:", self.l_version)
+            self.l_act = QLabel(objectName="sub", wordWrap=True)
+            b_buscar = _boton("Buscar ahora")
+            b_buscar.clicked.connect(self._buscar_actualizacion)
+            self.b_volver = _boton("Volver a la versión del portable")
+            self.b_volver.setToolTip("Deja de usar la actualización instalada (tus datos no se tocan)")
+            self.b_volver.clicked.connect(self._volver_portable)
+            self.b_volver.setVisible(bool(actualizar.estado().get("activo")))
+            f.addRow("", _fila(b_buscar, self.b_volver, "stretch"))
+            f.addRow("", self.l_act)
+            self.k_buscar_act = QCheckBox("Buscar actualizaciones solo (al abrir y cada 3 horas)")
+            self.k_buscar_act.setChecked(getattr(cfg, "buscar_actualizaciones", True))
+            f.addRow("", self.k_buscar_act)
+            self.k_compartir_act = QCheckBox("Dejar las actualizaciones en la carpeta de red para mi equipo")
+            self.k_compartir_act.setChecked(getattr(cfg, "compartir_actualizaciones", True))
+            self.k_compartir_act.setToolTip("Así el resto del equipo las recibe sin necesitar el permiso de GitHub")
+            f.addRow("", self.k_compartir_act)
+            self.e_token = QLineEdit()
+            self.e_token.setEchoMode(QLineEdit.Password)
+            self.e_token.setPlaceholderText("Permiso guardado ✓ (escribe uno nuevo para cambiarlo)"
+                                            if getattr(cfg, "token_actualizaciones", "") else
+                                            "github_pat_… (solo lectura)")
+            f.addRow("Permiso de GitHub:", self.e_token)
+            ayuda = QLabel(
+                "Solo para quien baja las actualizaciones (el resto las recibe por la carpeta de red). En GitHub: "
+                "<b>Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new "
+                "token</b>. En <i>Repository access</i> elige solo <b>agente_Enaap</b>; en <i>Permissions → "
+                "Contents</i> elige <b>Read-only</b>. Copia el permiso y pégalo aquí. Se guarda cifrado con la "
+                "protección de Windows y solo sirve para leer.", wordWrap=True, objectName="sub")
+            ayuda.setTextFormat(Qt.RichText)
+            f.addRow("", ayuda)
+            poner("actualizaciones", g)
+
             # --- apariencia de Enaap (temas de la ventana: NO son los disfraces del avatar) -------------
             g = QGroupBox("Tema de Enaap")
             f = QFormLayout(g)
@@ -1107,6 +1147,61 @@ class FormAjustes(QWidget):
         self._t_puente.start()
         self._estado_puente_tb()
 
+    def _buscar_actualizacion(self):
+        """Busca (y si hay, instala para el proximo arranque) sin congelar la ventana."""
+        import threading
+        from PySide6.QtWidgets import QApplication
+        if self.e_token.text().strip():                    # permiso recien pegado: se usa ya
+            from .. import actualizar
+            actualizar.guardar_permiso(self.cfg, self.e_token.text())
+        self.l_act.setText("⏳ Buscando…")
+        self._res_act = None
+        cfg = self.cfg
+
+        def tarea():
+            from .. import actualizar
+            try:
+                n, que = actualizar.buscar(cfg)
+                if n is not None and que == "nueva":
+                    actualizar.descargar(cfg, n)
+                self._res_act = (n, que)
+            except Exception as e:
+                self._res_act = (None, f"⚠️ {e}")
+        threading.Thread(target=tarea, daemon=True).start()
+        app = getattr(QApplication.instance(), "_enaap", None)
+
+        def mirar():
+            if self._res_act is None:
+                QTimer.singleShot(300, mirar)
+                return
+            n, que = self._res_act
+            from .. import actualizar
+            self.b_volver.setVisible(bool(actualizar.estado().get("activo")))
+            if n is not None and que == "nueva":
+                notas = "".join(f"<br>• {html.escape(x)}" for x in (n.notas or [])[:5])
+                self.l_act.setText(f"✅ <b>Actualización del {actualizar.fecha(n.numero)} instalada</b>{notas}"
+                                   "<br>Se aplica al reiniciar Enaap.")
+                if app is not None and QMessageBox.question(
+                        self, "Actualización lista", "La actualización está lista. ¿Reiniciar Enaap ahora? "
+                        "(unos segundos, no pierdes nada)") == QMessageBox.Yes:
+                    app.reiniciar()
+            elif n is not None and que == "requiere_portable":
+                self.l_act.setText("Hay una versión nueva que necesita el <b>portable completo</b> (cambió una "
+                                   "pieza de base). Descárgalo de la página de Releases.")
+            else:
+                self.l_act.setText(html.escape(que))
+        QTimer.singleShot(300, mirar)
+
+    def _volver_portable(self):
+        from .. import actualizar
+        if QMessageBox.question(self, "Actualizaciones", "¿Dejar de usar la actualización instalada y volver a la "
+                                "versión del portable? Se aplica al reiniciar Enaap (tus datos no se tocan).") \
+                != QMessageBox.Yes:
+            return
+        actualizar.volver_al_portable()
+        self.b_volver.hide()
+        self.l_act.setText("Listo: al reiniciar, Enaap usa la versión del portable.")
+
     def _repetidos_tb(self):
         """Ventana aparte y NO modal: mientras Thunderbird revisa, Enaap se sigue usando normalmente."""
         from .repetidos_tb import DialogoRepetidos
@@ -1412,6 +1507,13 @@ class FormAjustes(QWidget):
             c.animaciones = self.c_anim.currentData()
             c.tema = self.c_tema_app.currentData()
             c.ventana_integrada = self.k_integrada.isChecked()
+            c.buscar_actualizaciones = self.k_buscar_act.isChecked()
+            c.compartir_actualizaciones = self.k_compartir_act.isChecked()
+            if self.e_token.text().strip():
+                from .. import actualizar
+                actualizar.guardar_permiso(c, self.e_token.text())
+                self.e_token.clear()
+                self.e_token.setPlaceholderText("Permiso guardado ✓ (escribe uno nuevo para cambiarlo)")
             c.fondo_imagen = self._fondo
             from .modernos import poner_animaciones
             poner_animaciones(c.animaciones)

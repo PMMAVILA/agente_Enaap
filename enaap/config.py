@@ -211,6 +211,9 @@ class Config:
     sonido_volumen: int = 40           # 0-100
     sonidos_interfaz: bool = True      # clic al cambiar de sección y sonido suave en los avisos
     tema: str = "claro"                # claro | cristal | medianoche | paisaje; se aplica al iniciar
+    buscar_actualizaciones: bool = True   # al abrir y cada 3 h: carpeta de red y GitHub
+    compartir_actualizaciones: bool = True  # lo que se baja de GitHub queda en la carpeta de red para el equipo
+    token_actualizaciones: str = ""       # permiso de SOLO LECTURA de GitHub, cifrado con Windows (DPAPI)
     ventana_integrada: bool = True     # sin la barra de Windows: botones de ventana en la cabecera de Enaap
     fondo_imagen: str = ""             # «Vidrio sobre paisaje»: foto propia de fondo (vacio: el paisaje de Enaap)
     hoy_secciones_plegadas: list = field(default_factory=list)   # Hoy: secciones contraidas

@@ -1,0 +1,272 @@
+"""Modulo de actualizaciones: armado del paquete, arranque con la actualizacion (y vuelta atras sola),
+busqueda en la carpeta de red y en GitHub (repositorio privado), huella y base."""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import threading
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parent.parent
+
+
+def _armar(tmp_path, numero=None, extra=None):
+    """Paquete de actualizacion del codigo actual (con un modulo marcador)."""
+    sys.path.insert(0, str(RAIZ / "herramientas"))
+    import compilacion
+    original = (RAIZ / "enaap" / "_compilacion.py").read_text(encoding="utf-8")
+    try:
+        m = compilacion.armar_actualizacion(tmp_path / "act", "Primera novedad\nSegunda novedad")
+    finally:
+        (RAIZ / "enaap" / "_compilacion.py").write_text(original, encoding="utf-8")
+    zpath = tmp_path / "act" / "enaap_actualizacion.zip"
+    if numero is not None or extra:
+        with zipfile.ZipFile(zpath, "a") as z:
+            for nombre, texto in (extra or {}).items():
+                z.writestr(nombre, texto)
+        m["sha256"] = hashlib.sha256(zpath.read_bytes()).hexdigest()
+        if numero is not None:
+            m["numero"] = numero
+        (tmp_path / "act" / "actualizacion.json").write_text(json.dumps(m))
+    return m, zpath
+
+
+def test_paquete_solo_codigo(tmp_path):
+    m, zpath = _armar(tmp_path)
+    nombres = zipfile.ZipFile(zpath).namelist()
+    assert "enaap/app.py" in nombres and "enaap/ui/panel.py" in nombres
+    assert not any("assets/" in n or "__pycache__" in n or n.endswith(".pyc") for n in nombres)
+    assert m["sha256"] == hashlib.sha256(zpath.read_bytes()).hexdigest()
+    assert m["notas"] == ["Primera novedad", "Segunda novedad"] and m["numero"] > 0 and m["base"]
+    assert zpath.stat().st_size < 3_000_000                       # unos cientos de KB, no el portable
+
+
+# ------------------------------------------------------------------ arranque (run.py)
+_ARRANQUE = r'''
+import os, sys, json, importlib.util
+sys.path.insert(0, RAIZ)
+import run
+run._usar_actualizacion()
+import enaap
+print(json.dumps({"archivo": enaap.__file__, "marca": importlib.util.find_spec("enaap._marca") is not None,
+                  "env": os.environ.get("ENAAP_ACTUALIZACION")}))
+if os.environ.get("IMPORTAR_TODO"):
+    import enaap.app, enaap.ui.panel, enaap.core           # el codigo completo carga desde la actualizacion
+    print("ok_todo")
+'''
+
+
+def _arrancar(datos: Path, **env):
+    e = dict(os.environ, ENAAP_ACTUALIZACIONES="1", ENAAP_DATOS=str(datos), QT_QPA_PLATFORM="offscreen", **env)
+    r = subprocess.run([sys.executable, "-c", _ARRANQUE.replace("RAIZ", repr(str(RAIZ)))], capture_output=True,
+                       text=True, timeout=120, env=e, cwd=str(datos))
+    assert r.returncode == 0, r.stderr[-1500:]
+    lineas = r.stdout.strip().splitlines()
+    return json.loads(lineas[0]), lineas
+
+
+def _instalar(datos: Path, m, zpath, **extra):
+    c = datos / "actualizacion"
+    c.mkdir(parents=True, exist_ok=True)
+    (c / zpath.name).write_bytes(zpath.read_bytes())
+    estado = {"activo": dict(m, archivo=zpath.name), "arranques_sin_ok": 0}
+    estado.update(extra)
+    (c / "estado.json").write_text(json.dumps(estado))
+    return c / "estado.json"
+
+
+def test_arranca_con_la_actualizacion(tmp_path):
+    m, zpath = _armar(tmp_path, numero=999, extra={"enaap/_marca.py": "X = 1\n"})
+    ruta = _instalar(tmp_path, m, zpath)
+    r, lineas = _arrancar(tmp_path, IMPORTAR_TODO="1")
+    assert r["marca"] and "enaap_actualizacion.zip" in r["archivo"] and r["env"] == "999"
+    assert "ok_todo" in lineas
+    assert json.loads(ruta.read_text())["arranques_sin_ok"] == 1      # hasta que Enaap confirme que arranco
+
+
+def test_archivo_danado_se_usa_el_portable(tmp_path):
+    m, zpath = _armar(tmp_path, numero=999, extra={"enaap/_marca.py": "X = 1\n"})
+    ruta = _instalar(tmp_path, dict(m, sha256="0" * 64), zpath)
+    r, _ = _arrancar(tmp_path)
+    assert not r["marca"] and "enaap_actualizacion.zip" not in r["archivo"]
+    e = json.loads(ruta.read_text())
+    assert e["activo"] is None and "incompleto" in e["descartado"]["motivo"]
+
+
+def test_dos_arranques_fallidos_vuelve_solo_al_portable(tmp_path):
+    m, zpath = _armar(tmp_path, numero=999, extra={"enaap/_marca.py": "X = 1\n"})
+    ruta = _instalar(tmp_path, m, zpath, arranques_sin_ok=2)
+    r, _ = _arrancar(tmp_path)
+    assert not r["marca"]
+    assert "dos veces" in json.loads(ruta.read_text())["descartado"]["motivo"]
+
+
+def test_proceso_lector_no_cuenta_como_arranque(tmp_path):
+    m, zpath = _armar(tmp_path, numero=999, extra={"enaap/_marca.py": "X = 1\n"})
+    ruta = _instalar(tmp_path, m, zpath, arranques_sin_ok=1)
+    e = dict(os.environ, ENAAP_ACTUALIZACIONES="1", ENAAP_DATOS=str(tmp_path))
+    codigo = _ARRANQUE.replace("RAIZ", repr(str(RAIZ))).replace("import run\n", "import run\nsys.argv.append('--multiprocessing-fork')\n")
+    r = subprocess.run([sys.executable, "-c", codigo], capture_output=True, text=True, timeout=60, env=e, cwd=str(tmp_path))
+    assert json.loads(r.stdout.splitlines()[0])["marca"]              # el lector usa el mismo codigo
+    assert json.loads(ruta.read_text())["arranques_sin_ok"] == 1     # y no suma intentos
+
+
+# ------------------------------------------------------------------ buscar / descargar
+class _Cfg:
+    def __init__(self, red=""):
+        self.carpeta_red = red
+        self.token_actualizaciones = ""
+        self.compartir_actualizaciones = True
+
+
+@pytest.fixture
+def act(tmp_path, monkeypatch):
+    import enaap.config as C
+    from enaap import actualizar as A
+    datos = tmp_path / "datos"
+    datos.mkdir()
+    monkeypatch.setattr(C, "dir_datos", lambda: datos)
+    monkeypatch.setattr(A, "base_portable", lambda: {"numero": 100, "base": "BASE1"})
+    monkeypatch.delenv("ENAAP_ACTUALIZACION", raising=False)
+    return A
+
+
+def _a_la_red(tmp_path, m, zpath):
+    red = tmp_path / "red" / "_enaap_actualizaciones"
+    red.mkdir(parents=True)
+    (red / zpath.name).write_bytes(zpath.read_bytes())
+    (red / "actualizacion.json").write_text(json.dumps(m))
+    return tmp_path / "red"
+
+
+def test_desde_la_carpeta_de_red(tmp_path, act):
+    m, zpath = _armar(tmp_path, numero=500)
+    m["base"] = "BASE1"
+    cfg = _Cfg(str(_a_la_red(tmp_path, m, zpath)))
+    n, que = act.buscar(cfg)
+    assert que == "nueva" and n.origen == "red" and n.numero == 500
+    act.descargar(cfg, n)
+    e = act.estado()
+    assert e["activo"]["numero"] == 500 and (act.carpeta() / e["activo"]["archivo"]).exists()
+    assert act.buscar(cfg) == (None, "Enaap está al día.")             # ya instalada: no se vuelve a bajar
+    assert "Segunda novedad" in n.notas
+
+
+def test_base_distinta_pide_el_portable(tmp_path, act):
+    m, zpath = _armar(tmp_path, numero=500)
+    m["base"] = "OTRA"
+    cfg = _Cfg(str(_a_la_red(tmp_path, m, zpath)))
+    n, que = act.buscar(cfg)
+    assert que == "requiere_portable"
+    with pytest.raises(ValueError):
+        act.descargar(cfg, n)
+    assert not act.estado().get("activo")
+
+
+def test_huella_incorrecta_no_instala(tmp_path, act):
+    m, zpath = _armar(tmp_path, numero=500)
+    m.update(base="BASE1", sha256="f" * 64)
+    cfg = _Cfg(str(_a_la_red(tmp_path, m, zpath)))
+    n, _ = act.buscar(cfg)
+    with pytest.raises(ValueError):
+        act.descargar(cfg, n)
+    assert not act.estado().get("activo")
+
+
+def test_mas_vieja_que_el_portable_no_se_ofrece(tmp_path, act):
+    m, zpath = _armar(tmp_path, numero=50)
+    m["base"] = "BASE1"
+    cfg = _Cfg(str(_a_la_red(tmp_path, m, zpath)))
+    assert act.buscar(cfg)[0] is None
+
+
+def _github_simulado(m, zbytes, token="PAT123"):
+    estado = {"auth_en_descarga": False}
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _r(self, codigo, cuerpo=b"", tipo="application/json", extra=None):
+            self.send_response(codigo)
+            self.send_header("Content-Type", tipo)
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(cuerpo)))
+            self.end_headers()
+            self.wfile.write(cuerpo)
+
+        def do_GET(self):
+            base = f"http://127.0.0.1:{self.server.server_port}"
+            if self.path.startswith("/s3/"):                     # servidor de descargas: SIN el permiso
+                estado["auth_en_descarga"] |= bool(self.headers.get("Authorization"))
+                cuerpo = zbytes if self.path.endswith("zip") else json.dumps(m).encode()
+                return self._r(200, cuerpo, "application/octet-stream")
+            if self.headers.get("Authorization") != f"Bearer {token}":
+                return self._r(401, b'{"message":"Bad credentials"}')
+            if self.path == "/repos/BDMDY/agente_Enaap/releases/tags/actualizacion-latest":
+                return self._r(200, json.dumps({"assets": [
+                    {"name": "actualizacion.json", "url": f"{base}/assets/1"},
+                    {"name": "enaap_actualizacion.zip", "url": f"{base}/assets/2"}]}).encode())
+            if self.path in ("/assets/1", "/assets/2"):
+                destino = "/s3/ficha.json" if self.path.endswith("1") else "/s3/paquete.zip"
+                return self._r(302, extra={"Location": base + destino})
+            return self._r(404)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, estado
+
+
+def test_desde_github_privado_y_comparte_con_el_equipo(tmp_path, act):
+    m, zpath = _armar(tmp_path, numero=700)
+    m["base"] = "BASE1"
+    srv, est = _github_simulado(m, zpath.read_bytes())
+    try:
+        red = tmp_path / "red"
+        red.mkdir()
+        cfg = _Cfg(str(red))
+        act.guardar_permiso(cfg, "PAT123")
+        assert cfg.token_actualizaciones and "PAT123" not in cfg.token_actualizaciones
+        assert act.leer_permiso(cfg) == "PAT123"
+        n, que = act.buscar(cfg, api=f"http://127.0.0.1:{srv.server_port}")
+        assert que == "nueva" and n.origen == "github"
+        act.descargar(cfg, n)
+        assert act.estado()["activo"]["numero"] == 700
+        assert not est["auth_en_descarga"]                        # el permiso no viaja al servidor de descargas
+        compartida = json.loads((red / "_enaap_actualizaciones" / "actualizacion.json").read_text())
+        assert compartida["numero"] == 700                       # el equipo la recibe por la carpeta de red
+    finally:
+        srv.shutdown()
+
+
+def test_permiso_invalido_avisa(tmp_path, act):
+    m, zpath = _armar(tmp_path, numero=700)
+    srv, _ = _github_simulado(m, zpath.read_bytes())
+    try:
+        cfg = _Cfg()
+        act.guardar_permiso(cfg, "OTRO")
+        n, msg = act.buscar(cfg, api=f"http://127.0.0.1:{srv.server_port}")
+        assert n is None and "401" in msg and "permiso" in msg
+    finally:
+        srv.shutdown()
+
+
+def test_confirmar_arranque_y_volver_al_portable(tmp_path, act, monkeypatch):
+    m, zpath = _armar(tmp_path, numero=500)
+    m["base"] = "BASE1"
+    cfg = _Cfg(str(_a_la_red(tmp_path, m, zpath)))
+    act.descargar(cfg, act.buscar(cfg)[0])
+    e = act.estado()
+    e["arranques_sin_ok"] = 1
+    act._guardar_estado(e)
+    monkeypatch.setenv("ENAAP_ACTUALIZACION", "500")
+    act.marcar_arranque_ok()
+    assert act.estado()["arranques_sin_ok"] == 0
+    assert act.version_actual()["origen"] == "actualizacion"
+    act.volver_al_portable()
+    assert act.estado()["activo"] is None and act.estado()["anterior"]["numero"] == 500
