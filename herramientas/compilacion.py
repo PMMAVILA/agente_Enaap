@@ -24,14 +24,23 @@ API_BASE = 1                         # subir si cambia algo que una actualizacio
 EXCLUIR_ASSETS = {"google_client.json"}   # credencial: la pone la compilacion completa, nunca viaja
 
 
+def _contenido(f: Path) -> bytes:
+    """Los archivos de texto se comparan sin importar el salto de linea (Windows guarda CRLF al clonar):
+    la base debe dar la misma huella compilando en Windows o en Linux."""
+    datos = f.read_bytes()
+    if b"\0" in datos[:4096]:
+        return datos                                  # binario (imagenes, fuentes)
+    return datos.replace(b"\r\n", b"\n")
+
+
 def huella_base() -> str:
     h = hashlib.sha256(f"api{API_BASE}".encode())
-    h.update((RAIZ / "requirements.txt").read_bytes())
+    h.update(_contenido(RAIZ / "requirements.txt"))
     assets = RAIZ / "enaap" / "assets"
-    for f in sorted(assets.rglob("*")):
+    for f in sorted(assets.rglob("*"), key=lambda x: x.relative_to(assets).as_posix()):
         if f.is_file() and f.name not in EXCLUIR_ASSETS:
-            h.update(str(f.relative_to(assets)).replace("\\", "/").encode())
-            h.update(f.read_bytes())
+            h.update(f.relative_to(assets).as_posix().encode())
+            h.update(_contenido(f))
     return h.hexdigest()[:16]
 
 

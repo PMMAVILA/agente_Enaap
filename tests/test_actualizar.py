@@ -270,3 +270,21 @@ def test_confirmar_arranque_y_volver_al_portable(tmp_path, act, monkeypatch):
     assert act.version_actual()["origen"] == "actualizacion"
     act.volver_al_portable()
     assert act.estado()["activo"] is None and act.estado()["anterior"]["numero"] == 500
+
+
+def test_huella_de_base_igual_en_windows_y_linux(tmp_path, monkeypatch):
+    """Windows clona los archivos de texto con CRLF: la huella no debe cambiar por eso (si no, cada
+    actualizacion armada en Linux pediria el portable completo)."""
+    import shutil
+    sys.path.insert(0, str(RAIZ / "herramientas"))
+    import compilacion
+    original = compilacion.huella_base()
+    copia = tmp_path / "repo"
+    shutil.copytree(RAIZ / "enaap" / "assets", copia / "enaap" / "assets")
+    req = (RAIZ / "requirements.txt").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    (copia / "requirements.txt").write_bytes(req)
+    for f in (copia / "enaap" / "assets").rglob("*"):
+        if f.is_file() and b"\0" not in f.read_bytes()[:4096]:
+            f.write_bytes(f.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    monkeypatch.setattr(compilacion, "RAIZ", copia)
+    assert compilacion.huella_base() == original
