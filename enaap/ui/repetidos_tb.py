@@ -73,7 +73,7 @@ class DialogoRepetidos(QDialog):
                         "Si no lo tienes, instálalo con «Instalar en Thunderbird».")
             self.b_revisar.setEnabled(p is not None)
             return False
-        if _version(p.version_complemento) < (1, 3):
+        if _version(p.version_complemento) < (1, 4):
             self._poner("⚠️ Thunderbird todavía usa el complemento anterior. <b>Cierra y vuelve a abrir "
                         "Thunderbird</b> para que tome la versión nueva (te pedirá permiso para mover correos y "
                         "crear carpetas: acéptalo).")
@@ -125,7 +125,20 @@ class DialogoRepetidos(QDialog):
         e = p.estado_repetidos()
         estado = e.get("estado")
         if estado in ("pedido", "en_curso"):
-            self._poner(f"⏳ {html.escape(e.get('progreso') or 'Esperando a Thunderbird…')}")
+            import time
+            ahora = time.monotonic()
+            prog = e.get("progreso") or "Esperando a Thunderbird…"
+            if prog != getattr(self, "_ult_prog", None):
+                self._ult_prog, self._desde_prog = prog, ahora
+            quieto = int(ahora - getattr(self, "_desde_prog", ahora))
+            sin_tb = time.time() - p.ultimo_contacto
+            extra = ""
+            if sin_tb > 60:
+                extra = ("<br>⚠️ Thunderbird no responde hace más de un minuto. Si está congelado, ciérralo, "
+                         "vuelve a abrirlo y pulsa «Revisar» otra vez (no se perdió nada: revisar no toca correos).")
+            elif quieto >= 10:
+                extra = f"<br><span style='color:#4A7560'>Sigue trabajando… {quieto} s en este paso.</span>"
+            self._poner(f"⏳ {html.escape(prog)}{extra}")
             return
         self._t.stop()
         self.b_revisar.setEnabled(True)

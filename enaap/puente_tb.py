@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 
 ID_COMPLEMENTO = "enaap@agente-enaap"
 PUERTOS = range(47615, 47630)
-VERSION = "1.3"
+VERSION = "1.4"
 MAX_INTENTOS = 8                     # si no aparece en su carpeta tras unas vueltas, se deja
 POR_VUELTA = 5                       # pocos por vez: Thunderbird nunca se queda pensando
 
@@ -173,7 +173,8 @@ class Puente:
             def do_POST(self):
                 largo = int(self.headers.get("Content-Length") or 0)
                 try:
-                    d = json.loads(self.rfile.read(min(largo, 2_000_000)) or b"{}")
+                    # el resultado de una revision de repetidos puede traer miles de correos: hasta 64 MB
+                    d = json.loads(self.rfile.read(min(largo, 64_000_000)) or b"{}")
                 except ValueError:
                     return self._ok({"error": "json"}, 400)
                 ruta = urlparse(self.path).path
@@ -466,9 +467,13 @@ async function avisar(tarea, datos) {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(Object.assign({ token: TOKEN, id: tarea.id }, datos)),
     });
+    if (!r.ok) throw new Error(`Enaap no aceptó el resultado (código ${r.status})`);
     const j = await r.json();
     return !j.cancelar;
-  } catch (e) { return true; }
+  } catch (e) {
+    if (String(e).includes("no aceptó")) throw e;       // que se vea como error, no que quede «colgado»
+    return true;
+  }
 }
 
 async function mensajesDe(f) {

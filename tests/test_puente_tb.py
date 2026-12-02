@@ -309,3 +309,41 @@ def test_complemento_se_arma_aunque_el_anterior_este_bloqueado(tmp_path, monkeyp
     ruta = p.armar_complemento()
     assert ruta.exists() and str(ruta) != bloqueado
     assert zipfile.ZipFile(ruta).read("manifest.json")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="sin Node para ejecutar el complemento")
+def test_revision_con_miles_de_repetidos_llega_entera(tmp_path):
+    """Con miles de repetidos el resultado pasa de 2 MB: antes se perdia y la ventana quedaba en «revisando»."""
+    p = Puente(tmp_path)
+    assert p.iniciar()
+    try:
+        p.pedir_repetidos("analizar")
+        js = zipfile.ZipFile(p.armar_complemento()).read("background.js").decode().replace("\nvueltas();", "\nciclo();")
+        simulado = """
+const N = 9000;
+const lista = [];
+for (let i = 0; i < N; i++) {
+  const base = { headerMessageId: `m${i}@empresa.pe`, date: new Date(Date.UTC(2026, 10, 1, 8, 0) + i * 60000),
+                 subject: `Re: VALIDACION Y CORRECCION DE CONTRATO numero ${i} con un asunto bastante largo`,
+                 author: "'SANDRA MARIA VELA RODRIGUEZ' <sandra.vela@empresa.pe>", size: 40000 };
+  lista.push(Object.assign({ id: 2 * i, read: true }, base), Object.assign({ id: 2 * i + 1, read: false }, base));
+}
+globalThis.messenger = {
+  accounts: { list: async () => [{ id: "a1", name: "piero@empresa.pe", folders: [
+    { id: "in", name: "Inbox", type: "inbox", subFolders: [{ id: "sv", name: "SANDRA VELA", subFolders: [] }] }] }] },
+  messages: {
+    list: async (f) => (f === "sv" ? { messages: lista } : { messages: [] }),
+    continueList: async () => ({ messages: [] }), query: async () => ({ messages: [] }), update: async () => {},
+  },
+  messageDisplay: { open: async () => {} },
+};
+""" + js
+        f = tmp_path / "grande.mjs"
+        f.write_text(simulado)
+        subprocess.run(["node", str(f)], capture_output=True, text=True, timeout=60)
+        est = p.estado_repetidos()
+        assert est["estado"] == "listo", est.get("progreso")
+        c = est["resultado"]["cuentas"][0]
+        assert c["dentro"] == 9000 and len(est["resultado"]["lista"]) == 9000
+    finally:
+        p.detener()
