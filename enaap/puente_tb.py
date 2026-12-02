@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 
 ID_COMPLEMENTO = "enaap@agente-enaap"
 PUERTOS = range(47615, 47630)
-VERSION = "1.2"
+VERSION = "1.3"
 MAX_INTENTOS = 8                     # si no aparece en su carpeta tras unas vueltas, se deja
 POR_VUELTA = 5                       # pocos por vez: Thunderbird nunca se queda pensando
 
@@ -500,7 +500,8 @@ function gemelo(m, c) {
 
 async function tareaRepetidos(tarea) {
   const resumen = { cuentas: [], total: 0, muestra: [], movidos: 0, lista: [], carpeta: REVISION };
-  const porBandeja = new Map();                         // Bandeja -> ids de sus repetidos
+  const porBandeja = new Map();                         // Bandeja de la cuenta -> ids de sus repetidos
+  const fechaIso = (m) => (m.date instanceof Date ? m.date : new Date(m.date)).toISOString();
   for (const a of await messenger.accounts.list()) {
     let fs = a.folders;
     if (!fs && a.rootFolder) fs = a.rootFolder.subFolders || [];
@@ -511,38 +512,57 @@ async function tareaRepetidos(tarea) {
     const otras = todas.filter((f) => !bandejas.includes(f) && !NO_DESTINO.includes(tipoDe(f))
       && f.name !== REVISION
       && !/^(all mail|todos|importantes?|important|destacados|starred)$/i.test(f.name || ""));
-    const enCarpeta = new Map();                          // clave -> nombre de la carpeta
+    const cuenta = { nombre: a.name, gmail, bandeja: 0, repetidos: 0, en_bandeja: 0, dentro: 0, por_carpeta: {},
+                     revisados: 0 };
+    const ids = [];
+    porBandeja.set(bandejas[0], ids);
+    const anotar = (m, carpeta, queda, tipo) => {      // m es un repetido: su gemelo completo se queda
+      cuenta.repetidos += 1;
+      cuenta[tipo] += 1;
+      cuenta.por_carpeta[carpeta] = (cuenta.por_carpeta[carpeta] || 0) + 1;
+      const fila = { asunto: m.subject || "(sin asunto)", de: m.author || "", mid: m.headerMessageId,
+                     fecha: fechaIso(m), carpeta: queda, en: carpeta, cuenta: a.name };
+      if (resumen.muestra.length < 300) resumen.muestra.push(fila);
+      resumen.lista.push(fila);
+      ids.push(m.id);
+    };
+    // 1) dentro de cada carpeta (tambien la Bandeja): el mismo correo dos o mas veces -> se queda UNO,
+    //    el ejemplar completo (el mas grande); los demas son repetidos
+    const enCarpeta = new Map();                          // clave -> ejemplares que se quedan en otras carpetas
+    const yaEnBandeja = new Set();
     let n = 0;
-    for (const f of otras) {
-      if (!(await avisar(tarea, { estado: "en_curso", progreso: `${a.name}: leyendo «${f.name}»` }))) return;
+    for (const f of [...otras, ...bandejas]) {
+      const esBandeja = bandejas.includes(f);
+      if (!(await avisar(tarea, { estado: "en_curso", progreso: `${a.name}: revisando «${f.name}»` }))) return;
+      const grupos = new Map();
       for (const m of await mensajesDe(f)) {
-        if (!m.headerMessageId) continue;
+        cuenta.revisados += 1;
+        if (esBandeja) cuenta.bandeja += 1;
+        if (!m.headerMessageId) continue;                 // sin identificador: nunca se toca
         const k = clave(m);
-        if (!enCarpeta.has(k)) enCarpeta.set(k, []);
-        enCarpeta.get(k).push({ carpeta: f.name, subject: m.subject, author: m.author, size: m.size });
+        if (!grupos.has(k)) grupos.set(k, []);
+        grupos.get(k).push(m);
+      }
+      for (const [k, lista] of grupos) {
+        // se queda el ejemplar completo (el mas grande) y, entre iguales, el que ya estaba LEIDO (lo atendido)
+        lista.sort((x, y) => (y.size || 0) - (x.size || 0) || (y.read ? 1 : 0) - (x.read ? 1 : 0) || x.id - y.id);
+        const queda = lista[0];
+        for (const m of lista.slice(1)) {
+          if (gemelo(m, queda)) {
+            anotar(m, f.name, f.name, "dentro");
+            if (esBandeja) yaEnBandeja.add(m.id);
+          }
+        }
+        if (!esBandeja) {
+          if (!enCarpeta.has(k)) enCarpeta.set(k, []);
+          enCarpeta.get(k).push({ carpeta: f.name, subject: queda.subject, author: queda.author, size: queda.size });
+        } else {
+          // 2) Bandeja contra carpetas: si el correo ya esta (completo) en una carpeta, sobra en la Bandeja
+          const copia = (enCarpeta.get(k) || []).find((c) => gemelo(queda, c));
+          if (copia && !yaEnBandeja.has(queda.id)) anotar(queda, f.name, copia.carpeta, "en_bandeja");
+        }
       }
       if (++n % 3 === 0) await dormir(30);
-    }
-    const cuenta = { nombre: a.name, gmail, bandeja: 0, repetidos: 0, por_carpeta: {} };
-    for (const b of bandejas) {
-      porBandeja.set(b, []);
-      if (!(await avisar(tarea, { estado: "en_curso", progreso: `${a.name}: revisando la Bandeja de entrada` }))) return;
-      for (const m of await mensajesDe(b)) {
-        cuenta.bandeja += 1;
-        const copias = m.headerMessageId ? (enCarpeta.get(clave(m)) || []) : [];
-        const copia = copias.find((c) => gemelo(m, c));
-        if (!copia) continue;                             // nuevo o distinto: NO se toca
-        const donde = copia.carpeta;
-        cuenta.repetidos += 1;
-        cuenta.por_carpeta[donde] = (cuenta.por_carpeta[donde] || 0) + 1;
-        if (resumen.muestra.length < 300) {
-          resumen.muestra.push({ asunto: m.subject || "(sin asunto)", de: m.author || "", mid: m.headerMessageId,
-            fecha: (m.date instanceof Date ? m.date : new Date(m.date)).toISOString(), carpeta: donde, cuenta: a.name });
-        }
-        { porBandeja.get(b).push(m.id); resumen.lista.push({ mid: m.headerMessageId, asunto: m.subject || "",
-          de: m.author || "", fecha: (m.date instanceof Date ? m.date : new Date(m.date)).toISOString(),
-          carpeta: donde, cuenta: a.name }); }
-      }
     }
     resumen.total += cuenta.repetidos;
     resumen.cuentas.push(cuenta);

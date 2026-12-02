@@ -229,6 +229,10 @@ const MSG = {
          M(5, "e@x", "2026-08-05T10:00:00Z", "Copia cortada", "Ana <a@x>", 9000),
          M(6, "n@x", "2026-12-01T10:00:00Z", "Correo nuevo de hoy", "Jefe <j@x>", 2000)],
   f_pro: [M(11, "a@x", "2026-08-01T10:00:00Z", "Factura agosto", "Prov <p@x>", 5000),
+          Object.assign(M(16, "s@x", "2026-11-19T15:20:00Z", "ALERTA MALA PRACTICA", "Sandra <s@x>", 7000), { read: false }),
+          M(17, "s@x", "2026-11-19T15:20:00Z", "ALERTA MALA PRACTICA", "Sandra <s@x>", 7000),
+          M(18, "t@x", "2026-11-20T10:00:00Z", "Mismo id, otro asunto", "Sandra <s@x>", 7000),
+          M(19, "t@x", "2026-11-20T10:00:00Z", "Asunto distinto", "Sandra <s@x>", 7000),
           M(13, "c@x", "2026-07-01T10:00:00Z", "Mismo id otra fecha", "Ana <a@x>", 3000),
           M(14, "d@x", "2026-08-04T10:00:00Z", "OTRO asunto", "Ana <a@x>", 3000),
           M(15, "e@x", "2026-08-05T10:00:00Z", "Copia cortada", "Ana <a@x>", 1200)],
@@ -269,13 +273,16 @@ setTimeout(() => { console.log(JSON.stringify({ movidos, creadas })); }, 2500);
         assert est["estado"] == ("listo" if modo == "analizar" else "hecho"), (est, out.stderr)
         res = est["resultado"]
         trabajo = next(c for c in res["cuentas"] if c["nombre"] == "Trabajo")
-        assert trabajo["repetidos"] == 1 and trabajo["por_carpeta"] == {"Proyectos": 1} and trabajo["bandeja"] == 6
-        assert [x["asunto"] for x in res["lista"]] == ["Factura agosto", "Gmail"]
+        # en la Bandeja: la Factura (ya esta en Proyectos); dentro de Proyectos: la ALERTA repetida (se queda
+        # la LEIDA, id 17); «Mismo id, otro asunto» no es el mismo correo
+        assert trabajo["repetidos"] == 2 and trabajo["en_bandeja"] == 1 and trabajo["dentro"] == 1
+        assert trabajo["por_carpeta"] == {"Inbox": 1, "Proyectos": 1} and trabajo["bandeja"] == 6
+        assert sorted(x["asunto"] for x in res["lista"]) == ["ALERTA MALA PRACTICA", "Factura agosto", "Gmail"]
         if modo == "analizar":
             assert r == {"movidos": [], "creadas": []}             # revisar no toca nada
         else:
             # solo la Factura (Trabajo) y el de Gmail; a la carpeta de revision de SU cuenta
-            assert r["movidos"] == [["f_in_rev", 1], ["g_in_rev", 31]] and res["movidos"] == 2
+            assert r["movidos"] == [["f_in_rev", 16, 1], ["g_in_rev", 31]] and res["movidos"] == 3
     finally:
         p.detener()
 

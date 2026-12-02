@@ -27,16 +27,17 @@ class DialogoRepetidos(QDialog):
         v = QVBoxLayout(self)
         v.setContentsMargins(22, 20, 22, 18)
         v.setSpacing(12)
-        v.addWidget(QLabel(encabezado("Correos repetidos en la Bandeja de entrada",
-                                      "Los que ya están en una de tus carpetas (mismo correo, misma fecha)")))
+        v.addWidget(QLabel(encabezado("Correos repetidos en Thunderbird",
+                                      "El mismo correo dos veces: en la Bandeja y en una carpeta, o repetido "
+                                      "dentro de una misma carpeta. Siempre se conserva una copia.")))
         self.l_estado = QLabel(wordWrap=True)
         self.l_estado.setTextFormat(Qt.RichText)
         v.addWidget(self.l_estado)
-        self.t = QTableWidget(0, 4)
-        self.t.setHorizontalHeaderLabels(["Asunto", "De", "Fecha", "Ya está en"])
+        self.t = QTableWidget(0, 5)
+        self.t.setHorizontalHeaderLabels(["Asunto", "De", "Fecha", "Repetido en", "Se conserva en"])
         h = self.t.horizontalHeader()
         h.setSectionResizeMode(0, QHeaderView.Stretch)
-        for c in (1, 2, 3):
+        for c in (1, 2, 3, 4):
             h.setSectionResizeMode(c, QHeaderView.ResizeToContents)
         self.t.verticalHeader().hide()
         self.t.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -72,7 +73,7 @@ class DialogoRepetidos(QDialog):
                         "Si no lo tienes, instálalo con «Instalar en Thunderbird».")
             self.b_revisar.setEnabled(p is not None)
             return False
-        if _version(p.version_complemento) < (1, 2):
+        if _version(p.version_complemento) < (1, 3):
             self._poner("⚠️ Thunderbird todavía usa el complemento anterior. <b>Cierra y vuelve a abrir "
                         "Thunderbird</b> para que tome la versión nueva (te pedirá permiso para mover correos y "
                         "crear carpetas: acéptalo).")
@@ -102,11 +103,12 @@ class DialogoRepetidos(QDialog):
         n = sum(c["repetidos"] for c in res.get("cuentas", []))
         if QMessageBox.question(
                 self, "Mover los repetidos",
-                f"Se moverán {n:,} correos de la Bandeja de entrada a una carpeta nueva, «Repetidos (Enaap)», "
-                "dentro de la misma cuenta.\n\n"
+                f"Se moverán {n:,} correos repetidos a una carpeta nueva, «Repetidos (Enaap)» (dentro de la "
+                "Bandeja de entrada de la misma cuenta).\n\n"
                 "• NO se borra ningún correo (tampoco se usa la Papelera).\n"
-                "• Las copias de tus carpetas no se tocan, y los correos nuevos tampoco.\n"
-                "• Si alguno no debía moverse, lo arrastras de vuelta a la Bandeja.\n"
+                "• De cada correo repetido se conserva una copia completa donde estaba (la ya leída, si la hay).\n"
+                "• Los correos que no están repetidos no se tocan.\n"
+                "• Si alguno no debía moverse, lo arrastras de vuelta.\n"
                 "• Recomendado: antes, copia de seguridad del perfil de Thunderbird.\n\n¿Continuar?".replace(",", "."))\
                 != QMessageBox.Yes:
             return
@@ -146,13 +148,20 @@ class DialogoRepetidos(QDialog):
         lineas, limpiables = [], 0
         for c in res.get("cuentas", []):
             if not c["repetidos"]:
-                lineas.append(f"<b>{html.escape(c['nombre'])}</b>: sin repetidos ({c['bandeja']:,} en la Bandeja)."
-                              .replace(",", "."))
+                lineas.append(f"<b>{html.escape(c['nombre'])}</b>: sin repetidos ({c.get('revisados', 0):,} correos "
+                              "revisados).".replace(",", "."))
                 continue
             carpetas = ", ".join(f"{html.escape(k)} {v:,}".replace(",", ".")
-                                 for k, v in sorted(c["por_carpeta"].items(), key=lambda kv: -kv[1])[:6])
-            txt = (f"<b>{html.escape(c['nombre'])}</b>: {c['repetidos']:,} de {c['bandeja']:,} correos de la Bandeja "
-                   f"ya están en tus carpetas ({carpetas}).").replace(",", ".")
+                                 for k, v in sorted(c["por_carpeta"].items(), key=lambda kv: -kv[1])[:8])
+            mas = len(c["por_carpeta"]) - 8
+            partes = []
+            if c.get("dentro"):
+                partes.append(f"{c['dentro']:,} repetidos dentro de una misma carpeta")
+            if c.get("en_bandeja"):
+                partes.append(f"{c['en_bandeja']:,} en la Bandeja que ya están en una carpeta")
+            txt = (f"<b>{html.escape(c['nombre'])}</b>: {c['repetidos']:,} repetidos de {c.get('revisados', 0):,} "
+                   f"correos revisados — {' y '.join(partes)}.<br>Dónde: {carpetas}"
+                   + (f" y {mas} carpetas más" if mas > 0 else "") + ".").replace(",", ".")
             if c.get("gmail"):
                 txt += " <i>(Gmail: mover solo cambia la etiqueta; el correo sigue en «Todos»).</i>"
             limpiables += c["repetidos"]
@@ -169,7 +178,7 @@ class DialogoRepetidos(QDialog):
                 fecha = datetime.fromisoformat(m["fecha"].replace("Z", "+00:00")).astimezone().strftime("%d/%m/%Y %H:%M")
             except (ValueError, KeyError):
                 fecha = ""
-            for j, val in enumerate((m.get("asunto", ""), m.get("de", ""), fecha,
+            for j, val in enumerate((m.get("asunto", ""), m.get("de", ""), fecha, m.get("en", "Bandeja"),
                                      f"{m.get('carpeta', '')} · {m.get('cuenta', '')}")):
                 self.t.setItem(i, j, QTableWidgetItem(val))
         self.t.setVisible(bool(muestra))
@@ -189,10 +198,11 @@ class DialogoRepetidos(QDialog):
         try:
             with open(ruta, "w", newline="", encoding="utf-8-sig") as fh:
                 w = csv.writer(fh, delimiter=";")
-                w.writerow(["Cuenta", "Asunto", "De", "Fecha", "Copia que queda en", "Message-ID"])
+                w.writerow(["Cuenta", "Asunto", "De", "Fecha", "Estaba repetido en", "Copia que se conserva en",
+                            "Message-ID"])
                 for x in filas:
                     w.writerow([x.get("cuenta", ""), x.get("asunto", ""), x.get("de", ""), x.get("fecha", ""),
-                                x.get("carpeta", ""), x.get("mid", "")])
+                                x.get("en", ""), x.get("carpeta", ""), x.get("mid", "")])
         except OSError:
             return None
         return ruta
