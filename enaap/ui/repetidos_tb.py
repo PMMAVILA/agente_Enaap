@@ -2,7 +2,8 @@
 
 Pasa cuando Thunderbird se cierra a la fuerza y reconstruye el indice de la Bandeja: reaparecen correos
 que las reglas ya habian movido. El complemento de Enaap los busca (mismo Message-ID y misma fecha que
-uno de otra carpeta) y, solo si la persona confirma, mueve esas copias de la Bandeja a la Papelera.
+uno de otra carpeta) y, solo si la persona confirma, MUEVE esas copias de la Bandeja a la carpeta
+«Repetidos (Enaap)» de la misma cuenta. Nunca se borra nada: la persona revisa esa carpeta y decide.
 """
 
 from __future__ import annotations
@@ -44,8 +45,7 @@ class DialogoRepetidos(QDialog):
         fila = QHBoxLayout()
         self.b_revisar = QPushButton("Revisar (no toca nada)")
         self.b_revisar.clicked.connect(self._revisar)
-        self.b_limpiar = QPushButton("Mover los repetidos a la Papelera")
-        self.b_limpiar.setProperty("peligro", True)
+        self.b_limpiar = QPushButton("Mover los repetidos a «Repetidos (Enaap)»")
         self.b_limpiar.clicked.connect(self._limpiar)
         self.b_limpiar.hide()
         b_cerrar = QPushButton("Cerrar")
@@ -74,8 +74,8 @@ class DialogoRepetidos(QDialog):
             return False
         if _version(p.version_complemento) < (1, 2):
             self._poner("⚠️ Thunderbird todavía usa el complemento anterior. <b>Cierra y vuelve a abrir "
-                        "Thunderbird</b> para que tome la versión nueva (te pedirá permiso para mover correos a la "
-                        "Papelera: acéptalo).")
+                        "Thunderbird</b> para que tome la versión nueva (te pedirá permiso para mover correos y "
+                        "crear carpetas: acéptalo).")
             return False
         self._poner("Se revisa la Bandeja de entrada de cada cuenta y se compara con tus carpetas. <b>No se toca "
                     "nada</b> hasta que confirmes. Puede tardar unos minutos si tienes muchos correos; Thunderbird "
@@ -99,19 +99,21 @@ class DialogoRepetidos(QDialog):
     def _limpiar(self):
         p = self._puente()
         res = p.estado_repetidos().get("resultado") or {}
-        n = sum(c["repetidos"] for c in res.get("cuentas", []) if not c.get("gmail"))
+        n = sum(c["repetidos"] for c in res.get("cuentas", []))
         if QMessageBox.question(
-                self, "Mover a la Papelera",
-                f"Se moverán {n:,} correos de la Bandeja de entrada a la Papelera.\n\n"
-                "• Las copias que están en tus carpetas NO se tocan.\n"
-                "• Puedes recuperarlos desde la Papelera mientras no la vacíes.\n"
+                self, "Mover los repetidos",
+                f"Se moverán {n:,} correos de la Bandeja de entrada a una carpeta nueva, «Repetidos (Enaap)», "
+                "dentro de la misma cuenta.\n\n"
+                "• NO se borra ningún correo (tampoco se usa la Papelera).\n"
+                "• Las copias de tus carpetas no se tocan, y los correos nuevos tampoco.\n"
+                "• Si alguno no debía moverse, lo arrastras de vuelta a la Bandeja.\n"
                 "• Recomendado: antes, copia de seguridad del perfil de Thunderbird.\n\n¿Continuar?".replace(",", "."))\
                 != QMessageBox.Yes:
             return
         p.pedir_repetidos("limpiar")
         self.b_limpiar.setEnabled(False)
         self.b_revisar.setEnabled(False)
-        self._poner("Moviendo a la Papelera…")
+        self._poner("Moviendo a «Repetidos (Enaap)»…")
         self._t.start()
 
     def _mirar(self):
@@ -133,9 +135,12 @@ class DialogoRepetidos(QDialog):
             self._mostrar(res)
         elif estado == "hecho":
             self.b_limpiar.hide()
-            self._poner(f"✅ <b>Listo: {res.get('movidos', 0):,} correos movidos a la Papelera.</b><br>".replace(",", ".")
-                        + "Ahora en Thunderbird: clic derecho en la Bandeja de entrada → <b>Compactar</b>, para que "
-                        "no vuelvan a aparecer. Revisa la Papelera antes de vaciarla.")
+            lista = self._guardar_lista(res)
+            self._poner(f"✅ <b>Listo: {res.get('movidos', 0):,} correos movidos a «Repetidos (Enaap)»</b> (dentro "
+                        "de la Bandeja de entrada de cada cuenta). No se borró nada.<br>".replace(",", ".")
+                        + "Revisa esa carpeta con calma; cuando estés segura, puedes borrarla tú. Luego: clic derecho "
+                        "en la Bandeja de entrada → <b>Compactar</b>."
+                        + (f"<br>Lista completa de lo movido: {html.escape(str(lista))}" if lista else ""))
 
     def _mostrar(self, res: dict) -> None:
         lineas, limpiables = [], 0
@@ -149,15 +154,14 @@ class DialogoRepetidos(QDialog):
             txt = (f"<b>{html.escape(c['nombre'])}</b>: {c['repetidos']:,} de {c['bandeja']:,} correos de la Bandeja "
                    f"ya están en tus carpetas ({carpetas}).").replace(",", ".")
             if c.get("gmail"):
-                txt += (" <i>Es Gmail: no se mueven desde aquí (en Gmail borrar desde la Bandeja los quita de todas "
-                        "sus etiquetas). En Gmail web: selecciónalos en Recibidos y usa «Archivar».</i>")
-            else:
-                limpiables += c["repetidos"]
+                txt += " <i>(Gmail: mover solo cambia la etiqueta; el correo sigue en «Todos»).</i>"
+            limpiables += c["repetidos"]
             lineas.append(txt)
         if not lineas:
             lineas = ["No encontré cuentas con Bandeja de entrada."]
         self._poner("<br>".join(lineas) + ("<br><br>Mira la lista: si son los que ya tenías encarpetados, puedes "
-                                            "moverlos a la Papelera." if limpiables else ""))
+                                            "moverlos a «Repetidos (Enaap)». <b>No se borra nada.</b>"
+                                            if limpiables else ""))
         muestra = res.get("muestra", [])
         self.t.setRowCount(len(muestra))
         for i, m in enumerate(muestra):
@@ -169,9 +173,29 @@ class DialogoRepetidos(QDialog):
                                      f"{m.get('carpeta', '')} · {m.get('cuenta', '')}")):
                 self.t.setItem(i, j, QTableWidgetItem(val))
         self.t.setVisible(bool(muestra))
-        self.b_limpiar.setText(f"Mover los {limpiables:,} repetidos a la Papelera".replace(",", "."))
+        self.b_limpiar.setText(f"Mover los {limpiables:,} repetidos a «Repetidos (Enaap)»".replace(",", "."))
         self.b_limpiar.setVisible(limpiables > 0)
         self.b_limpiar.setEnabled(True)
+
+    @staticmethod
+    def _guardar_lista(res: dict):
+        """Lista completa de lo movido (CSV), por si hay que ubicar un correo."""
+        import csv
+        from ..config import dir_datos
+        filas = res.get("lista") or []
+        if not filas:
+            return None
+        ruta = dir_datos() / f"repetidos_movidos_{datetime.now():%Y%m%d_%H%M}.csv"
+        try:
+            with open(ruta, "w", newline="", encoding="utf-8-sig") as fh:
+                w = csv.writer(fh, delimiter=";")
+                w.writerow(["Cuenta", "Asunto", "De", "Fecha", "Copia que queda en", "Message-ID"])
+                for x in filas:
+                    w.writerow([x.get("cuenta", ""), x.get("asunto", ""), x.get("de", ""), x.get("fecha", ""),
+                                x.get("carpeta", ""), x.get("mid", "")])
+        except OSError:
+            return None
+        return ruta
 
     def reject(self):
         p = self._puente()

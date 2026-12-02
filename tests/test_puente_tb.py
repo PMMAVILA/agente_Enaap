@@ -203,8 +203,8 @@ def test_pocos_por_vuelta_y_actualiza_el_instalado(tmp_path):
 @pytest.mark.skipif(shutil.which("node") is None, reason="sin Node para ejecutar el complemento")
 @pytest.mark.parametrize("modo", ["analizar", "limpiar"])
 def test_repetidos_de_la_bandeja(tmp_path, modo):
-    """Solo cuenta como repetido el MISMO correo (Message-ID y fecha) que esta en otra carpeta; analizar no
-    toca nada; limpiar mueve a la Papelera (nunca borra) y jamas toca una cuenta de Gmail."""
+    """Solo es repetido el MISMO correo (Message-ID, fecha, asunto, remitente y copia completa) que esta en otra
+    carpeta. Analizar no toca nada; limpiar MUEVE a «Repetidos (Enaap)» de la misma cuenta. NUNCA borra."""
     import json as _json
     p = Puente(tmp_path)
     assert p.iniciar()
@@ -213,56 +213,69 @@ def test_repetidos_de_la_bandeja(tmp_path, modo):
             p.repetidos = {"estado": "listo", "resultado": {}}
         p.pedir_repetidos(modo)
         js = zipfile.ZipFile(p.armar_complemento()).read("background.js").decode()
+        assert "messages.delete" not in js                      # el complemento no tiene como borrar
         js = js.replace("\nvueltas();", "\nciclo();")
         simulado = """
-const borrados = [];
-const consultas = [];
+const movidos = [];
+const creadas = [];
 const D = (s) => new Date(s);
+const M = (id, mid, fecha, asunto, de, size) => ({ id, headerMessageId: mid, date: D(fecha), subject: asunto,
+                                                  author: de, size, read: true });
 const MSG = {
-  f_in:  [{ id: 1, headerMessageId: "a@x", date: D("2026-08-01T10:00:00Z"), subject: "Factura agosto", read: true },
-          { id: 2, headerMessageId: "b@x", date: D("2026-08-02T10:00:00Z"), subject: "Solo en bandeja", read: true },
-          { id: 3, headerMessageId: "c@x", date: D("2026-08-03T10:00:00Z"), subject: "Mismo id, otra fecha", read: true }],
-  f_pro: [{ id: 11, headerMessageId: "a@x", date: D("2026-08-01T10:00:00Z"), subject: "Factura agosto" },
-          { id: 13, headerMessageId: "c@x", date: D("2026-07-01T10:00:00Z"), subject: "Otro" }],
-  f_tra: [{ id: 21, headerMessageId: "b@x", date: D("2026-08-02T10:00:00Z") }],
-  g_in:  [{ id: 31, headerMessageId: "g@x", date: D("2026-08-05T10:00:00Z"), subject: "Gmail" }],
-  g_lab: [{ id: 41, headerMessageId: "g@x", date: D("2026-08-05T10:00:00Z") }],
+  f_in: [M(1, "a@x", "2026-08-01T10:00:00Z", "Factura agosto", "Prov <p@x>", 5000),
+         M(2, "b@x", "2026-08-02T10:00:00Z", "Solo en bandeja", "Ana <a@x>", 3000),
+         M(3, "c@x", "2026-08-03T10:00:00Z", "Mismo id otra fecha", "Ana <a@x>", 3000),
+         M(4, "d@x", "2026-08-04T10:00:00Z", "Original", "Ana <a@x>", 3000),
+         M(5, "e@x", "2026-08-05T10:00:00Z", "Copia cortada", "Ana <a@x>", 9000),
+         M(6, "n@x", "2026-12-01T10:00:00Z", "Correo nuevo de hoy", "Jefe <j@x>", 2000)],
+  f_pro: [M(11, "a@x", "2026-08-01T10:00:00Z", "Factura agosto", "Prov <p@x>", 5000),
+          M(13, "c@x", "2026-07-01T10:00:00Z", "Mismo id otra fecha", "Ana <a@x>", 3000),
+          M(14, "d@x", "2026-08-04T10:00:00Z", "OTRO asunto", "Ana <a@x>", 3000),
+          M(15, "e@x", "2026-08-05T10:00:00Z", "Copia cortada", "Ana <a@x>", 1200)],
+  f_tra: [M(21, "b@x", "2026-08-02T10:00:00Z", "Solo en bandeja", "Ana <a@x>", 3000)],
+  g_in:  [M(31, "g@x", "2026-08-05T10:00:00Z", "Gmail", "X <x@x>", 100)],
+  g_lab: [M(41, "g@x", "2026-08-05T10:00:00Z", "Gmail", "X <x@x>", 100)],
 };
+const bandejaT = { id: "f_in", name: "Inbox", path: "/INBOX", type: "inbox", subFolders: [
+  { id: "f_pro", name: "Proyectos", path: "/INBOX/Proyectos", subFolders: [] }] };
+const bandejaG = { id: "g_in", name: "Inbox", path: "/INBOX", type: "inbox", subFolders: [] };
 globalThis.messenger = {
   accounts: { list: async () => [
-    { id: "a1", name: "Trabajo", folders: [
-      { id: "f_in", name: "Inbox", path: "/INBOX", type: "inbox", subFolders: [
-        { id: "f_pro", name: "Proyectos", path: "/INBOX/Proyectos", subFolders: [] }] },
+    { id: "a1", name: "Trabajo", folders: [bandejaT,
       { id: "f_tra", name: "Papelera", path: "/Trash", type: "trash", subFolders: [] }] },
-    { id: "a2", name: "Gmail", folders: [
-      { id: "g_in", name: "Inbox", path: "/INBOX", type: "inbox", subFolders: [] },
+    { id: "a2", name: "Gmail", folders: [bandejaG,
       { id: "g_root", name: "[Gmail]", path: "/[Gmail]", subFolders: [
         { id: "g_lab", name: "Clientes", path: "/Clientes", subFolders: [] }] }] }] },
+  folders: { create: async (padre, nombre) => { const f = { id: padre.id + "_rev", name: nombre, subFolders: [] };
+                                                creadas.push(f.id); return f; } },
   messages: {
-    list: async (f) => { consultas.push(f); return { messages: MSG[f] || [] }; },
+    list: async (f) => ({ messages: MSG[f] || [] }),
     continueList: async () => ({ messages: [] }),
     query: async () => ({ messages: [] }),
     update: async () => {},
-    delete: async (ids, skipTrash) => { if (skipTrash) throw new Error("nunca sin Papelera"); borrados.push(...ids); },
+    move: async (ids, destino) => { movidos.push([destino.id || destino, ...ids]); },
+    delete: async () => { throw new Error("NUNCA se borra"); },
   },
   messageDisplay: { open: async () => {} },
 };
 """ + js + """
-setTimeout(() => { console.log(JSON.stringify(borrados)); }, 2500);
+setTimeout(() => { console.log(JSON.stringify({ movidos, creadas })); }, 2500);
 """
         f = tmp_path / "prueba.mjs"
         f.write_text(simulado)
         out = subprocess.run(["node", str(f)], capture_output=True, text=True, timeout=30)
-        borrados = _json.loads(out.stdout.strip().splitlines()[-1])
+        r = _json.loads(out.stdout.strip().splitlines()[-1])
         est = p.estado_repetidos()
         assert est["estado"] == ("listo" if modo == "analizar" else "hecho"), (est, out.stderr)
         res = est["resultado"]
         trabajo = next(c for c in res["cuentas"] if c["nombre"] == "Trabajo")
-        gmail = next(c for c in res["cuentas"] if c["nombre"] == "Gmail")
-        assert trabajo["repetidos"] == 1 and trabajo["por_carpeta"] == {"Proyectos": 1} and trabajo["bandeja"] == 3
-        assert gmail["gmail"] and gmail["repetidos"] == 1
-        assert res["muestra"][0]["asunto"] == "Factura agosto"
-        assert borrados == ([] if modo == "analizar" else [1])     # solo la copia de la Bandeja de Trabajo
+        assert trabajo["repetidos"] == 1 and trabajo["por_carpeta"] == {"Proyectos": 1} and trabajo["bandeja"] == 6
+        assert [x["asunto"] for x in res["lista"]] == ["Factura agosto", "Gmail"]
+        if modo == "analizar":
+            assert r == {"movidos": [], "creadas": []}             # revisar no toca nada
+        else:
+            # solo la Factura (Trabajo) y el de Gmail; a la carpeta de revision de SU cuenta
+            assert r["movidos"] == [["f_in_rev", 1], ["g_in_rev", 31]] and res["movidos"] == 2
     finally:
         p.detener()
 

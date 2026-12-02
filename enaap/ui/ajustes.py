@@ -1083,7 +1083,7 @@ class FormAjustes(QWidget):
         f.addRow("", _fila(b_inst, b_carp, "stretch"))
         b_rep = _boton("Revisar correos repetidos en la Bandeja…")
         b_rep.setToolTip("Si Thunderbird se cerró a la fuerza y reaparecieron en la Bandeja de entrada correos que "
-                         "tus reglas ya habían movido a carpetas: los encuentra y, si confirmas, los pasa a la Papelera")
+                         "tus reglas ya habían movido a carpetas: los encuentra y, si confirmas, los pasa a una carpeta de revisión (nunca borra)")
         b_rep.clicked.connect(self._repetidos_tb)
         f.addRow("", _fila(b_rep, "stretch"))
         poner("correo", g)
