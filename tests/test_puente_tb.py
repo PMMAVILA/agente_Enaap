@@ -284,3 +284,21 @@ def test_limpiar_exige_revisar_antes(tmp_path):
     p = Puente(tmp_path)
     with pytest.raises(ValueError):
         p.pedir_repetidos("limpiar")
+
+
+def test_complemento_se_arma_aunque_el_anterior_este_bloqueado(tmp_path, monkeypatch):
+    """Windows a veces no deja reemplazar el .xpi anterior (Errno 22 / acceso denegado): se usa otro nombre."""
+    import enaap.archivos as A
+    p = Puente(tmp_path)
+    real = A.os.replace
+    bloqueado = str(tmp_path / "complemento_thunderbird" / "enaap_thunderbird.xpi")
+
+    def replace(src, dst):
+        if str(dst) == bloqueado:
+            raise OSError(22, "Invalid argument")
+        return real(src, dst)
+    monkeypatch.setattr(A.os, "replace", replace)
+    monkeypatch.setattr(A.time, "sleep", lambda *_: None)
+    ruta = p.armar_complemento()
+    assert ruta.exists() and str(ruta) != bloqueado
+    assert zipfile.ZipFile(ruta).read("manifest.json")

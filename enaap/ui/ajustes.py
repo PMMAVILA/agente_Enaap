@@ -1114,7 +1114,20 @@ class FormAjustes(QWidget):
         try:
             xpi, perfiles = n.instalar_complemento_tb()
         except Exception as e:
-            QMessageBox.warning(self, "Complemento de Thunderbird", f"No pude armar el complemento: {e}")
+            QMessageBox.warning(self, "Complemento de Thunderbird",
+                                f"No pude armar el complemento: {e}\n\nCierra Thunderbird, espera unos segundos y "
+                                "vuelve a pulsar «Instalar en Thunderbird». Si sigue, mueve la carpeta de Enaap fuera "
+                                "de Descargas (por ejemplo a Documentos) y ábrelo desde ahí.")
+            return
+        from .. import puente_tb
+        fallidos = getattr(puente_tb.puente(), "fallidos", []) if puente_tb.puente() else []
+        if fallidos and not perfiles:
+            QMessageBox.warning(
+                self, "Complemento de Thunderbird",
+                "Thunderbird está abierto y tiene cargado el complemento anterior, así que no lo pude reemplazar."
+                "<br><br><b>Cierra Thunderbird</b> y vuelve a pulsar «Instalar en Thunderbird».<br><br>"
+                "O instálalo a mano: en Thunderbird, <b>Herramientas → Complementos y temas → ⚙ → Instalar "
+                f"complemento desde archivo…</b> y elige:<br><code>{xpi}</code>")
             return
         if perfiles:
             QMessageBox.information(

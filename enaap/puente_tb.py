@@ -248,10 +248,28 @@ class Puente:
             "permissions": ["messagesRead", "messagesUpdate", "messagesMove", "accountsRead", "accountsFolders",
                             "http://127.0.0.1/*"],
         }
-        with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as z:
+        datos = self._xpi_bytes(manifest)
+        # Windows puede negarse a reemplazar el .xpi anterior (antivirus, OneDrive en Descargas, un archivo
+        # bloqueado): se reintenta, luego se usa otro nombre y, como ultimo recurso, la carpeta temporal.
+        import tempfile
+        from .archivos import escribir_bytes
+        for destino in (ruta, ruta.with_name(f"enaap_thunderbird_{VERSION}_{int(time.time())}.xpi"),
+                        Path(tempfile.gettempdir()) / "AgenteEnaap" / "enaap_thunderbird.xpi"):
+            try:
+                escribir_bytes(destino, datos)
+                return destino
+            except OSError as e:
+                ultimo = e
+                log.warning("No pude escribir el complemento en %s: %s", destino, e)
+        raise ultimo
+
+    def _xpi_bytes(self, manifest: dict) -> bytes:
+        import io
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
             z.writestr("background.js", _script(self.puerto, self.token))
-        return ruta
+        return buf.getvalue()
 
     def actualizar_instalados(self, perfiles: list[Path]) -> list[Path]:
         """Si el complemento ya esta en un perfil y es de otra version, lo reemplaza (Thunderbird toma
@@ -267,7 +285,8 @@ class Puente:
                     if json.loads(z.read("manifest.json")).get("version") == VERSION:
                         continue
                 nuevo = nuevo or self.armar_complemento().read_bytes()
-                dest.write_bytes(nuevo)
+                from .archivos import escribir_bytes
+                escribir_bytes(dest, nuevo)
                 hechos.append(Path(p))
             except (OSError, ValueError, KeyError, zipfile.BadZipFile):
                 continue
@@ -276,16 +295,16 @@ class Puente:
     def instalar_en_perfiles(self, perfiles: list[Path]) -> list[Path]:
         """Deja el complemento en la carpeta extensions de cada perfil: Thunderbird pregunta si
         activarlo la proxima vez que se abre. Devuelve los perfiles donde se dejo."""
-        xpi = self.armar_complemento()
+        from .archivos import escribir_bytes
+        datos = self.armar_complemento().read_bytes()
         hechos = []
+        self.fallidos: list[tuple[Path, str]] = []
         for p in perfiles:
             try:
-                dest = Path(p) / "extensions" / f"{ID_COMPLEMENTO}.xpi"
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(xpi.read_bytes())
+                escribir_bytes(Path(p) / "extensions" / f"{ID_COMPLEMENTO}.xpi", datos)
                 hechos.append(Path(p))
-            except OSError:
-                continue
+            except OSError as e:                      # p. ej. Thunderbird abierto con el complemento cargado
+                self.fallidos.append((Path(p), str(e)))
         return hechos
 
 
