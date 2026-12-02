@@ -1439,7 +1439,9 @@ class App:
             return
         self.overlay.cambiar_tam(cfg.tam_avatar)
         from .ui import tema as _tema
-        if getattr(cfg, "tema", "claro") != _tema.actual():      # el tema se aplica al iniciar
+        if cfg.tema not in _tema.TEMAS:                          # version anterior: guardaba un disfraz aqui
+            cfg.tema = "claro"
+        if cfg.tema != _tema.actual():                           # el tema se aplica al iniciar
             nombre = _tema.TEMAS.get(cfg.tema, cfg.tema)
             if QMessageBox.question(None, "Tema", f"Para usar el tema «{nombre}», Enaap se reinicia (tarda unos "
                                     "segundos y no pierdes nada).\n\n¿Reiniciar ahora?") == QMessageBox.Yes:

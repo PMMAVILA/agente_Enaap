@@ -45,6 +45,7 @@ SECCIONES = [
     ("casos", "Casos", "Plazos, días de trabajo y cobertura", "recordatorio"),
     ("alertas", "Bienestar y avisos", "Pulso, pausas y correos automáticos", "resumen"),
     ("metas", "Racha y metas", "Meta diaria y concentración", "avance"),
+    ("apariencia", "Apariencia", "Tema de la ventana y fondo", "resumen"),
     ("avatar", "Avatar y disfraces", "Tamaño, sonidos y módulos", "disfraz"),
     ("respaldo", "Copia de seguridad", "Respaldos y restauración", "refrescar"),
 ]
@@ -321,6 +322,33 @@ class FormAjustes(QWidget):
 
         # --- avatar ------------------------------------------------------------------
         if not asistente:
+            # --- apariencia de Enaap (temas de la ventana: NO son los disfraces del avatar) -------------
+            g = QGroupBox("Tema de Enaap")
+            f = QFormLayout(g)
+            f.addRow(QLabel("Cómo se ve la ventana de Enaap. Al cambiarlo, Enaap se reinicia (unos segundos, no "
+                            "pierdes nada).", wordWrap=True, objectName="sub"))
+            from .tema import TEMAS
+            self.c_tema_app = QComboBox()
+            for k, t in TEMAS.items():
+                self.c_tema_app.addItem(t, k)
+            self.c_tema_app.setCurrentIndex(max(0, self.c_tema_app.findData(getattr(cfg, "tema", "claro"))))
+            self.c_tema_app.setToolTip("Cristal oscuro y Medianoche azul: paneles translúcidos y menú lateral de íconos. "
+                                       "Vidrio sobre paisaje: vidrio esmerilado sobre un paisaje o una foto tuya.")
+            self._fondo = getattr(cfg, "fondo_imagen", "") or ""
+            self.b_fondo = _boton("Elegir foto de fondo…")
+            self.b_fondo.setToolTip("Para «Vidrio sobre paisaje»: una foto tuya detrás de los paneles de vidrio")
+            self.b_fondo.clicked.connect(self._elegir_fondo)
+            self.b_fondo_quitar = _boton("Usar el paisaje de Enaap")
+            self.b_fondo_quitar.clicked.connect(lambda: self._poner_fondo(""))
+            self.l_fondo = QLabel(objectName="sub")
+            f.addRow("Tema:", _fila(self.c_tema_app, "stretch"))
+            self.fila_fondo = _fila(self.b_fondo, self.b_fondo_quitar, self.l_fondo, "stretch")
+            f.addRow("Fondo:", self.fila_fondo)
+            self._f_tema = f
+            self.c_tema_app.currentIndexChanged.connect(self._mostrar_fondo)
+            self._mostrar_fondo()
+            poner("apariencia", g)
+
             g = QGroupBox("Avatar")
             f = QFormLayout(g)
             self.s_tam = QSpinBox(minimum=90, maximum=260, singleStep=10, value=cfg.tam_avatar,
@@ -344,24 +372,6 @@ class FormAjustes(QWidget):
             b_probar = _boton("Probar")
             b_probar.clicked.connect(self._probar_sonido)
             f.addRow("Sonidos:", _fila(self.k_sonidos, self.s_volumen, b_probar, "stretch"))
-            from .tema import TEMAS
-            self.c_tema = QComboBox()
-            for k, t in TEMAS.items():
-                self.c_tema.addItem(t, k)
-            self.c_tema.setCurrentIndex(max(0, self.c_tema.findData(getattr(cfg, "tema", "claro"))))
-            self.c_tema.setToolTip("Cristal oscuro: paneles translúcidos sobre un fondo desenfocado, menú lateral de "
-                                   "íconos, medidor de la meta y tarjetas del equipo. Enaap se reinicia para aplicarlo.")
-            self._fondo = getattr(cfg, "fondo_imagen", "") or ""
-            self.b_fondo = _boton("Elegir foto de fondo…")
-            self.b_fondo.setToolTip("Para «Vidrio sobre paisaje»: una foto tuya detrás de los paneles de vidrio")
-            self.b_fondo.clicked.connect(self._elegir_fondo)
-            self.b_fondo_quitar = _boton("Usar el paisaje de Enaap")
-            self.b_fondo_quitar.clicked.connect(lambda: self._poner_fondo(""))
-            self.l_fondo = QLabel(objectName="sub")
-            f.addRow("Tema:", _fila(self.c_tema, "stretch"))
-            f.addRow("Fondo:", _fila(self.b_fondo, self.b_fondo_quitar, self.l_fondo, "stretch"))
-            self.c_tema.currentIndexChanged.connect(self._mostrar_fondo)
-            self._mostrar_fondo()
             self.c_anim = QComboBox()
             for k, t in (("siempre", "Siempre"), ("windows", "Según Windows («Mostrar animaciones»)"), ("nunca", "Nunca")):
                 self.c_anim.addItem(t, k)
@@ -1158,9 +1168,11 @@ class FormAjustes(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(xpi.parent)))
 
     def _mostrar_fondo(self, *_):
-        es = self.c_tema.currentData() == "paisaje"
+        es = self.c_tema_app.currentData() == "paisaje"
         for w in (self.b_fondo, self.b_fondo_quitar, self.l_fondo):
             w.setVisible(es)
+        if hasattr(self._f_tema, "setRowVisible"):
+            self._f_tema.setRowVisible(self.fila_fondo, es)      # la fila «Fondo:» solo con el paisaje
         from pathlib import Path
         self.l_fondo.setText(Path(self._fondo).name if self._fondo else "Paisaje al atardecer de Enaap")
         self.b_fondo_quitar.setVisible(es and bool(self._fondo))
@@ -1385,7 +1397,7 @@ class FormAjustes(QWidget):
             c.sonido_volumen = self.s_volumen.value()
             c.sonidos_interfaz = self.k_sonidos_ui.isChecked()
             c.animaciones = self.c_anim.currentData()
-            c.tema = self.c_tema.currentData()
+            c.tema = self.c_tema_app.currentData()
             c.fondo_imagen = self._fondo
             from .modernos import poner_animaciones
             poner_animaciones(c.animaciones)

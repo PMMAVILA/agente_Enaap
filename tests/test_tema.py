@@ -72,3 +72,29 @@ print("ok")
                          timeout=120,
                          cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     assert res.returncode == 0 and "ok" in res.stdout, res.stderr[-1500:]
+
+
+def test_ajustes_separa_tema_y_disfraz():
+    """El selector de tema de Enaap no es el de disfraces del avatar (antes se pisaban)."""
+    codigo = r'''
+import os, tempfile; os.environ["QT_QPA_PLATFORM"] = "offscreen"
+from pathlib import Path
+tmp = Path(tempfile.mkdtemp())
+import enaap.config as C
+C.dir_datos = lambda: tmp
+(tmp / "config.json").write_text('{"tema": "auto"}')          # lo que dejaba la version con el error
+from PySide6.QtWidgets import QApplication
+app = QApplication([])
+from enaap.config import Config
+cfg = Config.cargar()
+assert cfg.tema == "claro"
+from enaap.ui.ajustes import PanelAjustes
+'''
+    import inspect
+    from enaap.ui import ajustes
+    fuente = inspect.getsource(ajustes)
+    assert "self.c_tema_app = QComboBox()" in fuente and fuente.count("self.c_tema = QComboBox()") == 1
+    assert '("apariencia", "Apariencia"' in fuente
+    res = subprocess.run([sys.executable, "-c", codigo.split("from enaap.ui.ajustes")[0]], capture_output=True,
+                         text=True, timeout=60, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert res.returncode == 0, res.stderr[-800:]

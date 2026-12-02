@@ -239,6 +239,8 @@ class Config:
                 cfg.usuario = usuario_windows()      # siempre el de la sesion actual
                 if cfg.perfil not in PERFILES:
                     cfg.perfil = PERFIL_AGENTE
+                if cfg.tema not in ("claro", "cristal", "medianoche", "paisaje"):
+                    cfg.tema = "claro"           # una version anterior guardaba aqui el disfraz del avatar
                 return cfg
             except Exception:
                 pass
