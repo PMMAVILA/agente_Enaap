@@ -94,7 +94,7 @@ def test_aprobacion_completa(tmp_path, monkeypatch):
 
 # 5 matriz
 def test_matriz_y_delegar(tmp_path, monkeypatch):
-    ahora = datetime(2026, 11, 27, 10)
+    ahora = datetime.now().replace(second=0, microsecond=0)        # relativo a hoy: «vencido» usa la hora real
     venc = Recordatorio(titulo="A", prioridad="alta", fecha=(ahora - timedelta(hours=2)).isoformat())
     plan = Recordatorio(titulo="B", prioridad="alta", fecha=(ahora + timedelta(days=5)).isoformat())
     urg = Recordatorio(titulo="C", prioridad="media", compromiso=ahora.date().isoformat())
@@ -130,12 +130,17 @@ def test_objetivos(tmp_path):
 # 7 jornada
 def test_jornada(tmp_path):
     j = JO.Jornada(tmp_path / "j.json")
+    # el dia 1 y el 2 del mes pasado (relativo a hoy: el historial guarda 400 dias)
+    d1 = (date.today().replace(day=1) - timedelta(days=1)).replace(day=1)
+    d2 = d1 + timedelta(days=1)
     for h, m in ((8, 41), (12, 0), (18, 5)):
-        j.actividad(datetime(2026, 11, 26, h, m))
-    j.actividad(datetime(2026, 11, 27, 9, 0), forzar_guardado=True)
-    filas = JO.Jornada(tmp_path / "j.json").mes(2026, 11, almuerzo_min=60)
-    assert filas[0]["entrada"] == "08:41" and filas[0]["salida"] == "18:05" and filas[0]["minutos"] == 504
-    assert filas[1]["minutos"] == 0
+        j.actividad(datetime(d1.year, d1.month, d1.day, h, m))
+    j.actividad(datetime(d2.year, d2.month, d2.day, 9, 0), forzar_guardado=True)
+    filas = JO.Jornada(tmp_path / "j.json").mes(d1.year, d1.month, almuerzo_min=60)
+    fila1 = next(f for f in filas if f.get("fecha") in (d1.isoformat(), d1) or f.get("dia") in (d1.day, d1))
+    fila2 = next(f for f in filas if f.get("fecha") in (d2.isoformat(), d2) or f.get("dia") in (d2.day, d2))
+    assert fila1["entrada"] == "08:41" and fila1["salida"] == "18:05" and fila1["minutos"] == 504
+    assert fila2["minutos"] == 0
     JO.exportar(filas, str(tmp_path / "j.xlsx"), "Jornada")
     assert (tmp_path / "j.xlsx").exists() and JO.horas(504) == "8 h 24"
 

@@ -12,7 +12,9 @@ def _dia(h, d, logros, pendientes=5):
                              "pendientes": pendientes, "vencidos": 0, "criticos": 0}
 
 
-def test_racha_y_mejor_racha(tmp_path):
+def test_racha_y_mejor_racha(tmp_path, monkeypatch):
+    import enaap.feriados as F
+    monkeypatch.setattr(F, "feriado", lambda d, *a, **k: None)   # un feriado no corta la racha: aqui, sin feriados
     h = _h(tmp_path, meta=3, fines_libres=False)
     hoy = date.today()
     for i, logros in enumerate([3, 4, 0, 5, 3, 3]):          # dias -6..-1

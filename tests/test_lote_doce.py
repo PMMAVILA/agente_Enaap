@@ -156,12 +156,17 @@ def test_escalamiento(tmp_path, monkeypatch):
     venc = Recordatorio(titulo="Cuadre", creado_por="u", asignado_a="luis", asignado_a_nombre="Luis",
                         fecha=(datetime.now() - timedelta(days=3)).isoformat())
     n._agendas_delegados = {"luis": [venc]}
-    jueves = datetime(2026, 11, 26, 10, 0)
+    from enaap.feriados import es_habil
+    jueves = (datetime.now() + timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0)
+    while not es_habil(jueves):                                   # un dia habil (relativo a hoy)
+        jueves += timedelta(days=1)
     assert n._revisar_escalamiento(jueves) == [] and avisos[0][1] == ["luis"]
     assert n._revisar_escalamiento(jueves) == [] and len(avisos) == 1          # mismo dia: nada nuevo
     escalados = []
     n.escalados.connect(escalados.append)
-    viernes = datetime(2026, 11, 27, 10, 0)
+    viernes = jueves + timedelta(days=1)
+    while not es_habil(viernes):                                  # el dia habil siguiente
+        viernes += timedelta(days=1)
     assert [r.titulo for r in n._revisar_escalamiento(viernes)] == ["Cuadre"]
     assert avisos[-1][1] == ["jefa"] and escalados
     assert n._revisar_escalamiento(viernes) == []

@@ -99,7 +99,10 @@ def test_bloqueada_no_vence_y_recuerda(tmp_path, monkeypatch):
     n.decir.connect(lambda t, s: dichos.append(t))
     r.bloqueado_desde = (datetime.now() - timedelta(days=10)).isoformat()
     n.agenda.guardar_local(r)
-    lunes = datetime(2026, 11, 30, 10, 0)
+    from enaap.feriados import es_habil
+    lunes = (datetime.now() + timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0)
+    while not es_habil(lunes):                                    # el proximo dia habil (relativo a hoy)
+        lunes += timedelta(days=1)
     assert n._revisar_bloqueadas(lunes) and "Gerencia" in dichos[0]
     assert not n._revisar_bloqueadas(lunes)                        # ya avisado hoy
     n.desbloquear(next(x for x in n.recordatorios() if x.id == r.id))

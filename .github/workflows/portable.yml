@@ -114,14 +114,19 @@ jobs:
           Copy-Item README.md dist\AgenteEnaap\
           Compress-Archive -Path dist\AgenteEnaap -DestinationPath AgenteEnaap-portable.zip -Force
 
-      - name: Prueba de arranque del ejecutable
+      - name: Prueba de arranque del ejecutable (Enaap completo, todas las secciones)
         shell: pwsh
         run: |
-          $p = Start-Process dist\AgenteEnaap\AgenteEnaap.exe -PassThru
-          Start-Sleep -Seconds 12
-          if ($p.HasExited) { Write-Error "El exe se cerro al iniciar (codigo $($p.ExitCode))"; exit 1 }
-          Stop-Process -Id $p.Id -Force
-          Write-Host "El exe sigue en ejecucion tras 12 s: OK"
+          # Antes solo se miraba que el .exe siguiera abierto: un error al iniciar deja abierta la ventana
+          # de error y pasaba. Ahora el .exe abre todo en una carpeta temporal y debe salir con 0 y "ok".
+          $env:ENAAP_DATOS = "$env:RUNNER_TEMP\prueba_datos"
+          $salida = "$env:RUNNER_TEMP\prueba_arranque.json"
+          $p = Start-Process dist\AgenteEnaap\AgenteEnaap.exe -ArgumentList "--prueba-arranque","$salida" -PassThru
+          if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; Write-Error "El exe no terminó la prueba de arranque (¿ventana de error?)"; exit 1 }
+          if (Test-Path $salida) { Get-Content $salida }
+          if ($p.ExitCode -ne 0) { Write-Error "El exe falló al arrancar (código $($p.ExitCode))"; exit 1 }
+          if (-not (Select-String -Path $salida -Pattern '"ok": true' -Quiet)) { Write-Error "La prueba de arranque no confirmó ok"; exit 1 }
+          Write-Host "Enaap arrancó completo: OK"
 
       - name: Autoprueba del ejecutable (proceso lector + buzon grande)
         shell: pwsh

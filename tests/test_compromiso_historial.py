@@ -63,8 +63,9 @@ def test_correo_comprometido_siempre_es_pendiente_y_sobrevive_relectura(tmp_path
     avisos = []
     n.compromisos_hoy.connect(avisos.append)
     n.cfg.jornada_inicio = "00:00"
+    from enaap.feriados import es_habil
     lunes = datetime.now()
-    while lunes.weekday() >= 5:
+    while not es_habil(lunes):                      # hoy, o el ultimo dia habil (fines de semana y feriados)
         lunes -= timedelta(days=1)
     assert n._avisar_compromisos(lunes.replace(hour=23)) and avisos[0][0][1].id == "c1"
     assert not n._avisar_compromisos(lunes.replace(hour=23))                       # una vez al dia

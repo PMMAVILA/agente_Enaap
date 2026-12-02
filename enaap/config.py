@@ -77,6 +77,10 @@ ASUNTOS_DEFECTO = {
 def dir_datos() -> Path:
     # Modo portable: si junto al .exe existe la carpeta "datos", todo se guarda ahi.
     import sys
+    if os.environ.get("ENAAP_DATOS"):                  # prueba de arranque / pruebas: carpeta aparte
+        p = Path(os.environ["ENAAP_DATOS"])
+        p.mkdir(parents=True, exist_ok=True)
+        return p
     if getattr(sys, "frozen", False):
         portable = Path(sys.executable).resolve().parent / "datos"
         if portable.is_dir():

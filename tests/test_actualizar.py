@@ -288,3 +288,27 @@ def test_huella_de_base_igual_en_windows_y_linux(tmp_path, monkeypatch):
             f.write_bytes(f.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     monkeypatch.setattr(compilacion, "RAIZ", copia)
     assert compilacion.huella_base() == original
+
+
+@pytest.mark.parametrize("caso", ["claro", "medianoche", "con_actualizacion"])
+def test_enaap_arranca_completo(tmp_path, caso):
+    """Abre Enaap ENTERO (App, panel y todas sus secciones) como lo hace el .exe. Un error al iniciar (como el
+    del temporizador de actualizaciones) hace fallar esta prueba antes de compilar."""
+    datos = tmp_path / "datos"
+    datos.mkdir()
+    cfg = {"nombre": "Prueba", "configurado": True, "perfil": "supervisor", "buscar_actualizaciones": False,
+           "tema": "medianoche" if caso == "medianoche" else "claro", "ventana_integrada": True}
+    (datos / "config.json").write_text(json.dumps(cfg))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", ENAAP_DATOS=str(datos))
+    if caso == "con_actualizacion":
+        m, zpath = _armar(tmp_path, numero=999)
+        _instalar(datos, m, zpath)
+        env["ENAAP_ACTUALIZACIONES"] = "1"
+    salida = tmp_path / "r.json"
+    r = subprocess.run([sys.executable, str(RAIZ / "run.py"), "--prueba-arranque", str(salida)], env=env,
+                       capture_output=True, text=True, timeout=120, cwd=str(tmp_path))
+    resultado = json.loads(salida.read_text()) if salida.exists() else {"ok": False, "error": r.stderr[-2000:]}
+    assert r.returncode == 0 and resultado["ok"], resultado.get("error")
+    if caso == "con_actualizacion":
+        e = json.loads((datos / "actualizacion" / "estado.json").read_text())
+        assert e["activo"]["numero"] == 999 and e["arranques_sin_ok"] == 0   # arranco con ella y lo confirmo

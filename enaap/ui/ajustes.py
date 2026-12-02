@@ -1153,7 +1153,11 @@ class FormAjustes(QWidget):
         from PySide6.QtWidgets import QApplication
         if self.e_token.text().strip():                    # permiso recien pegado: se usa ya
             from .. import actualizar
-            actualizar.guardar_permiso(self.cfg, self.e_token.text())
+            try:
+                actualizar.guardar_permiso(self.cfg, self.e_token.text())
+            except Exception as e:
+                self.l_act.setText(f"⚠️ No pude guardar el permiso: {html.escape(str(e))}")
+                return
         self.l_act.setText("⏳ Buscando…")
         self._res_act = None
         cfg = self.cfg
@@ -1511,9 +1515,13 @@ class FormAjustes(QWidget):
             c.compartir_actualizaciones = self.k_compartir_act.isChecked()
             if self.e_token.text().strip():
                 from .. import actualizar
-                actualizar.guardar_permiso(c, self.e_token.text())
-                self.e_token.clear()
-                self.e_token.setPlaceholderText("Permiso guardado ✓ (escribe uno nuevo para cambiarlo)")
+                try:
+                    actualizar.guardar_permiso(c, self.e_token.text())
+                    self.e_token.clear()
+                    self.e_token.setPlaceholderText("Permiso guardado ✓ (escribe uno nuevo para cambiarlo)")
+                except Exception as e:                       # nunca impide guardar lo demas
+                    QMessageBox.warning(self, "Permiso de GitHub", f"No pude guardar el permiso: {e}\n\nEl resto de "
+                                        "la configuración sí se guardó.")
             c.fondo_imagen = self._fondo
             from .modernos import poner_animaciones
             poner_animaciones(c.animaciones)

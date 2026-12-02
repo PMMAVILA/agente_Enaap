@@ -1,4 +1,4 @@
 """Datos de la compilacion (los escribe la compilacion; en desarrollo quedan en 0)."""
-NUMERO = 0          # marca de tiempo del commit: crece con cada cambio (sirve para comparar versiones)
-COMMIT = ""
-BASE = ""           # huella de lo que NO viaja en una actualizacion (librerias e imagenes)
+NUMERO = 1796201195
+COMMIT = '8b2d774'
+BASE = 'd93e8253a89e3753'

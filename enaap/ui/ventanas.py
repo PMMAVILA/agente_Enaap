@@ -21,6 +21,7 @@ class _Aparecer(QObject):
                 obj.setShowGrid(False)                 # filas separadas por una linea suave (ver QSS)
             return False
         if t == QEvent.Show and isinstance(obj, QWidget) and obj.isWindow() \
+                and obj.windowType() in (Qt.Window, Qt.Dialog) \
                 and not obj.property("_enaap_tenida") and not (obj.windowFlags() & Qt.FramelessWindowHint):
             obj.setProperty("_enaap_tenida", True)   # barra de Windows del color del tema (no blanca)
             from .marco import tenir_barra

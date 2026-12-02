@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import os
 from .feriados import es_habil
 import random
 import threading
@@ -1480,9 +1481,9 @@ class App:
         self._aviso_act = _Aviso()
         self._aviso_act.listo.connect(self._actualizacion_lista)
         from . import actualizar
-        QTimer.singleShot(15_000, actualizar.marcar_arranque_ok)        # arranco bien con la actualizacion
+        QTimer.singleShot(8_000, actualizar.marcar_arranque_ok)        # arranco bien con la actualizacion
         QTimer.singleShot(60_000, self.buscar_actualizacion)
-        self._t_act = QTimer(self, interval=3 * 3600 * 1000, timeout=self.buscar_actualizacion)
+        self._t_act = QTimer(self.qapp, interval=3 * 3600 * 1000, timeout=self.buscar_actualizacion)
         self._t_act.start()
 
     def buscar_actualizacion(self, manual: bool = False):
@@ -1562,8 +1563,36 @@ def _registro() -> None:
                                                                       exc_info=(t, v, tb))
 
 
+def _preparar_prueba_arranque() -> str:
+    """--prueba-arranque <archivo>: abre Enaap COMPLETO (todas sus ventanas) en una carpeta de datos temporal y
+    sale a los pocos segundos con 0 si todo arranco, o con 1 y el error en <archivo>. La usa la compilacion:
+    un error al iniciar ya no puede llegar a un portable publicado."""
+    import json
+    import tempfile
+    import traceback
+    i = sys.argv.index("--prueba-arranque")
+    salida = sys.argv[i + 1] if len(sys.argv) > i + 1 else str(Path(tempfile.gettempdir()) / "enaap_prueba.json")
+    if not os.environ.get("ENAAP_DATOS"):
+        os.environ["ENAAP_DATOS"] = tempfile.mkdtemp(prefix="enaap_prueba_")
+    datos = Path(os.environ["ENAAP_DATOS"])
+    datos.mkdir(parents=True, exist_ok=True)
+    cfg_ruta = datos / "config.json"
+    if not cfg_ruta.exists():
+        cfg_ruta.write_text(json.dumps({"nombre": "Prueba", "configurado": True, "perfil": "supervisor",
+                                        "buscar_actualizaciones": False}), encoding="utf-8")
+
+    def fallo(tipo, valor, tb):
+        Path(salida).write_text(json.dumps({"ok": False, "error": "".join(
+            traceback.format_exception(tipo, valor, tb))[-4000:]}), encoding="utf-8")
+        os._exit(1)
+    return salida, fallo
+
+
 def main():
+    prueba = _preparar_prueba_arranque() if "--prueba-arranque" in sys.argv else None
     _registro()
+    if prueba:                                   # despues del registro (que pone su propio manejador)
+        prueba, sys.excepthook = prueba
     if sys.platform == "win32":
         try:
             import ctypes
@@ -1581,6 +1610,13 @@ def main():
     from . import respaldo
     restaurados = respaldo.restaurar_pendiente(dir_datos())      # restauracion pedida desde Configuracion
     qapp._enaap = App(qapp)     # mantener referencia viva
+    if prueba:
+        import json
+        qapp._enaap.panel.show()
+        for k in list(getattr(qapp._enaap.panel, "_claves", [])):     # recorrer todas las secciones
+            QTimer.singleShot(500, lambda k=k: qapp._enaap.panel.ir_a(k))
+        QTimer.singleShot(12_000, lambda: (Path(prueba).write_text(json.dumps({"ok": True}), encoding="utf-8"),
+                                           qapp.exit(0)))
     if restaurados:
         qapp._enaap.tray.showMessage("Agente Enaap", f"Se restauró la copia de seguridad ({restaurados} archivos).",
                                      qapp._enaap.icono, 8000)
