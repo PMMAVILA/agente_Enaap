@@ -67,9 +67,9 @@ def test_detectar_plazos():
 
 def test_plazo_sube_prioridad_y_se_ve(tmp_path, monkeypatch):
     n = _nucleo(tmp_path, monkeypatch)
-    hoy = datetime.now()
-    c = Correo("p1", "Informe", "Luis <l@x.pe>", hoy - timedelta(hours=1), cuerpo="Lo necesito hoy mismo.")
-    sin = Correo("p2", "Informe", "Luis <l@x.pe>", hoy - timedelta(hours=1), cuerpo="Cuando puedas.")
+    hoy = datetime.now()               # recibido AHORA: «hoy mismo» es el dia del correo (a medianoche, ayer)
+    c = Correo("p1", "Informe", "Luis <l@x.pe>", hoy, cuerpo="Lo necesito hoy mismo.")
+    sin = Correo("p2", "Informe", "Luis <l@x.pe>", hoy, cuerpo="Cuando puedas.")
     n._publicar_correos([c, sin], primera=True)
     assert c.plazo == hoy.date().isoformat() and c.plazo_frase == "hoy mismo"
     assert c.puntaje > sin.puntaje and "pide «hoy mismo»" in c.motivo

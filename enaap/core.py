@@ -1526,13 +1526,27 @@ class Nucleo(QObject):
         if self.cfg.permisos["ver_agenda_de"]:
             self.refrescar_equipo()
 
+    def _diag(self, componente: str, ok: bool, detalle: str = "", exc: BaseException | None = None) -> None:
+        """Anota en «Estado de Enaap» como salio la ultima vuelta; si falla varias veces seguidas, avisa UNA vez."""
+        from . import diagnostico
+        avisar = diagnostico.error(componente, exc) if exc is not None else diagnostico.registrar(componente, ok, detalle)
+        if avisar:
+            self.decir.emit(f"⚠️ {componente} falló {diagnostico.AVISAR_TRAS} veces seguidas. Lo ves en "
+                            "Configuración → Estado de Enaap.", 12)
+
     def sincronizar(self) -> None:
         if self.cfg.carpeta_red:
             self._en_fondo(self._sincronizar)
 
     def _sincronizar(self) -> None:
-        llegados = [r for r in self.agenda.sincronizar() if r.id not in self._devueltos]
+        try:
+            llegados = [r for r in self.agenda.sincronizar() if r.id not in self._devueltos]
+        except Exception as e:
+            self._diag("Carpeta de red", False, exc=e)
+            raise
         self.red_ok = self.agenda.red.disponible
+        self._diag("Carpeta de red", self.red_ok,
+                   "Sincronizada" if self.red_ok else f"No encuentro la carpeta {self.cfg.carpeta_red}")
         if llegados:
             self.asignados.emit(llegados)
         try:                                              # lideres autorizados
@@ -1744,8 +1758,12 @@ class Nucleo(QObject):
         try:
             self._revisar_correo()
             self.estado_correo = ""
+            errores = getattr(self.lector, "errores", None) if self.lector is not None else None
+            self._diag("Correo", not errores, ("No pude leer: " + "; ".join(errores)) if errores else
+                       f"{len(self.correos)} correos leídos en {getattr(self, 'ultima_lectura_s', '?')} s")
         except Exception as e:
             self.estado_correo = f"No pude leer el correo: {e}"
+            self._diag("Correo", False, exc=e)
             self.correos_cambio.emit()
             raise
         finally:
@@ -2612,13 +2630,16 @@ class Nucleo(QObject):
                 self.eventos_google = g.eventos(hoy - timedelta(days=7), hoy + timedelta(days=60))
                 self.eventos_google_error = ""
                 self._fuentes_ok.add("google")
+                self._diag("Google Calendar", True, f"{len(self.eventos_google)} eventos")
             except PermissionError as e:            # permiso vencido o revocado: avisar una vez
                 self._fuentes_ok.discard("google")
                 self.eventos_google_error = "permiso vencido: vuelve a conectar"
+                self._diag("Google Calendar", False, "Permiso vencido: vuelve a conectar Google")
                 self.decir.emit(str(e), 15)
             except Exception as e:
                 self._fuentes_ok.discard("google")
                 self.eventos_google_error = str(e)
+                self._diag("Google Calendar", False, exc=e)
             self.agenda_google_cambio.emit()
         threading.Thread(target=tarea, name="enaap-agenda", daemon=True).start()
 
@@ -2637,9 +2658,10 @@ class Nucleo(QObject):
                 hoy = datetime.now()
                 self.eventos_outlook = cal.eventos(hoy - timedelta(days=7), hoy + timedelta(days=60))
                 self._fuentes_ok.add("outlook")
-            except Exception:
+                self._diag("Outlook", True, f"{len(self.eventos_outlook)} eventos")
+            except Exception as e:
                 self._fuentes_ok.discard("outlook")
-                traceback.print_exc()
+                self._diag("Outlook", False, exc=e)
             self.agenda_google_cambio.emit()
         self._en_fondo(tarea, pool=self.pool_correo)       # COM de Outlook en su hilo
 
@@ -2710,11 +2732,13 @@ class Nucleo(QObject):
                 # una lectura vacia solo vale si se encontro el calendario (perfil movido = no borrar nada)
                 if perfiles:
                     self._fuentes_ok.add("thunderbird")
+                    self._diag("Agenda de Thunderbird", True, f"{len(self.eventos_thunderbird)} eventos")
                 else:
                     self._fuentes_ok.discard("thunderbird")
+                    self._diag("Agenda de Thunderbird", False, "No encontré el perfil de Thunderbird con calendario")
             except Exception as e:
                 self._fuentes_ok.discard("thunderbird")
-                traceback.print_exc()
+                self._diag("Agenda de Thunderbird", False, exc=e)
                 self.eventos_thunderbird_error = str(e)
             self.agenda_google_cambio.emit()
         threading.Thread(target=tarea, name="enaap-agenda-tb", daemon=True).start()
@@ -2907,8 +2931,10 @@ class Nucleo(QObject):
             if cambios:
                 self._actualizar_calendario_tb()
                 self._cambio()
-        except Exception:
-            traceback.print_exc()
+            self._diag("Sincronizar agendas", True, f"{len(crudos)} eventos externos · {cambios} cambios"
+                       + ("" if ok else " · sin calendarios leídos bien todavía"))
+        except Exception as e:
+            self._diag("Sincronizar agendas", False, exc=e)
         finally:
             self._espejando = False
 

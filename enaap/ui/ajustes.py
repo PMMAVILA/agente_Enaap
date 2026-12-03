@@ -50,6 +50,7 @@ SECCIONES = [
     ("avatar", "Avatar y disfraces", "Tamaño, sonidos y módulos", "disfraz"),
     ("respaldo", "Copia de seguridad", "Respaldos y restauración", "refrescar"),
     ("actualizaciones", "Actualizaciones", "Versión y mejoras nuevas", "avance"),
+    ("estado", "Estado de Enaap", "Qué funciona y qué no", "resumen"),
 ]
 
 QSS_AJUSTES = """
@@ -324,6 +325,38 @@ class FormAjustes(QWidget):
 
         # --- avatar ------------------------------------------------------------------
         if not asistente:
+            # --- estado de Enaap: que funciona y que no -------------------------------------------------
+            g = QGroupBox("Estado de Enaap")
+            vg = QVBoxLayout(g)
+            vg.addWidget(QLabel("Cómo salió la última vuelta de cada parte de Enaap. Si algo falla varias veces "
+                                "seguidas, el avatar te avisa. «Exportar diagnóstico» arma un archivo para soporte "
+                                "(sin tus correos, recordatorios ni contraseñas).", wordWrap=True, objectName="sub"))
+            self.t_estado = QTableWidget(0, 4)
+            self.t_estado.setHorizontalHeaderLabels(["Parte", "Estado", "Última vez bien", "Detalle"])
+            he = self.t_estado.horizontalHeader()
+            he.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+            he.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+            he.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+            he.setSectionResizeMode(3, QHeaderView.Stretch)
+            self.t_estado.verticalHeader().hide()
+            self.t_estado.setEditTriggers(QTableWidget.NoEditTriggers)
+            self.t_estado.setProperty("solo_lectura", True)
+            self.t_estado.setMinimumHeight(290)
+            vg.addWidget(self.t_estado)
+            self.l_errores = QLabel(wordWrap=True, objectName="sub")
+            self.l_errores.setTextFormat(Qt.RichText)
+            self.l_errores.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            vg.addWidget(self.l_errores)
+            b_ref = _boton("Actualizar")
+            b_ref.clicked.connect(self._pintar_estado)
+            b_exp = _boton("Exportar diagnóstico…")
+            b_exp.clicked.connect(self._exportar_diagnostico)
+            vg.addWidget(_fila(b_ref, b_exp, "stretch"))
+            poner("estado", g)
+            self._t_estado = QTimer(self, interval=5000, timeout=self._pintar_estado)
+            self._t_estado.start()
+            QTimer.singleShot(0, self._pintar_estado)
+
             # --- actualizaciones ------------------------------------------------------------------------
             g = QGroupBox("Actualizaciones")
             f = QFormLayout(g)
@@ -905,8 +938,8 @@ class FormAjustes(QWidget):
                     w.dateTimeChanged.connect(marcar)
                 elif isinstance(w, QAbstractSpinBox) and hasattr(w, "valueChanged"):
                     w.valueChanged.connect(marcar)
-                elif isinstance(w, QTableWidget):
-                    w.itemChanged.connect(marcar)
+                elif isinstance(w, QTableWidget) and not w.property("solo_lectura"):
+                    w.itemChanged.connect(marcar)      # (la tabla de «Estado de Enaap» se refresca sola: no cuenta)
 
     # ------------------------------------------------------------------ cuentas
     def buscar_cuentas(self, todas_las_unidades: bool = True):
@@ -1154,6 +1187,68 @@ class FormAjustes(QWidget):
         self._t_puente = QTimer(self, interval=3000, timeout=self._estado_puente_tb)
         self._t_puente.start()
         self._estado_puente_tb()
+
+    def _pintar_estado(self):
+        """Tabla de «Estado de Enaap» (solo si la seccion esta a la vista: no gasta en segundo plano)."""
+        if not self.t_estado.isVisible() and self.t_estado.rowCount():
+            return
+        from .. import diagnostico
+        from datetime import datetime
+        est = diagnostico.estado()
+        filas = []
+        for comp in diagnostico.COMPONENTES:
+            e = est.get(comp)
+            if comp == "Complemento de Thunderbird":
+                from .. import puente_tb
+                p = puente_tb.puente()
+                if p is None:
+                    continue
+                e = {"ok": p.conectado, "detalle": (f"Conectado · versión {p.version_complemento}" if p.conectado else
+                                                    "Thunderbird cerrado o sin el complemento de Enaap"),
+                     "ultima_ok": datetime.fromtimestamp(p.ultimo_contacto).isoformat(timespec="seconds")
+                     if p.ultimo_contacto else ""}
+            if e is None:
+                filas.append((comp, "—", "", "Todavía no se usó (o no está configurado)"))
+                continue
+            marca = "✅ Bien" if e.get("ok") else f"⚠️ Falla ({e.get('fallos', 1)} seguidas)" if e.get("fallos") else "⚠️"
+            cuando = e.get("ultima_ok", "")
+            try:
+                cuando = datetime.fromisoformat(cuando).strftime("%d/%m %H:%M") if cuando else "nunca"
+            except ValueError:
+                pass
+            filas.append((comp, marca, cuando, e.get("detalle", "")))
+        self.t_estado.setRowCount(len(filas))
+        from PySide6.QtWidgets import QTableWidgetItem
+        for i, fila in enumerate(filas):
+            for j, val in enumerate(fila):
+                it = QTableWidgetItem(str(val))
+                if j == 3:
+                    it.setToolTip(str(val))
+                self.t_estado.setItem(i, j, it)
+        errs = diagnostico.errores_recientes()[:8]
+        if errs:
+            self.l_errores.setText("<b>Errores recientes</b><br>" + "<br>".join(
+                f"{html.escape(x['cuando'][11:16])} · {html.escape(x['componente'])}: {html.escape(x['detalle'][:160])}"
+                for x in errs))
+        else:
+            self.l_errores.setText("Sin errores recientes.")
+
+    def _exportar_diagnostico(self):
+        from pathlib import Path
+        from PySide6.QtWidgets import QFileDialog
+        from .. import diagnostico
+        escritorio = next((d for d in (Path.home() / "Desktop", Path.home() / "Escritorio") if d.is_dir()), Path.home())
+        ruta, _ = QFileDialog.getSaveFileName(self, "Exportar diagnóstico",
+                                              str(escritorio / diagnostico.nombre_exportacion()), "ZIP (*.zip)")
+        if not ruta:
+            return
+        try:
+            diagnostico.exportar(Path(ruta), self.cfg)
+        except Exception as e:
+            QMessageBox.warning(self, "Exportar diagnóstico", f"No pude armar el archivo: {e}")
+            return
+        QMessageBox.information(self, "Exportar diagnóstico", f"Listo: {ruta}\n\nNo incluye tus correos, "
+                                "recordatorios ni contraseñas. Mándalo a soporte.")
 
     def _buscar_actualizacion(self):
         """Busca (y si hay, instala para el proximo arranque) sin congelar la ventana."""

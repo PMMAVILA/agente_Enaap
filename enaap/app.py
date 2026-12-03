@@ -1502,8 +1502,15 @@ class App:
                 if n is not None and que == "nueva":
                     actualizar.descargar(cfg, n)
                 actualizar.compartir_canales(cfg)          # deja estable y pruebas en la carpeta de red
+                from . import diagnostico
+                malo = "permiso" in que or "No pude" in que
+                diagnostico.registrar("Actualizaciones", not malo,
+                                      {"nueva": "Actualización descargada: se aplica al reiniciar",
+                                       "requiere_portable": "Hay una versión que necesita el portable completo"}.get(que, que))
                 self._aviso_act.listo.emit(n, que)
             except Exception as e:
+                from . import diagnostico
+                diagnostico.error("Actualizaciones", e)
                 self._aviso_act.listo.emit(None, f"error: {e}")
             finally:
                 self._buscando_act = False
@@ -1592,6 +1599,8 @@ def _preparar_prueba_arranque() -> str:
 def main():
     prueba = _preparar_prueba_arranque() if "--prueba-arranque" in sys.argv else None
     _registro()
+    from . import diagnostico
+    diagnostico.instalar()                       # los errores del registro tambien se ven en «Estado de Enaap»
     if prueba:                                   # despues del registro (que pone su propio manejador)
         prueba, sys.excepthook = prueba
     if sys.platform == "win32":
