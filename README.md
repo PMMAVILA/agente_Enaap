@@ -1,3 +1,13 @@
+<p align="center"><img src="docs/readme/banner.svg" alt="Agente Enaap" width="100%"></p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python">
+  <img src="https://img.shields.io/badge/PySide6-Qt-41CD52?logo=qt&logoColor=white" alt="PySide6">
+  <img src="https://img.shields.io/badge/Windows-portable%20.exe-0078D6?logo=windows&logoColor=white" alt="Windows portable">
+  <img src="https://img.shields.io/badge/Outlook%20%C2%B7%20Gmail%20%C2%B7%20Thunderbird-integrado-0F766E" alt="Correo">
+  <img src="https://img.shields.io/badge/perfiles-Agente%20%C2%B7%20Supervisor%20%C2%B7%20Ejecutivo-5EEAD4" alt="Perfiles">
+</p>
+
 # Agente Enaap
 
 Avatar de escritorio que hace de agente de recordatorios. Usa a **Enaap**, la mascota de
@@ -5,6 +15,35 @@ MDY Call Reminder v2, y la paleta **Jade Light** del Call Reminder. Tiene tres p
 **Ejecutivo**, **Supervisor** y **Agente**.
 
 ![Estados de Enaap](enaap/assets/enaap_estados.png)
+
+## ✨ Bondades
+
+- **Todo tu día en un panel**: la tarjeta *Lo siguiente* pone delante lo urgente (un caso por vencer, una promesa al cliente, una tarea atrasada) con su cuenta regresiva y botones para resolverlo sin salir de Hoy.
+- **Lee tus agendas y tus correos**: Outlook, Google Calendar y Thunderbird, con seguimiento de correos enviados, plazos dentro del correo y *Esperando respuesta*.
+- **Casos con plazo de punta a punta**: el agente registra, el líder toma y el ejecutivo ve el cumplimiento; semáforo, reasignación con motivo y bitácora de cada caso.
+- **Hecho para el equipo**: tablero del supervisor, línea de tiempo por persona (arrastrar para mover o reasignar), avisos, actas, reportes semanales en Excel y agenda en PDF.
+- **Un avatar que acompaña**: Enaap avisa con globos, sonidos suaves y alerta en la bandeja; con disfraces que se cargan como módulos sin recompilar.
+- **Rápido con el teclado**: `Ctrl+K` busca o crea en todo, `Ctrl+Alt+T` convierte lo copiado en tarea o caso y `Ctrl+Alt+L` abre el copiloto de llamada.
+- **Mide tu avance**: gráficos animados de logros, completadas, correos y vencidos, rachas y metas diarias.
+- **Portable**: un `.exe` que se compila en GitHub Actions; no necesita Python ni permisos de administrador.
+
+## 📸 Capturas
+
+> Capturas tomadas con **datos de demostración inventados**; no hay información real de clientes ni de asesores.
+
+<p align="center"><img src="docs/readme/agenda.png" alt="Mi agenda" width="100%"></p>
+
+<table>
+<tr><td align="center" width="33%"><img src="docs/readme/avance.png" alt="Avance con gráficos y rachas"><br><sub>Avance con gráficos y rachas</sub></td><td align="center" width="33%"><img src="docs/readme/recordatorios.png" alt="Recordatorios con fecha, prioridad y destinos"><br><sub>Recordatorios con fecha, prioridad y destinos</sub></td><td align="center" width="33%"><img src="docs/readme/agenda_equipo.png" alt="Agenda del equipo en línea de tiempo"><br><sub>Agenda del equipo en línea de tiempo</sub></td></tr>
+</table>
+
+## 🧭 Cómo funciona
+
+<p align="center"><img src="docs/readme/arquitectura.svg" alt="Flujo de Agente Enaap" width="100%"></p>
+
+> La guía completa de cada función sigue abajo. Para instalarlo ve a [Instalación](#instalación) y para el código a [Estructura](#estructura).
+
+---
 
 ## Diseño del panel
 
