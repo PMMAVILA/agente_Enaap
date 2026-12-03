@@ -13,6 +13,11 @@ on:
         description: "Qué trae (una línea por novedad)"
         type: string
         default: ""
+      canal:
+        description: "Canal de la actualización"
+        type: choice
+        options: [pruebas, estable]
+        default: pruebas
 
 permissions:
   contents: write
@@ -40,16 +45,18 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q tests
 
-      - name: Armar la actualización
+      - name: Armar y FIRMAR la actualización
         env:
           NOTAS: ${{ inputs.notas }}
+          CANAL: ${{ inputs.canal || 'pruebas' }}
+          ENAAP_FIRMA: ${{ secrets.ENAAP_FIRMA }}
         run: python herramientas/compilacion.py actualizacion act
 
-      - name: Publicar la actualización (actualizacion-latest)
+      - name: Publicar la actualización (canal ${{ inputs.canal || 'pruebas' }})
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: actualizacion-latest
-          name: Agente Enaap - actualización (solo código)
+          tag_name: actualizacion-${{ inputs.canal || 'pruebas' }}
+          name: Agente Enaap - actualización ${{ inputs.canal || 'pruebas' }} (solo código)
           prerelease: true
           target_commitish: ${{ github.sha }}
           files: |
@@ -58,6 +65,16 @@ jobs:
           body: |
             Actualización de código de `${{ github.ref_name }}` (${{ github.sha }}). Enaap la descarga e instala sola
             (Configuración → Actualizaciones). No es para descargar a mano.
+
+      - name: Avisar a las versiones anteriores (actualizacion-latest, solo estable)
+        if: ${{ inputs.canal == 'estable' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: actualizacion-latest
+          name: Agente Enaap - actualización (versiones anteriores)
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          files: act/actualizacion.json
 
   # ------------------------------------------------------------------ portable completo
   build:
@@ -103,6 +120,8 @@ jobs:
           --hidden-import google_auth_oauthlib.flow
           --collect-data googleapiclient
           --hidden-import openpyxl
+          --hidden-import firma_enaap
+          --hidden-import cryptography.hazmat.primitives.asymmetric.ed25519
           run.py
 
       - name: Armar ZIP portable
@@ -144,16 +163,21 @@ jobs:
           path: AgenteEnaap-portable.zip
           retention-days: 1
 
-      - name: Armar la actualización (el mismo código, para quien tiene un portable anterior)
+      - name: Armar y FIRMAR la actualización (el mismo código, para quien tiene un portable anterior)
+        id: firmar
+        continue-on-error: true            # sin el secreto ENAAP_FIRMA no hay actualización, pero el portable sale igual
         env:
           NOTAS: ${{ inputs.notas }}
+          CANAL: ${{ inputs.canal || 'pruebas' }}
+          ENAAP_FIRMA: ${{ secrets.ENAAP_FIRMA }}
         run: python herramientas/compilacion.py actualizacion act
 
-      - name: Publicar la actualización (actualizacion-latest)
+      - name: Publicar la actualización (canal ${{ inputs.canal || 'pruebas' }})
+        if: ${{ steps.firmar.outcome == 'success' }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: actualizacion-latest
-          name: Agente Enaap - actualización (solo código)
+          tag_name: actualizacion-${{ inputs.canal || 'pruebas' }}
+          name: Agente Enaap - actualización ${{ inputs.canal || 'pruebas' }} (solo código)
           prerelease: true
           target_commitish: ${{ github.sha }}
           files: |
@@ -162,6 +186,16 @@ jobs:
           body: |
             Actualización de código de `${{ github.ref_name }}` (${{ github.sha }}). Enaap la descarga e instala sola
             (Configuración → Actualizaciones). No es para descargar a mano.
+
+      - name: Avisar a las versiones anteriores (actualizacion-latest, solo estable)
+        if: ${{ inputs.canal == 'estable' && steps.firmar.outcome == 'success' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: actualizacion-latest
+          name: Agente Enaap - actualización (versiones anteriores)
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          files: act/actualizacion.json
 
       - name: Publicar en Releases (portable-latest)
         uses: softprops/action-gh-release@v2

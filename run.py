@@ -6,7 +6,7 @@ import sys
 def _usar_actualizacion() -> None:
     """Si hay una actualizacion instalada (datos/actualizacion), Enaap usa ese codigo en lugar del que trae
     el portable. Va ANTES de importar enaap y no depende de el. Nunca impide arrancar: ante cualquier duda
-    (archivo daño, base distinta, la actualizacion fallo dos arranques seguidos) se usa el codigo del portable."""
+    (sin firma valida, archivo dañado, base distinta, fallo dos arranques seguidos) se usa el portable."""
     try:
         import hashlib
         import json
@@ -32,6 +32,7 @@ def _usar_actualizacion() -> None:
         activo = estado.get("activo")
         if not activo:
             return
+        ficha = activo.get("ficha") or {}                     # la ficha FIRMADA, tal como la publico GitHub
         try:
             base_exe = json.loads((exe / "compilacion.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -39,9 +40,16 @@ def _usar_actualizacion() -> None:
         hijo = any(a.startswith("--multiprocessing") for a in sys.argv) or "--autoprueba" in sys.argv
         motivo = ""
         zpath = carpeta / activo.get("archivo", "")
-        if base_exe and (base_exe.get("base") != activo.get("base") or base_exe.get("numero", 0) >= activo.get("numero", 0)):
+        try:
+            import firma_enaap
+            firmada = firma_enaap.verificar(ficha)
+        except Exception:
+            firmada = False
+        if not firmada:
+            motivo = "no tiene una firma válida de Enaap"
+        elif base_exe and (base_exe.get("base") != ficha.get("base") or base_exe.get("numero", 0) >= ficha.get("numero", 0)):
             motivo = "el portable es más nuevo o de otra base"
-        elif not zpath.is_file() or hashlib.sha256(zpath.read_bytes()).hexdigest() != activo.get("sha256"):
+        elif not zpath.is_file() or hashlib.sha256(zpath.read_bytes()).hexdigest() != ficha.get("sha256"):
             motivo = "el archivo de la actualización está incompleto"
         elif not hijo and estado.get("arranques_sin_ok", 0) >= 2:
             motivo = "la actualización no logró arrancar dos veces seguidas"
@@ -71,7 +79,7 @@ def _usar_actualizacion() -> None:
                     return None                               # lo que no venga en la actualizacion: el del portable
 
         sys.meta_path.insert(0, _Actualizacion())
-        os.environ["ENAAP_ACTUALIZACION"] = str(activo.get("numero", ""))
+        os.environ["ENAAP_ACTUALIZACION"] = str(ficha.get("numero", ""))
     except Exception:
         return
 

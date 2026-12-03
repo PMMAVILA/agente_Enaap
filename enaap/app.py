@@ -1501,6 +1501,7 @@ class App:
                 n, que = actualizar.buscar(cfg)
                 if n is not None and que == "nueva":
                     actualizar.descargar(cfg, n)
+                actualizar.compartir_canales(cfg)          # deja estable y pruebas en la carpeta de red
                 self._aviso_act.listo.emit(n, que)
             except Exception as e:
                 self._aviso_act.listo.emit(None, f"error: {e}")

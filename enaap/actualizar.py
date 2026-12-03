@@ -2,14 +2,17 @@
 Actualizaciones de Enaap sin descargar el portable completo.
 
 Una actualizacion es solo el codigo de Enaap (un ZIP de unos cientos de KB) con su ficha (actualizacion.json):
-numero (crece con cada cambio), base (huella de librerias e imagenes del portable), sha256 y notas.
+numero (crece con cada cambio), base (huella de librerias e imagenes del portable), sha256 del ZIP, notas y
+FIRMA. La ficha la firma la compilacion de GitHub con una clave que solo existe alli (ver firma_enaap.py):
+Enaap rechaza toda actualizacion sin una firma valida, venga de donde venga.
 
-  * De donde sale: primero la carpeta de red del equipo (sin credenciales); si no hay, GitHub (el repositorio es
-    privado: hace falta un permiso de SOLO LECTURA que la persona pega una vez en Configuracion; se guarda
-    cifrado con la proteccion de Windows). Quien la baja de GitHub la deja en la carpeta de red para el equipo.
-  * Se aplica al reiniciar Enaap (run.py la carga antes que el codigo del portable).
+  * Canales: «estable» (el equipo) y «pruebas» (quien prueba primero). Quien esta en pruebas tambien recibe
+    lo estable si es mas nuevo.
+  * De donde sale: la carpeta de red del equipo (sin credenciales) o GitHub (repositorio privado: un permiso de
+    SOLO LECTURA, guardado cifrado con Windows). Quien tiene el permiso deja ambos canales en la carpeta de red.
+  * Se aplica al reiniciar (run.py la carga antes que el codigo del portable, y vuelve a verificar la firma).
   * Si la base del portable no coincide, NO se instala: avisa que hace falta el portable completo.
-  * Si la actualizacion no logra arrancar dos veces seguidas, run.py vuelve solo al codigo del portable.
+  * Si no logra arrancar dos veces seguidas, run.py vuelve solo al codigo del portable.
   * Nunca toca los datos de la persona.
 """
 
@@ -27,10 +30,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO = "BDMDY/agente_Enaap"
-ETIQUETA = "actualizacion-latest"
+CANALES = {"estable": "Estable (recomendado)", "pruebas": "Pruebas (recibes los cambios antes)"}
+ETIQUETAS = {"estable": "actualizacion-estable", "pruebas": "actualizacion-pruebas"}
 CARPETA_RED = "_enaap_actualizaciones"
 FICHA = "actualizacion.json"
 API = "https://api.github.com"
+
+
+def _firmada(ficha: dict) -> bool:
+    try:
+        import firma_enaap
+    except ImportError:
+        return False
+    return firma_enaap.verificar(ficha)
 
 
 # --------------------------------------------------------------------------- version actual
@@ -57,6 +69,13 @@ def _guardar_estado(e: dict) -> None:
     escribir_texto(carpeta() / "estado.json", json.dumps(e, ensure_ascii=False, indent=2))
 
 
+def ficha_de(registro: dict | None) -> dict:
+    """La ficha firmada de un registro instalado (los registros guardan la ficha intacta en «ficha»)."""
+    if not registro:
+        return {}
+    return registro.get("ficha") or registro
+
+
 def base_portable() -> dict:
     """Compilacion del portable (junto al .exe). En desarrollo, la del codigo."""
     if getattr(sys, "frozen", False):
@@ -71,9 +90,9 @@ def version_actual() -> dict:
     """La que corre ahora: la actualizacion activa (si run.py la cargo) o el portable."""
     base = base_portable()
     num = os.environ.get("ENAAP_ACTUALIZACION")
-    act = estado().get("activo") or {}
-    if num and act and str(act.get("numero")) == num:
-        return dict(act, origen="actualizacion")
+    f = ficha_de(estado().get("activo"))
+    if num and f and str(f.get("numero")) == num:
+        return dict(f, origen="actualizacion")
     return dict(base, origen="portable")
 
 
@@ -150,6 +169,7 @@ def leer_permiso(cfg) -> str:
 class Novedad:
     ficha: dict
     origen: str                       # "red" | "github"
+    canal: str = "estable"
     ruta_red: Path | None = None
     asset_zip: str = ""               # url de API del ZIP (GitHub)
     notas: list = field(default_factory=list)
@@ -188,40 +208,60 @@ def _http(url: str, token: str = "", acepta: str = "application/vnd.github+json"
         raise
 
 
-def _carpeta_red(cfg) -> Path | None:
+def _carpeta_red(cfg, canal: str) -> Path | None:
     if not getattr(cfg, "carpeta_red", ""):
         return None
-    p = Path(cfg.carpeta_red) / CARPETA_RED
-    return p
+    return Path(cfg.carpeta_red) / CARPETA_RED / canal
+
+
+def _canales(cfg) -> list[str]:
+    """Quien esta en pruebas tambien mira estable (si estable es mas nuevo, lo recibe)."""
+    return ["estable", "pruebas"] if getattr(cfg, "canal_actualizaciones", "estable") == "pruebas" else ["estable"]
+
+
+def _desde_github(token: str, canal: str, api: str) -> Novedad | None:
+    rel = json.loads(_http(f"{api}/repos/{REPO}/releases/tags/{ETIQUETAS[canal]}", token))
+    assets = {a["name"]: a for a in rel.get("assets", [])}
+    if FICHA not in assets:
+        return None
+    f = json.loads(_http(assets[FICHA]["url"], token, "application/octet-stream"))
+    z = assets.get(f.get("archivo", ""))
+    return Novedad(f, "github", canal, asset_zip=z["url"], notas=f.get("notas", [])) if z else None
 
 
 def buscar(cfg, api: str = API) -> tuple[Novedad | None, str]:
-    """(novedad mas nueva que la actual o None, mensaje). No descarga el ZIP."""
-    actual = max(int(version_actual().get("numero") or 0), int((estado().get("activo") or {}).get("numero") or 0))
+    """(novedad mas nueva que la actual o None, mensaje). No descarga el ZIP. Solo considera fichas FIRMADAS."""
+    actual = max(int(version_actual().get("numero") or 0), int(ficha_de(estado().get("activo")).get("numero") or 0))
     candidatas: list[Novedad] = []
     mensajes = []
-    red = _carpeta_red(cfg)
-    if red is not None:
-        f = _leer_json(red / FICHA, None)
-        if f:
-            candidatas.append(Novedad(f, "red", ruta_red=red, notas=f.get("notas", [])))
+    sin_firma = 0
     token = leer_permiso(cfg)
-    if token:
-        try:
-            rel = json.loads(_http(f"{api}/repos/{REPO}/releases/tags/{ETIQUETA}", token))
-            assets = {a["name"]: a for a in rel.get("assets", [])}
-            if FICHA in assets:
-                f = json.loads(_http(assets[FICHA]["url"], token, "application/octet-stream"))
-                z = assets.get(f.get("archivo", ""))
-                if z:
-                    candidatas.append(Novedad(f, "github", asset_zip=z["url"], notas=f.get("notas", [])))
-        except SinPermiso as e:
-            mensajes.append(str(e))
-        except Exception as e:
-            mensajes.append(f"No pude consultar GitHub: {e}")
-    elif red is None:
+    for canal in _canales(cfg):
+        red = _carpeta_red(cfg, canal)
+        if red is not None:
+            f = _leer_json(red / FICHA, None)
+            if f:
+                candidatas.append(Novedad(f, "red", canal, ruta_red=red, notas=f.get("notas", [])))
+        if token:
+            try:
+                n = _desde_github(token, canal, api)
+                if n:
+                    candidatas.append(n)
+            except SinPermiso as e:
+                mensajes.append(str(e))
+            except Exception as e:
+                mensajes.append(f"No pude consultar GitHub: {e}")
+    if not token and not getattr(cfg, "carpeta_red", ""):
         mensajes.append("Sin carpeta de red ni permiso de GitHub: no hay de dónde buscar actualizaciones.")
-    nuevas = [c for c in candidatas if c.numero > actual]
+    validas = []
+    for c in candidatas:
+        if _firmada(c.ficha):
+            validas.append(c)
+        else:
+            sin_firma += 1
+    if sin_firma:
+        mensajes.append(f"Se ignoraron {sin_firma} actualización(es) sin firma válida de Enaap.")
+    nuevas = [c for c in validas if c.numero > actual]
     if not nuevas:
         return None, "; ".join(mensajes) or "Enaap está al día."
     mejor = max(nuevas, key=lambda c: (c.numero, c.origen == "red"))   # a igual numero, la de la red (sin internet)
@@ -231,49 +271,78 @@ def buscar(cfg, api: str = API) -> tuple[Novedad | None, str]:
 
 
 # --------------------------------------------------------------------------- descargar e instalar
+def _bajar(cfg, n: Novedad) -> bytes:
+    archivo = n.ficha.get("archivo") or "enaap_actualizacion.zip"
+    if n.origen == "red":
+        return (n.ruta_red / archivo).read_bytes()
+    return _http(n.asset_zip, leer_permiso(cfg), "application/octet-stream", timeout=120)
+
+
 def descargar(cfg, n: Novedad) -> Path:
-    """Baja el ZIP, comprueba su huella y lo deja ACTIVO para el proximo arranque. Si vino de GitHub y hay
-    carpeta de red, lo comparte con el equipo."""
+    """Baja el ZIP, comprueba firma y huella, y lo deja ACTIVO para el proximo arranque."""
+    if not _firmada(n.ficha):
+        raise ValueError("La actualización no tiene una firma válida de Enaap: no se instala")
     if n.ficha.get("base") != base_portable().get("base") and base_portable().get("base"):
         raise ValueError("Esta actualización necesita el portable completo")
-    archivo = n.ficha.get("archivo") or "enaap_actualizacion.zip"
-    destino = carpeta() / f"enaap_{n.numero}.zip"
-    if n.origen == "red":
-        datos = (n.ruta_red / archivo).read_bytes()
-    else:
-        datos = _http(n.asset_zip, leer_permiso(cfg), "application/octet-stream", timeout=120)
+    datos = _bajar(cfg, n)
     if hashlib.sha256(datos).hexdigest() != n.ficha.get("sha256"):
         raise ValueError("La actualización llegó incompleta (la huella no coincide); se volverá a intentar")
+    destino = carpeta() / f"enaap_{n.numero}.zip"
     from .archivos import escribir_bytes
     escribir_bytes(destino, datos)
     e = estado()
     if e.get("activo"):
         e["anterior"] = e["activo"]
-    e["activo"] = dict(n.ficha, archivo=destino.name, origen=n.origen, instalada=time.strftime("%Y-%m-%d %H:%M"))
+    e["activo"] = {"ficha": n.ficha, "archivo": destino.name, "origen": n.origen, "canal": n.canal,
+                   "instalada": time.strftime("%Y-%m-%d %H:%M")}
     e["arranques_sin_ok"] = 0
     e.pop("descartado", None)
     _guardar_estado(e)
     _limpiar(e)
     if n.origen == "github" and getattr(cfg, "compartir_actualizaciones", True):
-        compartir(cfg, datos, n.ficha)
+        compartir(cfg, datos, n.ficha, n.canal)
     return destino
 
 
-def compartir(cfg, datos: bytes, ficha: dict) -> bool:
-    red = _carpeta_red(cfg)
-    if red is None:
+def compartir(cfg, datos: bytes, ficha: dict, canal: str = "estable") -> bool:
+    """Deja una actualizacion FIRMADA en la carpeta de red (por canal) para el equipo."""
+    red = _carpeta_red(cfg, canal)
+    if red is None or not _firmada(ficha) or hashlib.sha256(datos).hexdigest() != ficha.get("sha256"):
         return False
     try:
         red.mkdir(parents=True, exist_ok=True)
         previa = _leer_json(red / FICHA, {})
-        if int(previa.get("numero") or 0) >= int(ficha.get("numero") or 0):
-            return False                                     # ya hay una igual o mas nueva
+        if int(previa.get("numero") or 0) >= int(ficha.get("numero") or 0) and _firmada(previa):
+            return False                                     # ya hay una igual o mas nueva (y valida)
         from .archivos import escribir_bytes, escribir_texto
         escribir_bytes(red / (ficha.get("archivo") or "enaap_actualizacion.zip"), datos)
         escribir_texto(red / FICHA, json.dumps(ficha, ensure_ascii=False, indent=2))   # la ficha al final
         return True
     except OSError:
         return False
+
+
+def compartir_canales(cfg, api: str = API) -> list[str]:
+    """Quien tiene el permiso de GitHub deja AMBOS canales al dia en la carpeta de red (el equipo esta en
+    estable aunque esta persona este en pruebas). Devuelve los canales que actualizo."""
+    token = leer_permiso(cfg)
+    if not token or not getattr(cfg, "carpeta_red", "") or not getattr(cfg, "compartir_actualizaciones", True):
+        return []
+    hechos = []
+    for canal in ETIQUETAS:
+        try:
+            n = _desde_github(token, canal, api)
+            if not n or not _firmada(n.ficha):
+                continue
+            previa = _leer_json(_carpeta_red(cfg, canal) / FICHA, {})
+            if int(previa.get("numero") or 0) >= n.numero and _firmada(previa):
+                continue
+            datos = _bajar(cfg, n)
+            if compartir(cfg, datos, n.ficha, canal):
+                hechos.append(canal)
+        except Exception:
+            continue
+    return hechos
 
 
 def _limpiar(e: dict) -> None:
@@ -295,6 +364,5 @@ def descripcion() -> str:
     txt += " · actualización instalada" if v.get("origen") == "actualizacion" else " · la del portable"
     d = estado().get("descartado")
     if d:
-        txt += f"\nSe dejó de usar la actualización del {fecha(d.get('numero', 0))}: {d.get('motivo', '')}."
+        txt += f"\nSe dejó de usar la actualización del {fecha(ficha_de(d).get('numero', 0))}: {d.get('motivo', '')}."
     return txt
-

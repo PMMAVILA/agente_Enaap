@@ -13,6 +13,16 @@ from pathlib import Path
 import pytest
 
 RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ))
+import firma_enaap  # noqa: E402
+
+# clave de PRUEBA (la real solo existe como secreto de GitHub). La usan tambien los procesos hijos.
+PRIV, PUB = firma_enaap.nuevas_claves()
+os.environ["ENAAP_CLAVE_PRUEBA"] = PUB
+
+
+def _firmar(m: dict) -> dict:
+    return firma_enaap.firmar({k: v for k, v in m.items() if k != "firma"}, PRIV)
 
 
 def _armar(tmp_path, numero=None, extra=None):
@@ -20,7 +30,8 @@ def _armar(tmp_path, numero=None, extra=None):
     sys.path.insert(0, str(RAIZ / "herramientas"))
     import compilacion
     antes = (RAIZ / "enaap" / "_compilacion.py").read_bytes()
-    m = compilacion.armar_actualizacion(tmp_path / "act", "Primera novedad\nSegunda novedad")
+    m = compilacion.armar_actualizacion(tmp_path / "act", "Primera novedad\nSegunda novedad", PRIV)
+    assert firma_enaap.verificar(m)
     assert (RAIZ / "enaap" / "_compilacion.py").read_bytes() == antes   # no toca el proyecto (pruebas en paralelo)
     zpath = tmp_path / "act" / "enaap_actualizacion.zip"
     if numero is not None or extra:
@@ -30,6 +41,7 @@ def _armar(tmp_path, numero=None, extra=None):
         m["sha256"] = hashlib.sha256(zpath.read_bytes()).hexdigest()
         if numero is not None:
             m["numero"] = numero
+        m = _firmar(m)
         (tmp_path / "act" / "actualizacion.json").write_text(json.dumps(m))
     return m, zpath
 
@@ -74,7 +86,7 @@ def _instalar(datos: Path, m, zpath, **extra):
     c = datos / "actualizacion"
     c.mkdir(parents=True, exist_ok=True)
     (c / zpath.name).write_bytes(zpath.read_bytes())
-    estado = {"activo": dict(m, archivo=zpath.name), "arranques_sin_ok": 0}
+    estado = {"activo": {"ficha": m, "archivo": zpath.name}, "arranques_sin_ok": 0}
     estado.update(extra)
     (c / "estado.json").write_text(json.dumps(estado))
     return c / "estado.json"
@@ -91,7 +103,7 @@ def test_arranca_con_la_actualizacion(tmp_path):
 
 def test_archivo_danado_se_usa_el_portable(tmp_path):
     m, zpath = _armar(tmp_path, numero=999, extra={"enaap/_marca.py": "X = 1\n"})
-    ruta = _instalar(tmp_path, dict(m, sha256="0" * 64), zpath)
+    ruta = _instalar(tmp_path, _firmar(dict(m, sha256="0" * 64)), zpath)
     r, _ = _arrancar(tmp_path)
     assert not r["marca"] and "enaap_actualizacion.zip" not in r["archivo"]
     e = json.loads(ruta.read_text())
@@ -137,7 +149,7 @@ def act(tmp_path, monkeypatch):
 
 
 def _a_la_red(tmp_path, m, zpath):
-    red = tmp_path / "red" / "_enaap_actualizaciones"
+    red = tmp_path / "red" / "_enaap_actualizaciones" / "estable"
     red.mkdir(parents=True)
     (red / zpath.name).write_bytes(zpath.read_bytes())
     (red / "actualizacion.json").write_text(json.dumps(m))
@@ -146,20 +158,20 @@ def _a_la_red(tmp_path, m, zpath):
 
 def test_desde_la_carpeta_de_red(tmp_path, act):
     m, zpath = _armar(tmp_path, numero=500)
-    m["base"] = "BASE1"
+    m = _firmar(dict(m, base="BASE1"))
     cfg = _Cfg(str(_a_la_red(tmp_path, m, zpath)))
     n, que = act.buscar(cfg)
     assert que == "nueva" and n.origen == "red" and n.numero == 500
     act.descargar(cfg, n)
     e = act.estado()
-    assert e["activo"]["numero"] == 500 and (act.carpeta() / e["activo"]["archivo"]).exists()
+    assert e["activo"]["ficha"]["numero"] == 500 and (act.carpeta() / e["activo"]["archivo"]).exists()
     assert act.buscar(cfg) == (None, "Enaap está al día.")             # ya instalada: no se vuelve a bajar
     assert "Segunda novedad" in n.notas
 
 
 def test_base_distinta_pide_el_portable(tmp_path, act):
     m, zpath = _armar(tmp_path, numero=500)
-    m["base"] = "OTRA"
+    m = _firmar(dict(m, base="OTRA"))
     cfg = _Cfg(str(_a_la_red(tmp_path, m, zpath)))
     n, que = act.buscar(cfg)
     assert que == "requiere_portable"
@@ -170,7 +182,7 @@ def test_base_distinta_pide_el_portable(tmp_path, act):
 
 def test_huella_incorrecta_no_instala(tmp_path, act):
     m, zpath = _armar(tmp_path, numero=500)
-    m.update(base="BASE1", sha256="f" * 64)
+    m = _firmar(dict(m, base="BASE1", sha256="f" * 64))
     cfg = _Cfg(str(_a_la_red(tmp_path, m, zpath)))
     n, _ = act.buscar(cfg)
     with pytest.raises(ValueError):
@@ -180,12 +192,12 @@ def test_huella_incorrecta_no_instala(tmp_path, act):
 
 def test_mas_vieja_que_el_portable_no_se_ofrece(tmp_path, act):
     m, zpath = _armar(tmp_path, numero=50)
-    m["base"] = "BASE1"
+    m = _firmar(dict(m, base="BASE1"))
     cfg = _Cfg(str(_a_la_red(tmp_path, m, zpath)))
     assert act.buscar(cfg)[0] is None
 
 
-def _github_simulado(m, zbytes, token="PAT123"):
+def _github_simulado(m, zbytes, token="PAT123", canales=("estable",)):
     estado = {"auth_en_descarga": False}
 
     class H(BaseHTTPRequestHandler):
@@ -209,7 +221,8 @@ def _github_simulado(m, zbytes, token="PAT123"):
                 return self._r(200, cuerpo, "application/octet-stream")
             if self.headers.get("Authorization") != f"Bearer {token}":
                 return self._r(401, b'{"message":"Bad credentials"}')
-            if self.path == "/repos/BDMDY/agente_Enaap/releases/tags/actualizacion-latest":
+            canal = self.path.rsplit("-", 1)[-1]
+            if self.path.startswith("/repos/BDMDY/agente_Enaap/releases/tags/actualizacion-") and canal in canales:
                 return self._r(200, json.dumps({"assets": [
                     {"name": "actualizacion.json", "url": f"{base}/assets/1"},
                     {"name": "enaap_actualizacion.zip", "url": f"{base}/assets/2"}]}).encode())
@@ -224,7 +237,7 @@ def _github_simulado(m, zbytes, token="PAT123"):
 
 def test_desde_github_privado_y_comparte_con_el_equipo(tmp_path, act):
     m, zpath = _armar(tmp_path, numero=700)
-    m["base"] = "BASE1"
+    m = _firmar(dict(m, base="BASE1"))
     srv, est = _github_simulado(m, zpath.read_bytes())
     try:
         red = tmp_path / "red"
@@ -236,9 +249,9 @@ def test_desde_github_privado_y_comparte_con_el_equipo(tmp_path, act):
         n, que = act.buscar(cfg, api=f"http://127.0.0.1:{srv.server_port}")
         assert que == "nueva" and n.origen == "github"
         act.descargar(cfg, n)
-        assert act.estado()["activo"]["numero"] == 700
+        assert act.estado()["activo"]["ficha"]["numero"] == 700
         assert not est["auth_en_descarga"]                        # el permiso no viaja al servidor de descargas
-        compartida = json.loads((red / "_enaap_actualizaciones" / "actualizacion.json").read_text())
+        compartida = json.loads((red / "_enaap_actualizaciones" / "estable" / "actualizacion.json").read_text())
         assert compartida["numero"] == 700                       # el equipo la recibe por la carpeta de red
     finally:
         srv.shutdown()
@@ -258,7 +271,7 @@ def test_permiso_invalido_avisa(tmp_path, act):
 
 def test_confirmar_arranque_y_volver_al_portable(tmp_path, act, monkeypatch):
     m, zpath = _armar(tmp_path, numero=500)
-    m["base"] = "BASE1"
+    m = _firmar(dict(m, base="BASE1"))
     cfg = _Cfg(str(_a_la_red(tmp_path, m, zpath)))
     act.descargar(cfg, act.buscar(cfg)[0])
     e = act.estado()
@@ -269,7 +282,7 @@ def test_confirmar_arranque_y_volver_al_portable(tmp_path, act, monkeypatch):
     assert act.estado()["arranques_sin_ok"] == 0
     assert act.version_actual()["origen"] == "actualizacion"
     act.volver_al_portable()
-    assert act.estado()["activo"] is None and act.estado()["anterior"]["numero"] == 500
+    assert act.estado()["activo"] is None and act.estado()["anterior"]["ficha"]["numero"] == 500
 
 
 def test_huella_de_base_igual_en_windows_y_linux(tmp_path, monkeypatch):
@@ -311,7 +324,7 @@ def test_enaap_arranca_completo(tmp_path, caso):
     assert r.returncode == 0 and resultado["ok"], resultado.get("error")
     if caso == "con_actualizacion":
         e = json.loads((datos / "actualizacion" / "estado.json").read_text())
-        assert e["activo"]["numero"] == 999 and e["arranques_sin_ok"] == 0   # arranco con ella y lo confirmo
+        assert e["activo"]["ficha"]["numero"] == 999 and e["arranques_sin_ok"] == 0   # arranco con ella y lo confirmo
 
 
 def test_el_repositorio_guarda_los_datos_de_desarrollo():
@@ -320,3 +333,91 @@ def test_el_repositorio_guarda_los_datos_de_desarrollo():
     import importlib
     importlib.reload(C)
     assert (C.NUMERO, C.COMMIT, C.BASE) == (0, "", "")
+
+
+# ------------------------------------------------------------------ firma y canales
+def test_sin_firma_o_alterada_no_se_ofrece(tmp_path, act):
+    """Alguien deja en la carpeta de red una actualizacion sin firmar, o cambia una firmada: se ignora."""
+    m, zpath = _armar(tmp_path, numero=500)
+    sin_firma = {k: v for k, v in _firmar(dict(m, base="BASE1")).items() if k != "firma"}
+    cfg = _Cfg(str(_a_la_red(tmp_path, sin_firma, zpath)))
+    n, msg = act.buscar(cfg)
+    assert n is None and "sin firma" in msg
+    alterada = dict(_firmar(dict(m, base="BASE1")), numero=501)          # firmada, y luego modificada
+    (tmp_path / "red" / "_enaap_actualizaciones" / "estable" / "actualizacion.json").write_text(json.dumps(alterada))
+    assert act.buscar(cfg)[0] is None
+    with pytest.raises(ValueError):                                     # tampoco se instala a la fuerza
+        act.descargar(cfg, act.Novedad(alterada, "red", ruta_red=tmp_path / "red" / "_enaap_actualizaciones" / "estable"))
+    assert not act.estado().get("activo")
+
+
+def test_codigo_cambiado_con_ficha_valida_no_se_instala(tmp_path, act):
+    """La ficha es valida, pero el ZIP de la carpeta fue reemplazado: la huella no coincide."""
+    m, zpath = _armar(tmp_path, numero=500)
+    m = _firmar(dict(m, base="BASE1"))
+    red = _a_la_red(tmp_path, m, zpath)
+    with zipfile.ZipFile(red / "_enaap_actualizaciones" / "estable" / zpath.name, "a") as z:
+        z.writestr("enaap/malicioso.py", "print('no')\n")
+    cfg = _Cfg(str(red))
+    n, que = act.buscar(cfg)
+    with pytest.raises(ValueError):
+        act.descargar(cfg, n)
+    assert not act.estado().get("activo")
+
+
+def test_run_py_no_carga_una_instalada_sin_firma(tmp_path):
+    """Aunque alguien deje en datos/ una actualizacion «activa» sin firma, el arranque no la usa."""
+    m, zpath = _armar(tmp_path, numero=999, extra={"enaap/_marca.py": "X = 1\n"})
+    sin_firma = {k: v for k, v in m.items() if k != "firma"}
+    ruta = _instalar(tmp_path, sin_firma, zpath)
+    r, _ = _arrancar(tmp_path)
+    assert not r["marca"]
+    assert "firma" in json.loads(ruta.read_text())["descartado"]["motivo"]
+
+
+def test_canales(tmp_path, act):
+    m_est, z_est = _armar(tmp_path / "e", numero=500)
+    m_pru, z_pru = _armar(tmp_path / "p", numero=600)
+    red = tmp_path / "red" / "_enaap_actualizaciones"
+    for canal, m, z in (("estable", _firmar(dict(m_est, base="BASE1", canal="estable")), z_est),
+                        ("pruebas", _firmar(dict(m_pru, base="BASE1", canal="pruebas")), z_pru)):
+        (red / canal).mkdir(parents=True)
+        (red / canal / z.name).write_bytes(z.read_bytes())
+        (red / canal / "actualizacion.json").write_text(json.dumps(m))
+    equipo = _Cfg(str(tmp_path / "red"))
+    assert act.buscar(equipo)[0].numero == 500                        # el equipo (estable) no ve pruebas
+    yo = _Cfg(str(tmp_path / "red"))
+    yo.canal_actualizaciones = "pruebas"
+    n, _ = act.buscar(yo)
+    assert n.numero == 600 and n.canal == "pruebas"                   # pruebas recibe lo nuevo antes
+
+
+def test_compartir_ambos_canales_en_la_red(tmp_path, act):
+    m, zpath = _armar(tmp_path, numero=800)
+    m = _firmar(dict(m, base="BASE1"))
+    srv, _ = _github_simulado(m, zpath.read_bytes(), canales=("estable", "pruebas"))
+    try:
+        cfg = _Cfg(str(tmp_path / "red"))
+        (tmp_path / "red").mkdir()
+        act.guardar_permiso(cfg, "PAT123")
+        hechos = act.compartir_canales(cfg, api=f"http://127.0.0.1:{srv.server_port}")
+        assert sorted(hechos) == ["estable", "pruebas"]
+        for canal in ("estable", "pruebas"):
+            f = json.loads((tmp_path / "red" / "_enaap_actualizaciones" / canal / "actualizacion.json").read_text())
+            assert f["numero"] == 800 and firma_enaap.verificar(f)
+        assert act.compartir_canales(cfg, api=f"http://127.0.0.1:{srv.server_port}") == []   # ya estaban
+    finally:
+        srv.shutdown()
+
+
+def test_compilacion_no_publica_sin_firma(tmp_path, monkeypatch):
+    sys.path.insert(0, str(RAIZ / "herramientas"))
+    import compilacion
+    monkeypatch.delenv("ENAAP_FIRMA", raising=False)
+    assert compilacion.main(["actualizacion", str(tmp_path / "x")]) == 3
+    assert not (tmp_path / "x" / "actualizacion.json").exists()
+    monkeypatch.setenv("ENAAP_FIRMA", PRIV)
+    monkeypatch.setenv("CANAL", "pruebas")
+    assert compilacion.main(["actualizacion", str(tmp_path / "x")]) == 0
+    f = json.loads((tmp_path / "x" / "actualizacion.json").read_text())
+    assert firma_enaap.verificar(f) and f["canal"] == "pruebas"

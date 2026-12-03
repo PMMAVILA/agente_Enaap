@@ -215,6 +215,7 @@ class Config:
     sonido_volumen: int = 40           # 0-100
     sonidos_interfaz: bool = True      # clic al cambiar de sección y sonido suave en los avisos
     tema: str = "claro"                # claro | cristal | medianoche | paisaje; se aplica al iniciar
+    canal_actualizaciones: str = "estable"  # estable (equipo) | pruebas (recibe los cambios antes)
     buscar_actualizaciones: bool = True   # al abrir y cada 3 h: carpeta de red y GitHub
     compartir_actualizaciones: bool = True  # lo que se baja de GitHub queda en la carpeta de red para el equipo
     token_actualizaciones: str = ""       # permiso de SOLO LECTURA de GitHub, cifrado con Windows (DPAPI)

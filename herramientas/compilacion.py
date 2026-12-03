@@ -67,7 +67,7 @@ def escribir_modulo(d: dict) -> None:
     (RAIZ / "enaap" / "_compilacion.py").write_text(texto_modulo(d), encoding="utf-8")
 
 
-def armar_actualizacion(salida: Path, notas: str = "") -> dict:
+def armar_actualizacion(salida: Path, notas: str = "", privada: str = "", canal: str = "estable") -> dict:
     """No modifica ningun archivo del proyecto: los datos de compilacion van directo dentro del ZIP."""
     d = datos()
     salida.mkdir(parents=True, exist_ok=True)
@@ -80,8 +80,12 @@ def armar_actualizacion(salida: Path, notas: str = "") -> dict:
             z.write(f, rel)
         z.writestr("enaap/_compilacion.py", texto_modulo(d))
     manifiesto = dict(d, archivo=zpath.name, sha256=hashlib.sha256(zpath.read_bytes()).hexdigest(),
-                      tamano=zpath.stat().st_size,
+                      tamano=zpath.stat().st_size, canal=canal,
                       notas=[x.strip() for x in (notas or _git("log", "-1", "--format=%s")).split("\n") if x.strip()][:8])
+    if privada:                                        # firma (sin ella, Enaap no acepta la actualizacion)
+        sys.path.insert(0, str(RAIZ))
+        import firma_enaap
+        manifiesto = firma_enaap.firmar(manifiesto, privada)
     (salida / "actualizacion.json").write_text(json.dumps(manifiesto, ensure_ascii=False, indent=2), encoding="utf-8")
     return manifiesto
 
@@ -96,7 +100,12 @@ def main(argv: list[str]) -> int:
         print(json.dumps(d))
         return 0
     if len(argv) >= 2 and argv[0] == "actualizacion":
-        m = armar_actualizacion(Path(argv[1]), os.environ.get("NOTAS", ""))
+        privada = os.environ.get("ENAAP_FIRMA", "").strip()
+        if not privada:
+            print("FALTA el secreto ENAAP_FIRMA: no se publica una actualización sin firma "
+                  "(Enaap la rechazaría). Ver herramientas/compilacion.py.", file=sys.stderr)
+            return 3
+        m = armar_actualizacion(Path(argv[1]), os.environ.get("NOTAS", ""), privada, os.environ.get("CANAL", "estable"))
         print(json.dumps({k: v for k, v in m.items() if k != "notas"}))
         return 0
     print(__doc__)

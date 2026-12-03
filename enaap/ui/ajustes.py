@@ -339,10 +339,18 @@ class FormAjustes(QWidget):
             self.b_volver.setVisible(bool(actualizar.estado().get("activo")))
             f.addRow("", _fila(b_buscar, self.b_volver, "stretch"))
             f.addRow("", self.l_act)
+            self.c_canal = QComboBox()
+            for k, t in actualizar.CANALES.items():
+                self.c_canal.addItem(t, k)
+            self.c_canal.setCurrentIndex(max(0, self.c_canal.findData(getattr(cfg, "canal_actualizaciones", "estable"))))
+            self.c_canal.setToolTip("Estable: lo que ya se probó (para el equipo). Pruebas: recibes los cambios "
+                                    "antes, para probarlos; cuando están bien, pasan a estable.")
+            f.addRow("Canal:", _fila(self.c_canal, "stretch"))
             self.k_buscar_act = QCheckBox("Buscar actualizaciones solo (al abrir y cada 3 horas)")
             self.k_buscar_act.setChecked(getattr(cfg, "buscar_actualizaciones", True))
             f.addRow("", self.k_buscar_act)
-            self.k_compartir_act = QCheckBox("Dejar las actualizaciones en la carpeta de red para mi equipo")
+            self.k_compartir_act = QCheckBox("Dejar las actualizaciones (estable y pruebas) en la carpeta de red "
+                                             "para mi equipo")
             self.k_compartir_act.setChecked(getattr(cfg, "compartir_actualizaciones", True))
             self.k_compartir_act.setToolTip("Así el resto del equipo las recibe sin necesitar el permiso de GitHub")
             f.addRow("", self.k_compartir_act)
@@ -1162,12 +1170,15 @@ class FormAjustes(QWidget):
         self._res_act = None
         cfg = self.cfg
 
+        cfg.canal_actualizaciones = self.c_canal.currentData()
+
         def tarea():
             from .. import actualizar
             try:
                 n, que = actualizar.buscar(cfg)
                 if n is not None and que == "nueva":
                     actualizar.descargar(cfg, n)
+                actualizar.compartir_canales(cfg)
                 self._res_act = (n, que)
             except Exception as e:
                 self._res_act = (None, f"⚠️ {e}")
@@ -1512,6 +1523,7 @@ class FormAjustes(QWidget):
             c.tema = self.c_tema_app.currentData()
             c.ventana_integrada = self.k_integrada.isChecked()
             c.buscar_actualizaciones = self.k_buscar_act.isChecked()
+            c.canal_actualizaciones = self.c_canal.currentData()
             c.compartir_actualizaciones = self.k_compartir_act.isChecked()
             if self.e_token.text().strip():
                 from .. import actualizar
