@@ -358,6 +358,8 @@ def _limpiar(e: dict) -> None:
 
 def descripcion() -> str:
     v = version_actual()
+    if not int(v.get("numero") or 0):
+        return "Versión de desarrollo (sin datos de compilación)"
     txt = f"Versión del {fecha(v.get('numero', 0))}"
     if v.get("commit"):
         txt += f" ({v['commit']})"
