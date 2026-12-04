@@ -1,0 +1,72 @@
+{
+  "nombre": "Pokémon",
+  "autor": "Equipo Enaap",
+  "disfraces": [
+    {
+      "clave": "pikachu",
+      "nombre": "Pikachu",
+      "grupo": "Pokémon",
+      "delante": "pikachu.png"
+    },
+    {
+      "clave": "charizard",
+      "nombre": "Charizard",
+      "grupo": "Pokémon",
+      "delante": "charizard.png"
+    },
+    {
+      "clave": "gengar",
+      "nombre": "Gengar",
+      "grupo": "Pokémon",
+      "delante": "gengar.png"
+    },
+    {
+      "clave": "lucario",
+      "nombre": "Lucario",
+      "grupo": "Pokémon",
+      "delante": "lucario.png"
+    },
+    {
+      "clave": "eevee",
+      "nombre": "Eevee",
+      "grupo": "Pokémon",
+      "delante": "eevee.png"
+    },
+    {
+      "clave": "snorlax",
+      "nombre": "Snorlax",
+      "grupo": "Pokémon",
+      "delante": "snorlax.png"
+    },
+    {
+      "clave": "gardevoir",
+      "nombre": "Gardevoir",
+      "grupo": "Pokémon",
+      "delante": "gardevoir.png"
+    },
+    {
+      "clave": "mewtwo",
+      "nombre": "Mewtwo",
+      "grupo": "Pokémon",
+      "delante": "mewtwo.png"
+    },
+    {
+      "clave": "greninja",
+      "nombre": "Greninja",
+      "grupo": "Pokémon",
+      "delante": "greninja.png"
+    },
+    {
+      "clave": "rayquaza",
+      "nombre": "Rayquaza",
+      "grupo": "Pokémon",
+      "delante": "rayquaza.png"
+    },
+    {
+      "clave": "ash",
+      "nombre": "Ash",
+      "grupo": "Pokémon",
+      "delante": "ash.png"
+    }
+  ]
+}

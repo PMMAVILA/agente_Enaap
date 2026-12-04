@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="338" viewBox="0 0 1200 338" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#0b5d4b"/></marker></defs>
+<rect width="1200" height="338" rx="20" fill="#f8fafc" stroke="#e2e8f0"/>
+<text x="153" y="46" text-anchor="middle" font-size="13" font-weight="700" letter-spacing="1.5" fill="#64748b">FUENTES</text>
+<rect x="32" y="70" width="242" height="62" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="32" y="84" width="4" height="34" rx="2" fill="#5eead4"/>
+<text x="50" y="97" font-size="15" font-weight="700" fill="#0f172a">Correo</text>
+<text x="50" y="116" font-size="12.5" fill="#64748b">Outlook · Gmail · Thunderbird</text>
+<rect x="32" y="146" width="242" height="62" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="32" y="160" width="4" height="34" rx="2" fill="#5eead4"/>
+<text x="50" y="173" font-size="15" font-weight="700" fill="#0f172a">Calendarios</text>
+<text x="50" y="192" font-size="12.5" fill="#64748b">Outlook · Google · TB</text>
+<rect x="32" y="222" width="242" height="62" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="32" y="236" width="4" height="34" rx="2" fill="#5eead4"/>
+<text x="50" y="249" font-size="15" font-weight="700" fill="#0f172a">Red compartida</text>
+<text x="50" y="268" font-size="12.5" fill="#64748b">agenda y casos del equipo</text>
+<text x="451" y="46" text-anchor="middle" font-size="13" font-weight="700" letter-spacing="1.5" fill="#64748b">AGENTE ENAAP</text>
+<rect x="330" y="70" width="242" height="62" rx="12" fill="#0b5d4b" stroke="#0b5d4b"/>
+<rect x="330" y="84" width="4" height="34" rx="2" fill="#5eead4"/>
+<text x="348" y="97" font-size="15" font-weight="700" fill="#ffffff">Hoy · Lo siguiente</text>
+<text x="348" y="116" font-size="12.5" fill="#ffffffcc">lo urgente primero</text>
+<rect x="330" y="146" width="242" height="62" rx="12" fill="#0b5d4b" stroke="#0b5d4b"/>
+<rect x="330" y="160" width="4" height="34" rx="2" fill="#5eead4"/>
+<text x="348" y="173" font-size="15" font-weight="700" fill="#ffffff">Casos con plazo</text>
+<text x="348" y="192" font-size="12.5" fill="#ffffffcc">agente → líder → ejecutivo</text>
+<rect x="330" y="222" width="242" height="62" rx="12" fill="#0b5d4b" stroke="#0b5d4b"/>
+<rect x="330" y="236" width="4" height="34" rx="2" fill="#5eead4"/>
+<text x="348" y="249" font-size="15" font-weight="700" fill="#ffffff">Copiloto y Ctrl+K</text>
+<text x="348" y="268" font-size="12.5" fill="#ffffffcc">buscar o crear al vuelo</text>
+<text x="749" y="46" text-anchor="middle" font-size="13" font-weight="700" letter-spacing="1.5" fill="#64748b">PERFILES</text>
+<rect x="628" y="70" width="242" height="62" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="628" y="84" width="4" height="34" rx="2" fill="#5eead4"/>
+<text x="646" y="97" font-size="15" font-weight="700" fill="#0f172a">Agente</text>
+<text x="646" y="116" font-size="12.5" fill="#64748b">su agenda y sus casos</text>
+<rect x="628" y="146" width="242" height="62" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="628" y="160" width="4" height="34" rx="2" fill="#5eead4"/>
+<text x="646" y="173" font-size="15" font-weight="700" fill="#0f172a">Supervisor</text>
+<text x="646" y="192" font-size="12.5" fill="#64748b">tablero y avisos del equipo</text>
+<rect x="628" y="222" width="242" height="62" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="628" y="236" width="4" height="34" rx="2" fill="#5eead4"/>
+<text x="646" y="249" font-size="15" font-weight="700" fill="#0f172a">Ejecutivo</text>
+<text x="646" y="268" font-size="12.5" fill="#64748b">reportes e indicadores</text>
+<text x="1047" y="46" text-anchor="middle" font-size="13" font-weight="700" letter-spacing="1.5" fill="#64748b">RESULTADOS</text>
+<rect x="926" y="70" width="242" height="62" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="926" y="84" width="4" height="34" rx="2" fill="#5eead4"/>
+<text x="944" y="97" font-size="15" font-weight="700" fill="#0f172a">Avisos del avatar</text>
+<text x="944" y="116" font-size="12.5" fill="#64748b">globos, bandeja y sonido</text>
+<rect x="926" y="146" width="242" height="62" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="926" y="160" width="4" height="34" rx="2" fill="#5eead4"/>
+<text x="944" y="173" font-size="15" font-weight="700" fill="#0f172a">Reportes Excel / PDF</text>
+<text x="944" y="192" font-size="12.5" fill="#64748b">semanal y agenda</text>
+<rect x="926" y="222" width="242" height="62" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="926" y="236" width="4" height="34" rx="2" fill="#5eead4"/>
+<text x="944" y="249" font-size="15" font-weight="700" fill="#0f172a">Avance y rachas</text>
+<text x="944" y="268" font-size="12.5" fill="#64748b">gráficos animados</text>
+<path d="M280,177 L324,177" stroke="#0b5d4b" stroke-width="2.5" fill="none" marker-end="url(#a)"/>
+<path d="M578,177 L622,177" stroke="#0b5d4b" stroke-width="2.5" fill="none" marker-end="url(#a)"/>
+<path d="M876,177 L920,177" stroke="#0b5d4b" stroke-width="2.5" fill="none" marker-end="url(#a)"/>
+</svg>
